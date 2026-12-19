@@ -68,3 +68,40 @@ qualify a native backend. The tests in
 [NetworkDiagnosticCaptureTests.cpp](../../../tests/unit/runtime/networking/NetworkDiagnosticCaptureTests.cpp)
 exercise the owner-thread collector, byte layout, overflow, malformed
 metadata and publication changes without opening a network connection.
+
+## Offline review and manual rotation
+
+Pass exactly one returned byte prefix to `DecodeNetworkDiagnosticCapture`.
+A successful decode replaces the caller's `NetworkDiagnosticCaptureReview`
+with the provider, pause flag, total dropped count and ordered metadata.
+The reader works after debugger detachment. It has no debugger reference,
+performs no I/O and allocates no dynamic storage. Structural validation
+does not authenticate a producer or prove consent. Treat imported counts
+as diagnostic observations only.
+
+The decoder accepts only the version, codes and sizes specified above.
+Sequences must be nonzero and consecutive within a segment. Empty
+segments have zero drops. Truncation, trailing bytes, a second concatenated
+segment or a malformed entry leaves the previous review intact. Check
+for `Complete` before displaying a new result.
+
+The collector retains the oldest 256 observations until explicitly
+cleared. It counts subsequent observations as dropped. To rotate manually
+at a host safe point, follow these steps.
+
+1. Request `Pause` for the displayed revision, publish, and confirm the
+   paused snapshot. Obtain consent for that publication and encode the
+   approved prefix. Validate it offline before releasing the old segment.
+2. Keep the existing history if export fails. Clearing is a separate
+   user decision. **Clear also removes other debugger histories**, including
+   replication, RPC and prediction evidence. Neither encoder nor decoder
+   requests a clear.
+3. After explicit approval, request `Clear` and `Resume` for the same
+   current paused revision. Check both request results and the next
+   publication before collecting another segment. Obtain fresh consent
+   for each export.
+4. Review segments independently. A clear resets the drop count but
+   preserves the sequence, including observations dropped at capacity.
+   Following 260 observations, a new segment can start at 261. No source
+   identity is exported, so sequence numbers cannot establish that two
+   segments came from the same session.

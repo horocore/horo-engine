@@ -7,6 +7,8 @@
 namespace Horo::Network {
     namespace {
         using Status = NetworkDiagnosticCaptureStatus;
+        constexpr std::uint32_t Magic = 0x484e4443U;  // HNDC
+        constexpr std::uint8_t Version = 1;
         constexpr std::size_t HeaderBytes = 20;
         constexpr std::size_t RecordBytes = 17;
         constexpr std::size_t Capacity = std::tuple_size_v<decltype(NetworkDebuggerSnapshot::capture.records)>;
@@ -70,6 +72,30 @@ namespace Horo::Network {
             }
             destination = destination.subspan(width);
         }
+
+        /** @brief Read one unsigned scalar after checking the containing header or complete record region. */
+        std::uint64_t Take(std::span<const std::byte> &input, const std::size_t width) noexcept {
+            std::uint64_t value{};
+            for (const auto byte : input.first(width))
+                value = (value << 8U) | std::to_integer<std::uint8_t>(byte);
+            input = input.subspan(width);
+            return value;
+        }
+
+        /** @brief A segment following a clear may start above one. Internal gaps and wrap are invalid. */
+        bool ReadEntries(std::span<const std::byte> input, NetworkDiagnosticCaptureReview &candidate) noexcept {
+            std::uint64_t previous{};
+            for (auto &row : std::span{candidate.capture.records}.first(candidate.capture.size)) {
+                row.sequence = Take(input, 8);
+                const auto kind = Take(input, 1);
+                if (!kind || kind > Kinds.size() || !row.sequence || (previous && row.sequence != previous + 1))
+                    return false;
+                row.kind = Kinds[kind - 1];
+                row.amount = Take(input, 8);
+                previous = row.sequence;
+            }
+            return true;
+        }
     }  // namespace
 
     /** @copydoc EncodeNetworkDiagnosticCapture */
@@ -88,8 +114,8 @@ namespace Horo::Network {
         const auto omitted = capture.size - count;
         constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
         const auto dropped = capture.dropped > maximum - omitted ? maximum : capture.dropped + omitted;
-        Append(output, 0x484e4443U, 4);  // HNDC
-        Append(output, 1, 1);
+        Append(output, Magic, 4);
+        Append(output, Version, 1);
         Append(output, Code(Providers, snapshot.provider), 1);
         Append(output, snapshot.capturePaused, 1);
         Append(output, 0, 1);
@@ -101,5 +127,33 @@ namespace Horo::Network {
             Append(output, row.amount, 8);
         }
         return {Status::Complete, bytes, dropped};
+    }
+
+    /** @copydoc DecodeNetworkDiagnosticCapture */
+    NetworkDiagnosticCaptureStatus DecodeNetworkDiagnosticCapture(std::span<const std::byte> input,
+                                                                  NetworkDiagnosticCaptureReview &review) noexcept {
+        if (input.size() < HeaderBytes || input.size() > MaximumNetworkDiagnosticCaptureBytes)
+            return Status::Invalid;
+        if (Take(input, 4) != Magic || Take(input, 1) != Version)
+            return Status::Invalid;
+        const auto provider = Take(input, 1);
+        const auto paused = Take(input, 1);
+        const auto reserved = Take(input, 1);
+        const auto count = Take(input, 4);
+        const auto dropped = Take(input, 8);
+        if (!provider || provider > Providers.size() || paused > 1 || reserved)
+            return Status::Invalid;
+        if (count > Capacity || input.size() != count * RecordBytes || (!count && dropped))
+            return Status::Invalid;
+
+        NetworkDiagnosticCaptureReview candidate;
+        candidate.provider = Providers[provider - 1];
+        candidate.capturePaused = paused != 0;
+        candidate.capture.size = static_cast<std::size_t>(count);
+        candidate.capture.dropped = dropped;
+        if (!ReadEntries(input, candidate))
+            return Status::Invalid;
+        review = candidate;
+        return Status::Complete;
     }
 }  // namespace Horo::Network

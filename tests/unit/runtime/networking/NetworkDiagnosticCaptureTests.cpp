@@ -85,6 +85,14 @@ namespace Horo::Network {
         const auto result = EncodeNetworkDiagnosticCapture(snapshot, Approve(snapshot), Published, output);
         REQUIRE(result.status == Status::Complete);
         REQUIRE(result.bytes == 20 + 5 * 17);
+        NetworkDiagnosticCaptureReview review;
+        REQUIRE(DecodeNetworkDiagnosticCapture(std::span{output}.first(result.bytes), review) == Status::Complete);
+        REQUIRE(review.capture.size == snapshot.capture.size);
+        for (std::size_t i = 0; i < review.capture.size; ++i) {
+            CHECK(review.capture.records[i].sequence == snapshot.capture.records[i].sequence);
+            CHECK(review.capture.records[i].kind == snapshot.capture.records[i].kind);
+            CHECK(review.capture.records[i].amount == snapshot.capture.records[i].amount);
+        }
         for (std::size_t i = 1; i < 5; ++i) {
             CHECK(output[20 + i * 17 + 7] == static_cast<std::byte>(i + 1));
             CHECK(output[20 + i * 17 + 8] == static_cast<std::byte>(i + 1));
@@ -115,6 +123,10 @@ namespace Horo::Network {
         snapshot.capture.dropped = std::numeric_limits<std::uint64_t>::max();
         result = EncodeNetworkDiagnosticCapture(snapshot, consent, Published, output);
         CHECK(result.dropped == snapshot.capture.dropped);
+        NetworkDiagnosticCaptureReview review;
+        REQUIRE(DecodeNetworkDiagnosticCapture(std::span{output}.first(result.bytes), review) == Status::Complete);
+        CHECK(review.capture.size == 2);
+        CHECK(review.capture.dropped == std::numeric_limits<std::uint64_t>::max());
         CHECK(output[19] == std::byte{0xff});
     }
 
@@ -200,5 +212,107 @@ namespace Horo::Network {
             snapshot.lastClearRevision = consent.lastClearRevision = snapshot.revision + 1;
         }
         Reject(snapshot, consent, Status::Invalid);
+    }
+
+    TEST_CASE_METHOD(CaptureFixture, "Offline segments rotate with explicit pause clear and renewed consent",
+                     "[network][diagnostic_capture]") {
+        Record(260);
+        REQUIRE(debugger.Request(Source, debugger.Snapshot().revision, NetworkCaptureAction::Pause));
+        REQUIRE(debugger.Publish(Source, Published));
+        const auto paused = debugger.Snapshot();
+        const auto first = Approve(paused);
+        Buffer output{};
+        const auto full = EncodeNetworkDiagnosticCapture(paused, first, Published, output);
+        REQUIRE(full.status == Status::Complete);
+        REQUIRE(full.bytes == output.size());
+        NetworkDiagnosticCaptureReview review;
+        REQUIRE(DecodeNetworkDiagnosticCapture(output, review) == Status::Complete);
+        CHECK(review.provider == NetworkDiagnosticProvider::Deterministic);
+        CHECK(review.capturePaused);
+        CHECK(review.capture.size == 256);
+        CHECK(review.capture.dropped == 4);
+        CHECK(review.capture.records.back().sequence == 256);
+        CHECK(debugger.Snapshot().capture.size == 256);
+
+        REQUIRE(debugger.Request(Source, paused.revision, NetworkCaptureAction::Clear));
+        REQUIRE(debugger.Request(Source, paused.revision, NetworkCaptureAction::Resume));
+        REQUIRE(debugger.Publish(Source, Published));
+        const auto cleared = debugger.Snapshot();
+        Reject(cleared, first, Status::Stale);
+        const auto empty = EncodeNetworkDiagnosticCapture(cleared, Approve(cleared), Published, output);
+        REQUIRE(empty.status == Status::Complete);
+        REQUIRE(DecodeNetworkDiagnosticCapture(std::span{output}.first(empty.bytes), review) == Status::Complete);
+        CHECK_FALSE(review.capturePaused);
+        CHECK(review.capture.size == 0);
+        CHECK(review.capture.dropped == 0);
+        CHECK(review.capture.records.back().sequence == 0);
+
+        REQUIRE(debugger.Observe(Source, packet));
+        REQUIRE(debugger.Publish(Source, Published));
+        const auto next = debugger.Snapshot();
+        const auto rotated = EncodeNetworkDiagnosticCapture(next, Approve(next), Published, output);
+        REQUIRE(rotated.status == Status::Complete);
+        debugger.Detach();
+        REQUIRE(DecodeNetworkDiagnosticCapture(std::span{output}.first(rotated.bytes), review) == Status::Complete);
+        REQUIRE(review.capture.size == 1);
+        CHECK(review.capture.records.front().sequence == 261);
+        CHECK(review.capture.records.front().amount == 513);
+    }
+
+    TEST_CASE_METHOD(CaptureFixture, "Offline review rejects hostile segments without publishing partial metadata",
+                     "[network][diagnostic_capture]") {
+        Record(2);
+        const auto snapshot = debugger.Snapshot();
+        Buffer output{};
+        const auto result = EncodeNetworkDiagnosticCapture(snapshot, Approve(snapshot), Published, output);
+        REQUIRE(result.status == Status::Complete);
+        REQUIRE(result.bytes == 54);
+        const auto segment = std::span{output}.first(result.bytes);
+        NetworkDiagnosticCaptureReview review;
+        review.provider = NetworkDiagnosticProvider::Other;
+        review.capturePaused = true;
+        review.capture.size = 1;
+        review.capture.dropped = 50;
+        review.capture.records[0] = {23, NetworkCaptureKind::Interest, 91};
+        const auto reject = [&](std::span<const std::byte> bytes) {
+            CHECK(DecodeNetworkDiagnosticCapture(bytes, review) == Status::Invalid);
+            CHECK(review.provider == NetworkDiagnosticProvider::Other);
+            CHECK(review.capturePaused);
+            CHECK(review.capture.size == 1);
+            CHECK(review.capture.dropped == 50);
+            CHECK(review.capture.records[0].sequence == 23);
+            CHECK(review.capture.records[0].kind == NetworkCaptureKind::Interest);
+            CHECK(review.capture.records[0].amount == 91);
+            CHECK(review.capture.records[1].sequence == 0);
+        };
+        for (std::size_t n = 0; n < segment.size(); ++n)
+            reject(segment.first(n));
+        reject(std::span{output}.first(result.bytes + 1));
+        reject(std::array<std::byte, MaximumNetworkDiagnosticCaptureBytes + 1>{});
+        const auto corrupt = [&](std::size_t offset, std::byte value) {
+            const auto original = segment[offset];
+            segment[offset] = value;
+            reject(segment);
+            segment[offset] = original;
+        };
+        corrupt(0, std::byte{0});
+        corrupt(4, std::byte{2});
+        corrupt(5, std::byte{0});
+        corrupt(5, std::byte{4});
+        corrupt(6, std::byte{2});
+        corrupt(7, std::byte{1});
+        corrupt(8, std::byte{0xff});
+        corrupt(11, std::byte{1});
+        corrupt(27, std::byte{0});
+        corrupt(44, std::byte{1});
+        corrupt(44, std::byte{3});
+        corrupt(45, std::byte{0});
+        corrupt(45, std::byte{6});
+        std::ranges::fill(segment.subspan(20, 8), std::byte{0xff});
+        segment[44] = std::byte{0};
+        reject(segment);
+        segment[11] = std::byte{0};
+        segment[19] = std::byte{1};
+        reject(segment.first(20));
     }
 }  // namespace Horo::Network

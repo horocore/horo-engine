@@ -2,7 +2,7 @@
 
 /**
  * @file NetworkDiagnosticCapture.h
- * @brief Consent-bound in-memory export of sanitized diagnostic metadata.
+ * @brief Consent-bound export and bounded offline review of sanitized diagnostic metadata.
  */
 
 #include "Horo/Network/NetworkDebugger.h"
@@ -12,8 +12,25 @@
 #include <span>
 
 namespace Horo::Network {
+    /** @brief Maximum number of approved metadata entries in one version-one segment. */
+    inline constexpr std::size_t MaximumNetworkDiagnosticCaptureRecords = 256;
+
     /** @brief Largest version-one capture, a 20-byte header and 256 metadata records of 17 bytes. */
-    inline constexpr std::size_t MaximumNetworkDiagnosticCaptureBytes = 20 + 256 * 17;
+    inline constexpr std::size_t MaximumNetworkDiagnosticCaptureBytes = 20 + MaximumNetworkDiagnosticCaptureRecords * 17;
+
+    /** @brief Offline observation with no connection handle, source identity or payload. */
+    struct NetworkDiagnosticCaptureEntry final {
+        std::uint64_t sequence{};
+        NetworkCaptureKind kind{NetworkCaptureKind::Count};
+        std::uint64_t amount{}; /**< Counter or tick in the original collector's units. */
+    };
+
+    /** @brief Detached, oldest-first metadata from one complete segment. */
+    struct NetworkDiagnosticCaptureReview final {
+        NetworkDiagnosticProvider provider{NetworkDiagnosticProvider::Unavailable};
+        bool capturePaused{};
+        NetworkDiagnosticHistory<NetworkDiagnosticCaptureEntry, MaximumNetworkDiagnosticCaptureRecords> capture{};
+    };
 
     /** @brief Host-owned approval for one displayed publication. Instrumentation alone never authorizes export. */
     struct NetworkDiagnosticCaptureConsent final {
@@ -56,4 +73,13 @@ namespace Horo::Network {
                                                                                 const NetworkDiagnosticCaptureConsent &consent,
                                                                                 std::uint64_t nowNanoseconds,
                                                                                 std::span<std::byte> output) noexcept;
+
+    /**
+     * @brief Validate one exact version-one segment without allocation, I/O or debugger access.
+     * @param input Exact encoded bytes. Trailing data and concatenated segments are rejected.
+     * @param review Caller-owned offline metadata, replaced only on complete success.
+     * @return Complete for structurally valid metadata or Invalid. This does not authenticate the producer.
+     */
+    [[nodiscard]] NetworkDiagnosticCaptureStatus DecodeNetworkDiagnosticCapture(std::span<const std::byte> input,
+                                                                                NetworkDiagnosticCaptureReview &review) noexcept;
 }  // namespace Horo::Network
