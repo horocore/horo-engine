@@ -208,6 +208,40 @@ TEST_CASE("Color output requires the exact admitted native encoding without neut
     REQUIRE(PrepareColorPipeline(request).HasError());
 }
 
+TEST_CASE("A display-linear HUD accessibility plan cannot silently switch from SDR100 to an HDR route", "[renderer][color][runtime_ui]") {
+    ColorPipelineFixture fixture;
+    auto request = fixture.Request();
+    request.displayAccessibility = Accessibility::ColorblindSettings{.mode = Accessibility::ColorblindMode::Tritanopia};
+    const auto plan = PrepareColorPipeline(request);
+    REQUIRE(plan.HasValue());
+    REQUIRE(plan.Value().DisplayAccessibilityTransform().has_value());
+    const auto original = plan.Value().DisplayAccessibilityTransform()->values;
+
+    auto &active = request.output.active;
+    active.format = RenderTextureFormat::Rgba16Float;
+    active.dynamicRange = RenderDisplayDynamicRange::High;
+    SECTION("Linear EDR") {
+        active.colorSpace = RenderDisplayColorSpace::DisplayP3;
+        active.transfer = RenderDisplayTransferFunction::Linear;
+    }
+    SECTION("Rec.2020 PQ") {
+        active.colorSpace = RenderDisplayColorSpace::Rec2020;
+        active.transfer = RenderDisplayTransferFunction::Pq;
+    }
+    request.output.requested.color = active;
+    request.output.display.hdr = RenderDisplayHdrSupport::Supported;
+    request.output.display.linearHeadroom = 2.0F;
+    request.output.display.potentialLinearHeadroom = 2.0F;
+    request.outputBitDepth = 16;
+    REQUIRE(request.output.requested.IsValid());
+    REQUIRE(request.output.display.IsValid());
+    const auto rejected = PrepareColorPipeline(request);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == ColorPipelineErrors::UnsupportedOutput.code.Value());
+    CHECK(plan.Value().Inputs().output.active.dynamicRange == RenderDisplayDynamicRange::Standard);
+    CHECK(plan.Value().DisplayAccessibilityTransform()->values == original);
+}
+
 TEST_CASE("Color candidate capacity failure and cancellation leave previous candidate usable", "[renderer][color]") {
     ColorPipelineFixture fixture;
     auto request = fixture.Request();
