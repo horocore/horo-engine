@@ -81,8 +81,10 @@ namespace Horo::Audio {
                                                          const std::span<const AudioAcousticRegionBinding> regions) noexcept {
         using enum AudioGeometryStatus;
         const bool active = Active();
+        // Zero cannot identify an older activation. A fresh edit with no generation must close admission.
         if (!topology_.IsCurrent(stamp.scene, stamp.topologyRevision) || stamp.geometryRevision <= lastRevision_ ||
-            (stamp.provider == current_.provider && stamp.providerGeneration < current_.providerGeneration))
+            (stamp.providerGeneration != 0 && stamp.provider == current_.provider &&
+             stamp.providerGeneration < current_.providerGeneration))
             return Stale;
 
         // A current world edit cannot leave the old model active even when its replacement is malformed.
