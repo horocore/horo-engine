@@ -323,6 +323,28 @@ namespace Horo::Runtime::Ui {
             }
         }
 
+        TEST_CASE_METHOD(HitTestFixture, "Oblique world rays preserve the selected side of a child boundary",
+                         "[runtime_ui][hit_test][world]") {
+            auto store = HitStore(UiRenderMode::WorldSpace);
+            const auto snapshot = std::move(store.Publish(layout, projection)).Value();
+            const auto canvas = layout.Descriptor().canvas;
+            constexpr float side = 1.0F / 64;
+            // Both rays cross x = 0, placing them 127/256 of the way across the canvas, just inside the child.
+            constexpr UiWorldCanvasProjection plane{{-side * 127 / 256, 0, 0}, {side, 0, 0}, {0, -side, 0}};
+            const auto presented = Presented(canvas, layout.Descriptor().interaction, 1, plane);
+            constexpr Math::Vec3 direction{0.5F, 0, -0.8660254F};
+            const float distance = GENERATE(1.0F, 8192.0F);
+            CAPTURE(distance);
+            const Math::Vec3 origin{-direction.x * distance, -side / 4, -direction.z * distance};
+            const UiWorldRayQuery query{View(), canvas, {origin, direction, 0, distance}};
+            const auto hit = snapshot.HitTestWorld(query, presented);
+            REQUIRE(hit.HasValue());
+            REQUIRE(hit.Value());
+            CHECK(hit.Value()->logicalPosition == UiLogicalPoint{99, 50});
+            CHECK(hit.Value()->element == projection[2].element);
+            CHECK(hit.Value()->rayDistance == distance);
+        }
+
         TEST_CASE_METHOD(HitTestFixture, "World hit testing uses the exact successful placement and revokes it on presentation loss",
                          "[runtime_ui][hit_test][world]") {
             auto store = HitStore(UiRenderMode::WorldSpace);
