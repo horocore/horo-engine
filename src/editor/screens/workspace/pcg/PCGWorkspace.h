@@ -33,6 +33,13 @@ namespace Horo::Editor {
     /** @brief Synchronizes presentation after an immutable publication, dropping stale semantic references.
      * @param document Existing projection. @param snapshot Current canonical lease. */
     void RefreshPCGCanvas(PCGWorkspaceDocument &document, const PCGDocumentSnapshot &snapshot);
+    /** @brief Brings the first selected node to the canvas origin, reducing zoom only when pan would exceed its bounds.
+     * @param state Valid workspace presentation. Empty selection leaves the view unchanged. */
+    void FocusPCGSelection(PCGCanvasState &state) noexcept;
+    /** @brief Applies bounded zoom while keeping the graph under the pointer stationary where pan permits.
+     * @param state Valid workspace presentation. @param pivot Pointer offset from the canvas origin.
+     * @param zoom Requested absolute zoom. */
+    void ZoomPCGCanvas(PCGCanvasState &state, Math::Vec2 pivot, float zoom) noexcept;
     /** @brief Cancels workspace-only gestures, restoring the drag origin without source/history changes.
      * @param state Workspace-owned gesture state. */
     void CancelPCGCanvasGesture(PCGCanvasState &state);

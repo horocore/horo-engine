@@ -16,9 +16,16 @@ namespace Horo::Editor {
             return std::ranges::find(data.nodes, id, &PCG::PCGGraphNode::id) != data.nodes.end();
         }
 
+        constexpr float CanvasLimit = 1'000'000.0F;
+
+        /** @brief Keeps zoom-derived offsets within the same bounds as direct panning. */
+        Math::Vec2 BoundedPan(const Math::Vec2 pan) noexcept {
+            return {std::clamp(pan.x, -CanvasLimit, CanvasLimit), std::clamp(pan.y, -CanvasLimit, CanvasLimit)};
+        }
+
         /** @brief Finite presentation bounds prevent malformed widget requests from poisoning subsequent frames. */
         bool PositionValid(Math::Vec2 position) {
-            return Math::IsFinite(position) && std::abs(position.x) <= 1'000'000.0F && std::abs(position.y) <= 1'000'000.0F;
+            return Math::IsFinite(position) && std::abs(position.x) <= CanvasLimit && std::abs(position.y) <= CanvasLimit;
         }
 
         /** @brief Allocates after the greatest live identity with explicit exhaustion rejection. */
@@ -111,6 +118,29 @@ namespace Horo::Editor {
                 return Reject<void>(PCGDocumentCommandFailureReason::Invalid);
         }
         return Result<void>::Success();
+    }
+
+    /** @copydoc FocusPCGSelection */
+    void FocusPCGSelection(PCGCanvasState &state) noexcept {
+        if (state.selection.empty())
+            return;
+        const auto found = std::ranges::find(state.placements, state.selection.front(), &PCGNodePlacement::node);
+        if (found == state.placements.end())
+            return;
+        const auto position = found->position;
+        const float extent = std::max(std::abs(position.x), std::abs(position.y));
+        if (extent * state.zoom > CanvasLimit)
+            state.zoom = CanvasLimit / extent;
+        state.pan = BoundedPan(-position * state.zoom);
+    }
+
+    /** @copydoc ZoomPCGCanvas */
+    void ZoomPCGCanvas(PCGCanvasState &state, const Math::Vec2 pivot, const float zoom) noexcept {
+        const float next = std::clamp(zoom, 0.25F, 2.0F);
+        if (next == state.zoom)
+            return;
+        state.pan = BoundedPan(pivot - (pivot - state.pan) * (next / state.zoom));
+        state.zoom = next;
     }
 
     /** @copydoc CancelPCGCanvasGesture */

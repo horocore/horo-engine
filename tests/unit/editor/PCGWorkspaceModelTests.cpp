@@ -22,6 +22,44 @@ namespace Horo::Editor {
         CHECK_FALSE(projection.snapshot.dirty);
     }
 
+    TEST_CASE("PCG focus and pointer zoom respect canvas limits without moving nodes", "[unit][editor][pcg][canvas]") {
+        auto opened = PCGGraphDocument::Open(Asset(), Identity(), {Asset(9), 1}, Capture(), Catalog());
+        REQUIRE(opened.HasValue());
+        PCGWorkspaceDocument projection;
+        RefreshPCGCanvas(projection, opened.Value().Snapshot().Value());
+        auto &state = projection.canvas;
+        auto &node = state.placements.front();
+        state.selection = {node.node};
+        state.zoom = 2.0F;
+
+        SECTION("focus fits either limiting axis and preserves ordinary zoom") {
+            const auto checkFocus = [&](Math::Vec2 position, float expectedZoom) {
+                state.zoom = 2.0F;
+                node.position = position;
+                FocusPCGSelection(state);
+                CHECK(state.zoom == expectedZoom);
+                CHECK(state.pan + position * state.zoom == Math::Vec2{});
+                CHECK(node.position == position);
+                CHECK(ValidatePCGCanvas(state, *projection.snapshot.source).HasValue());
+            };
+            checkFocus({20, -40}, 2.0F);
+            checkFocus({800'000, -20}, 1.25F);
+            checkFocus({30, -1'000'000}, 1.0F);
+        }
+        SECTION("pointer zoom preserves its pivot and clamps both pan directions") {
+            state.pan = {20, -40};
+            ZoomPCGCanvas(state, {60, 80}, 1.0F);
+            CHECK(state.pan == Math::Vec2{40, 20});
+            state.pan = {-900'000, 900'000};
+            ZoomPCGCanvas(state, {60, 80}, 2.0F);
+            CHECK(state.pan == Math::Vec2{-1'000'000, 1'000'000});
+            CHECK(ValidatePCGCanvas(state, *projection.snapshot.source).HasValue());
+        }
+        REQUIRE(state.selection.size() == 1);
+        CHECK(state.selection.front() == node.node);
+        CHECK_FALSE(projection.snapshot.dirty);
+    }
+
     TEST_CASE("PCG node and pin identity exhaustion rejects without a partial creation transaction", "[unit][editor][pcg][canvas]") {
         auto data = Graph();
         SECTION("node identity") {
