@@ -737,6 +737,29 @@ namespace Horo::Tests::OpenXR {
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR stereo discovery validates the whole blend inventory before publishing runtime preferences",
+              "[unit][xr][native][setup]") {
+        CensusFixture fixture;
+        REQUIRE(fixture.owner.PrepareDiscovery(fixture.Discovery()).HasValue());
+        const auto attempt = fixture.preflight.Attempt();
+        const auto malformed = GENERATE(XrEnvironmentBlendMode{}, XR_ENVIRONMENT_BLEND_MODE_OPAQUE);
+        const std::array invalid{XR_ENVIRONMENT_BLEND_MODE_OPAQUE, malformed};
+        fixture.census.stereoBlendModes = invalid;
+        RequireFailureIdentity(fixture.owner.DiscoverSystem(attempt), XRErrors::OperationInvalid);
+        CHECK(fixture.native.liveSessions == 0);
+
+        constexpr std::array valid{XR_ENVIRONMENT_BLEND_MODE_ADDITIVE, XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND,
+                                   XR_ENVIRONMENT_BLEND_MODE_OPAQUE};
+        fixture.census.stereoBlendModes = valid;
+        const auto retried = fixture.owner.DiscoverSystem(attempt);
+        REQUIRE(retried.HasValue());
+        const auto &census = retried.Value();
+        REQUIRE(census.primaryBlendModeCount == valid.size());
+        CHECK(std::ranges::equal(std::span{census.primaryBlendModes}.first(census.primaryBlendModeCount), valid));
+        CHECK(fixture.native.liveSessions == 0);
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR quad discovery preserves native role order without changing stereo admission", "[unit][xr][native][quad]") {
         using enum XRCapabilityState;
         CensusFixture fixture;

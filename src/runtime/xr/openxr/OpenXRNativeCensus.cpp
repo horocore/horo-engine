@@ -194,6 +194,14 @@ namespace Horo::XR::OpenXRInternal {
                    view.maxImageRectHeight <= limits.maxSwapchainImageHeight;
         }
 
+        /** @brief Checks every advertised mode while retaining native preference order. */
+        template <std::size_t Size> bool ValidBlendModes(const std::array<XrEnvironmentBlendMode, Size> &modes, const std::uint32_t count) {
+            return Unique(modes, count) && std::ranges::all_of(std::span{modes}.first(count), [](const auto mode) {
+                return mode == XR_ENVIRONMENT_BLEND_MODE_OPAQUE || mode == XR_ENVIRONMENT_BLEND_MODE_ADDITIVE ||
+                       mode == XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND;
+            });
+        }
+
         /** @brief Reads the complete primary stereo view and blend-mode publication from the actual selected system. */
         Result<void> ReadPrimary(const NativeDiscoveryBorrow &owner, NativeSystemCensus &census) {
             const auto views = Resolve<PFN_xrEnumerateViewConfigurationViews>(owner, "xrEnumerateViewConfigurationViews");
@@ -217,9 +225,9 @@ namespace Horo::XR::OpenXRInternal {
             if (modes.HasError())
                 return Result<void>::Failure(modes.ErrorValue());
             census.primaryBlendModeCount = modes.Value();
-            return Unique(census.primaryBlendModes, census.primaryBlendModeCount)
+            return ValidBlendModes(census.primaryBlendModes, census.primaryBlendModeCount)
                        ? Result<void>::Success()
-                       : Result<void>::Failure(MakeError(XRErrors::OperationInvalid, "Duplicate native blend mode"));
+                       : Result<void>::Failure(MakeError(XRErrors::OperationInvalid, "Invalid or duplicate native blend mode"));
         }
 
         /** @brief Forms observed pre-session facts without claiming reference spaces, formats or engine capabilities. */
@@ -311,11 +319,7 @@ namespace Horo::XR::OpenXRInternal {
                 Enumerate(blends.Value(), "xrEnumerateEnvironmentBlendModes", result.blendModes, owner.instance, owner.system, config);
             if (modes.HasError())
                 return {QuadEnumerationFailure(modes.ErrorValue())};
-            const auto publishedModes = std::span{result.blendModes}.first(modes.Value());
-            if (!Unique(result.blendModes, modes.Value()) || !std::ranges::all_of(publishedModes, [](const auto mode) {
-                return mode == XR_ENVIRONMENT_BLEND_MODE_OPAQUE || mode == XR_ENVIRONMENT_BLEND_MODE_ADDITIVE ||
-                       mode == XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND;
-            }))
+            if (!ValidBlendModes(result.blendModes, modes.Value()))
                 return {Incompatible};
 
             result.views = geometry.Value();
