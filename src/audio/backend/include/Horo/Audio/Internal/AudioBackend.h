@@ -11,6 +11,7 @@
 #include "Horo/Audio/AudioPlanarBlock.h"
 
 #include <array>
+#include <new>
 #include <utility>
 #include <vector>
 
@@ -44,21 +45,26 @@ namespace Horo::Audio::Backend {
          */
         [[nodiscard]] static Result<AudioCaptureDiscovery> Between(const AudioCaptureDeviceSnapshot &before,
                                                                    const AudioCaptureDeviceSnapshot &after) {
-            auto changes = DescribeAudioCaptureDeviceChanges(before, after);
-            if (changes.HasError())
-                return Result<AudioCaptureDiscovery>::Failure(changes.ErrorValue());
-            AudioCaptureDiscovery discovery{after, std::move(changes).Value()};
-            const std::array roles{AudioDefaultDeviceRole::Console, AudioDefaultDeviceRole::Multimedia,
-                                   AudioDefaultDeviceRole::Communications};
-            const std::array previous{before.defaults.console, before.defaults.multimedia, before.defaults.communications};
-            const std::array current{after.defaults.console, after.defaults.multimedia, after.defaults.communications};
-            for (std::size_t i = 0; i < roles.size(); ++i) {
-                if (previous[i] != current[i])
-                    discovery.defaultChanges[i] = AudioCaptureDefaultChange{roles[i], previous[i], current[i]};
+            using Output = Result<AudioCaptureDiscovery>;
+            try {
+                auto changes = DescribeAudioCaptureDeviceChanges(before, after);
+                if (changes.HasError())
+                    return Output::Failure(changes.ErrorValue());
+                AudioCaptureDiscovery discovery{after, std::move(changes).Value()};
+                const std::array roles{AudioDefaultDeviceRole::Console, AudioDefaultDeviceRole::Multimedia,
+                                       AudioDefaultDeviceRole::Communications};
+                const std::array previous{before.defaults.console, before.defaults.multimedia, before.defaults.communications};
+                const std::array current{after.defaults.console, after.defaults.multimedia, after.defaults.communications};
+                for (std::size_t i = 0; i < roles.size(); ++i) {
+                    if (previous[i] != current[i])
+                        discovery.defaultChanges[i] = AudioCaptureDefaultChange{roles[i], previous[i], current[i]};
+                }
+                if (before.permission != after.permission)
+                    discovery.permissionChange = AudioCapturePermissionChange{before.permission, after.permission};
+                return Output::Success(std::move(discovery));
+            } catch (const std::bad_alloc &) {
+                return Output::Failure(MakeError(AudioErrors::MemoryAllocationFailed));
             }
-            if (before.permission != after.permission)
-                discovery.permissionChange = AudioCapturePermissionChange{before.permission, after.permission};
-            return Result<AudioCaptureDiscovery>::Success(std::move(discovery));
         }
     };
 
