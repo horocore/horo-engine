@@ -2307,6 +2307,7 @@ TEST_CASE("Float settings capture exact model values and both native step sizes"
     ImGuiTestContext gui{{800, 500}};
     Metadata::EditorControlMetadataCapture capture;
     REQUIRE(capture.Bind(gui.context));
+    gui.io->ConfigMacOSXBehaviors = GENERATE(false, true);
     float value = 3.125F;
     const auto draw = [&] {
         ImGui::SetNextWindowSize({600, 450}, ImGuiCond_Always);
@@ -2334,7 +2335,7 @@ TEST_CASE("Float settings capture exact model values and both native step sizes"
         CHECK(capture.Frame().controls.front().value.number == value);
     };
     click(2, value + 0.1F);
-    gui.io->AddKeyEvent(ImGuiMod_Ctrl, true);
+    gui.io->AddKeyEvent(gui.io->ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, true);
     click(1, value - 1.0F);
 
     value = std::numeric_limits<float>::quiet_NaN();
