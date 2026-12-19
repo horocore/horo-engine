@@ -227,6 +227,7 @@ TEST_CASE("UI harness transfers coroutine exceptions after joining", "[ui][imgui
 
     REQUIRE(result.exception != nullptr);
     REQUIRE_FALSE(result.Succeeded());
+    REQUIRE_THROWS_AS(std::rethrow_exception(result.exception), std::runtime_error);
     REQUIRE(result.exceptionMessage == "scenario failure");
     REQUIRE(result.testEngineLog.find("scenario failure") != std::string::npos);
 }
@@ -256,6 +257,7 @@ TEST_CASE("UI harness aborts after a GUI coroutine exception", "[ui][imgui][edit
     });
 
     REQUIRE(result.exception != nullptr);
+    REQUIRE_THROWS_AS(std::rethrow_exception(result.exception), std::runtime_error);
     REQUIRE(result.exceptionMessage == "GUI frame failure");
     REQUIRE_FALSE(result.frameBudgetExceeded);
     REQUIRE_FALSE(result.Succeeded());

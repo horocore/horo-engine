@@ -18,6 +18,9 @@ namespace Horo::Tests {
             result.exception = std::current_exception();
             try {
                 throw;
+            } catch (const std::runtime_error &error) {
+                // Apple builds can miss the base-class handler for a runtime_error from a UI callback.
+                result.exceptionMessage = error.what();
             } catch (const std::exception &error) {
                 result.exceptionMessage = error.what();
             } catch (...) {
