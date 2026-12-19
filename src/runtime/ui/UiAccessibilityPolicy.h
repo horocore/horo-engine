@@ -3,6 +3,10 @@
 #include "Horo/Runtime/Ui/UiAccessibility.h"
 
 namespace Horo::Runtime::Ui::AccessibilityInternal {
+    /** @brief Checks whether validated UTF-8 includes text beyond separators, controls and formatting.
+     * @param text Validated text to inspect. @return True when it contains a non-ignorable content scalar.
+     */
+    [[nodiscard]] bool HasReadableContent(std::string_view text) noexcept;
     [[nodiscard]] bool IsKnownRole(UiAccessibilityRole role) noexcept;
     [[nodiscard]] bool IsKnownSource(UiAccessibilityControlSource source) noexcept;
     [[nodiscard]] bool IsKnownTextSource(UiAccessibilityTextSource source) noexcept;

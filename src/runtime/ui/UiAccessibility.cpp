@@ -13,7 +13,6 @@
 #include <new>
 #include <ranges>
 #include <string_view>
-#include <utf8proc.h>
 #include <utility>
 
 namespace Horo::Runtime::Ui {
@@ -37,6 +36,7 @@ namespace Horo::Runtime::Ui {
         using AccessibilityInternal::AllowsSelection;
         using AccessibilityInternal::AllowsValue;
         using AccessibilityInternal::FindProjectionIndex;
+        using AccessibilityInternal::HasReadableContent;
         using AccessibilityInternal::IsKnownActionKind;
         using AccessibilityInternal::IsKnownActionValueKind;
         using AccessibilityInternal::IsKnownErrorKind;
@@ -63,24 +63,6 @@ namespace Horo::Runtime::Ui {
             }) != lookup.end())
                 return Failure<void>(UiErrors::AccessibilitySchemaInvalid);
             return Result<void>::Success();
-        }
-
-        /** @brief Separators, controls and formatting alone cannot supply an accessible name or error. */
-        [[nodiscard]] bool HasReadableContent(std::string_view text) noexcept {
-            while (!text.empty()) {
-                utf8proc_int32_t scalar{};
-                const auto length = utf8proc_iterate(reinterpret_cast<const utf8proc_uint8_t *>(text.data()),
-                                                     static_cast<utf8proc_ssize_t>(text.size()), &scalar);
-                if (length <= 0)
-                    return false;
-                const auto *property = utf8proc_get_property(scalar);
-                const auto category = property->category;
-                if (!property->ignorable && category != UTF8PROC_CATEGORY_ZS && category != UTF8PROC_CATEGORY_ZL &&
-                    category != UTF8PROC_CATEGORY_ZP && category != UTF8PROC_CATEGORY_CC && category != UTF8PROC_CATEGORY_CF)
-                    return true;
-                text.remove_prefix(static_cast<std::size_t>(length));
-            }
-            return false;
         }
 
         [[nodiscard]] Result<void> ValidateText(const UiAccessibilityTextInput &text, const bool allowEmpty = true) {

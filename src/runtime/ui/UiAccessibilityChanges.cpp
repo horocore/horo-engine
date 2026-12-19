@@ -4,6 +4,7 @@
 #include "Horo/Runtime/Ui/UiErrors.h"
 #include "Horo/Runtime/Ui/UiPresentationReceipt.h"
 #include "UiAccessibilityAnnouncementQueue.h"
+#include "UiAccessibilityPolicy.h"
 
 #include <algorithm>
 #include <new>
@@ -162,8 +163,8 @@ namespace Horo::Runtime::Ui {
         bool ValidOccurrence(const UiAccessibilityAnnouncementInput &announcement) noexcept {
             return announcement.id.value != 0 && announcement.policy <= UiAccessibilityAnnouncementPolicy::Assertive &&
                    announcement.kind <= UiAccessibilityAnnouncementKind::Status &&
-                   announcement.text.source <= UiAccessibilityTextSource::UserContent && !announcement.text.text.empty() &&
-                   IsValidUtf8ScalarSequence(announcement.text.text);
+                   announcement.text.source <= UiAccessibilityTextSource::UserContent &&
+                   IsValidUtf8ScalarSequence(announcement.text.text) && AccessibilityInternal::HasReadableContent(announcement.text.text);
         }
 
         /** @brief Requires validation speech to describe the exact error admitted in the immutable snapshot. */
