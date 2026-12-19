@@ -411,6 +411,23 @@ TEST_CASE("UI Canvas recovery checkpoints survive close and fence external sourc
         CHECK(document.InspectRecovery(recovery).Value() == std::optional{checkpoint});
         CHECK(LoadUiCanvasDocument(project.DocumentPath()).Value().document.Revision().Value() == 8);
     }
+    SECTION("discard retires a restored checkpoint already removed by another workspace") {
+        REQUIRE(document.Recover(clean, checkpoint, recovery).HasValue());
+        REQUIRE(recovery.Discard(checkpoint).HasValue());
+        CHECK(document.DiscardRecovery(nextOwner, recovery, &checkpoint).HasError());
+        CHECK(document.HasRecoveryCheckpoint());
+        REQUIRE(document.DiscardRecovery(nextOwner, recovery).HasValue());
+        CHECK_FALSE(document.HasRecoveryCheckpoint());
+        CHECK(document.IsDirty());
+        REQUIRE(document.Replace(MakeDocument(3)).HasValue());
+        REQUIRE(document.Autosave(nextOwner, recovery).HasValue());
+        const auto newest = document.InspectRecovery(recovery);
+        REQUIRE(newest.HasValue());
+        REQUIRE(newest.Value());
+        CHECK(newest.Value()->sessionOwner == nextOwner);
+        CHECK(newest.Value()->revision == document.CurrentState().value);
+        CHECK(LoadUiCanvasDocument(project.DocumentPath()).Value().document.Revision().Value() == 1);
+    }
     SECTION("explicit restore transfers recovery only after editing the new owner") {
         CHECK(document.Recover(first.CurrentState(), checkpoint, recovery).HasError());
         REQUIRE(document.Recover(clean, checkpoint, recovery).HasValue());
