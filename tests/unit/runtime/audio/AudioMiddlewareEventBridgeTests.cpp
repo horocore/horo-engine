@@ -310,6 +310,20 @@ namespace Horo::Audio::Internal {
         REQUIRE(f.budget.Usage().active == 0);
     }
 
+    TEST_CASE("A middleware failure may precede playback but cannot predate submission", "[audio][middleware][bridge]") {
+        BridgeFixture f;
+        f.Post();
+        CHECK(f.Report(Phase::Retired, 2, 89, 0, 0, true).status == Status::Stale);
+        CHECK(f.budget.Usage().active == 1);
+        CHECK(f.budget.Usage().reservedPhysical == f.binding.physical);
+
+        const auto failure = f.Report(Phase::Retired, 2, 90, 0, 0, true);
+        CHECK(failure.status == Status::Failed);
+        CHECK(failure.postRequest == f.frame.requestId);
+        CHECK(f.budget.Usage().active == 0);
+        CHECK(f.budget.Usage().reservedPhysical == 0);
+    }
+
     TEST_CASE("Cancellation retains middleware tokens until a correlated retirement", "[audio][middleware][bridge]") {
         BridgeFixture f;
         f.Post();
