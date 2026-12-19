@@ -73,8 +73,10 @@ namespace Horo::XR {
         if (sessions_->nextFrameSequence_ == 0 || sessions_->frameContinuity_ == 0)
             return {XRFrameStatus::SequenceExhausted, {}};
 
-        if (frameContinuity_ != sessions_->frameContinuity_)
+        if (frameContinuity_ != sessions_->frameContinuity_) {
+            lastEnded_ = {};
             previousProjection_.reset();
+        }
         frameContinuity_ = sessions_->frameContinuity_;
         const XRFrameId frame{session, configuration_, revision_, sessions_->nextFrameSequence_++};
         sessions_->outstandingFrameSequence_ = frame.sequence;
@@ -342,7 +344,8 @@ namespace Horo::XR {
             frame.capabilityRevision != revision_)
             return XRFrameStatus::StalePlan;
         if (current_.phase == XRFramePhase::Idle)
-            return frame == lastEnded_ ? XRFrameStatus::Duplicate : XRFrameStatus::StaleFrame;
+            return frame == lastEnded_ && frameContinuity_ == sessions_->frameContinuity_ ? XRFrameStatus::Duplicate
+                                                                                          : XRFrameStatus::StaleFrame;
         return frame == current_.frame ? XRFrameStatus::Ok : XRFrameStatus::StaleFrame;
     }
 
