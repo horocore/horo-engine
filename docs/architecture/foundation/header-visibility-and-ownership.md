@@ -1943,3 +1943,9 @@ private activation guard in `TransportBackendComposition`.
 `HoroEngine::NetworkRuntime` owns `Horo/Network/NetworkPlayerRoster.h`.
 Hosts supply admission policy and activated peer lifetimes. The generated
 NetworkRuntime public header consumer covers this additive API.
+
+## NET-007.6 Authoritative game lifecycle
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/NetworkGameSession.h` and
+its generated standalone header check. This opt-in owner composes the player
+roster and replication leases without introducing a transport dependency.

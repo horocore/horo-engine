@@ -850,6 +850,7 @@ add_library(HoroNetworkRuntime STATIC
         runtime/networking/LocalCorrectionPresentation.cpp
         runtime/networking/ReplicationInspection.cpp
         runtime/networking/PeerSessionLifecycle.cpp
+        runtime/networking/NetworkGameSession.cpp
         runtime/networking/NetworkPlayerRoster.cpp
         runtime/networking/ReplicationWorldLifecycle.cpp
         runtime/networking/ReplicationStateCapture.cpp
