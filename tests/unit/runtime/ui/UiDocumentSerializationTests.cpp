@@ -4,6 +4,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
+#include <limits>
 #include <nlohmann/json.hpp>
 #include <ranges>
 #include <string>
@@ -227,6 +228,27 @@ namespace Horo::Runtime::Ui {
             REQUIRE(decoded.Value().LocalizedAssets()[1].FallbackPolicy() == UiLocalizedAssetFallbackPolicy::Omit);
             REQUIRE_FALSE(decoded.Value().LocalizedAssets()[1].NeutralAsset().has_value());
             REQUIRE(SerializeUiDocument(decoded.Value()).Value() == encoded.Value());
+        }
+
+        TEST_CASE("Localized integer arguments reject unsigned overflow before formatting",
+                  "[runtime_ui][document][serialization][localization]") {
+            constexpr auto maximum = std::numeric_limits<std::int64_t>::max();
+            auto document = nlohmann::json::parse(SerializeUiDocument(MakeDocument()).Value());
+            auto &argument = document.at("localizedTexts").at(0).at("arguments").at(0).at("value");
+            for (const auto *type : {"int", "dateTime", "duration"}) {
+                CAPTURE(type);
+                argument["type"] = type;
+                argument["value"] = maximum;
+                const auto valid = DeserializeUiDocument(document.dump());
+                REQUIRE(valid.HasValue());
+                const auto roundTrip = nlohmann::json::parse(SerializeUiDocument(valid.Value()).Value());
+                CHECK(roundTrip.at("localizedTexts").at(0).at("arguments").at(0).at("value") == argument);
+
+                argument["value"] = static_cast<std::uint64_t>(maximum) + 1;
+                const auto overflow = DeserializeUiDocument(document.dump());
+                REQUIRE(overflow.HasError());
+                CHECK(overflow.ErrorValue().code.Value() == UiErrors::LocalizedArgumentInvalid.code.Value());
+            }
         }
 
         TEST_CASE("Runtime UI localized document serialization rejects invalid policy and typed argument payloads",
