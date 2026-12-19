@@ -176,6 +176,32 @@ namespace Horo::Audio {
             }
         }
 
+        TEST_CASE("An expired notify cannot retry against a clock older than the observed pause", "[audio][event-bridge]") {
+            EventRig rig;
+            AudioPlaybackEventBridge bridge{rig.source, rig.expected, rig.staging, AudioPlaybackLatePolicy::NextBuffer};
+            const auto earlier = rig.correlation;
+            rig.correlation.clock.state = AudioSampleClockState::Paused;
+            rig.correlation.clock.sampleFrame = 120'000;
+            rig.correlation.producerNanoseconds = 2'500'000'000;
+            rig.correlation.validFromNanoseconds = 2'400'000'000;
+            CHECK(rig.Submit(bridge).mapping == AudioClockMappingStatus::OutsideCorrelation);
+
+            rig.correlation = earlier;
+            const auto retry = rig.Submit(bridge);
+            CHECK(retry.status == Status::Unmapped);
+            CHECK(retry.mapping == AudioClockMappingStatus::StaleClock);
+            CHECK(rig.slots[0].commandCount == 0);
+            CHECK(rig.staging.Pump(1).published == 0);
+
+            rig.correlation.clock.sampleFrame = 120'000;
+            rig.correlation.producerNanoseconds = 2'500'000'000;
+            REQUIRE(rig.Submit(bridge, 2).status == Status::ScheduledLate);
+            CHECK(rig.slots[1].target.kind == AudioCommandTargetKind::NextBufferBoundary);
+            CHECK(rig.Read().sequence == 1);
+            CHECK(rig.Submit(bridge, 3).status == Status::Duplicate);
+            CHECK(rig.staging.Pump(1).published == 0);
+        }
+
         TEST_CASE("A duplicate notify still observes pause without consuming a later serial", "[audio][event-bridge]") {
             EventRig rig;
             AudioPlaybackEventBridge bridge{rig.source, rig.expected, rig.staging};
