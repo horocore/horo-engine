@@ -95,6 +95,46 @@ namespace {
         REQUIRE_FALSE(input.Router().TakeText(widget).has_value());
     }
 
+    TEST_CASE("Rejected native commits retire pre-edit once without losing accepted text", "[unit][runtime][input][text]") {
+        InputService input;
+        auto widget = input.Router().PushContext(InputContextId{"widget"}, InputContextKind::FocusedGuiWidget);
+        REQUIRE(input.Router().FocusText(widget));
+        input.BeginFrame(1);
+        input.Collector().SetTextComposition("pending", 0, 7);
+        static_cast<void>(input.CommitFrame());
+        const auto first = input.Router().TakeText(widget);
+        REQUIRE(first.has_value());
+        REQUIRE(first->composition.active);
+        input.BeginFrame(2);
+        input.Collector().AppendText("");
+        std::string expected;
+        SECTION("An empty notification leaves pre-edit alone") {
+            const auto &snapshot = input.CommitFrame();
+            CHECK(snapshot.composition.active);
+            CHECK(snapshot.composition.text == "pending");
+            return;
+        }
+        SECTION("Malformed commit") {
+            input.Collector().AppendText("\xC3");
+        }
+        SECTION("Valid commit exceeds the remaining frame budget") {
+            expected = "accepted";
+            input.Collector().AppendText(expected);
+            input.Collector().SetTextComposition("next", 0, 4);
+            input.Collector().AppendText(std::string(4096, 'x'));
+        }
+        static_cast<void>(input.CommitFrame());
+        const auto delivery = input.Router().TakeText(widget);
+        REQUIRE(delivery.has_value());
+        CHECK(delivery->committed == expected);
+        CHECK(delivery->compositionChanged);
+        CHECK_FALSE(delivery->composition.active);
+        CHECK(delivery->composition.text.empty());
+        input.BeginFrame(3);
+        static_cast<void>(input.CommitFrame());
+        CHECK_FALSE(input.Router().TakeText(widget).has_value());
+    }
+
     TEST_CASE("A newer text context cannot replay a peer's same-frame text", "[unit][runtime][input][text]") {
         InputService input;
         auto first = input.Router().PushContext(InputContextId{"first"}, InputContextKind::FocusedGuiWidget);

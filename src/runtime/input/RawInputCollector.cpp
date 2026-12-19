@@ -259,14 +259,13 @@ namespace Horo::Input {
 
     void RawInputCollector::AppendText(const std::string_view utf8) {
         RawInputSnapshot &snapshot = impl_->snapshots[impl_->write];
-        if (!snapshot.window.focused)
+        if (!snapshot.window.focused || utf8.empty())
             return;
-        if (constexpr std::size_t maximumTextBytes = 4096;
-            utf8.size() > maximumTextBytes - snapshot.text.size() || !IsValidUtf8ScalarSequence(utf8))
-            return;
-        snapshot.text.append(utf8);
-        if (!utf8.empty())
-            CancelTextComposition();
+        constexpr std::size_t maximumTextBytes = 4096;
+        if (utf8.size() <= maximumTextBytes - snapshot.text.size() && IsValidUtf8ScalarSequence(utf8))
+            snapshot.text.append(utf8);
+        // A native commit ends the pre-edit even when its payload cannot enter this frame's text buffer.
+        CancelTextComposition();
     }
 
     /** @copydoc RawInputCollector::CancelTextComposition */
