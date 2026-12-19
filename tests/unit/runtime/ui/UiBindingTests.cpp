@@ -509,6 +509,27 @@ namespace Horo::Runtime::Ui {
             ExpectError(ValidateUiBindingDescriptor(boolean, booleanSchema), UiErrors::BindingFallbackInvalid);
         }
 
+        TEST_CASE("Authored binding text and localized keys require complete UTF-8 within the byte limit",
+                  "[runtime_ui][binding][fallback]") {
+            const auto check = [](const UiBindingProviderSchema &schema, const UiBindingTargetProperty target, UiBindingValue valid,
+                                  UiBindingValue malformed) {
+                auto descriptor = Binding(schema);
+                descriptor.target.property = target;
+                descriptor.requirement = UiBindingRequirement::Optional;
+                descriptor.target.limits.maximumBytes = 2;
+                descriptor.fallback = std::move(malformed);
+                ExpectError(ValidateUiBindingDescriptor(descriptor, schema), UiErrors::BindingFallbackInvalid);
+                descriptor.fallback = std::move(valid);
+                REQUIRE(ValidateUiBindingDescriptor(descriptor, schema).HasValue());
+                descriptor.target.limits.maximumBytes = 1;
+                ExpectError(ValidateUiBindingDescriptor(descriptor, schema), UiErrors::BindingFallbackInvalid);
+            };
+            check(MakeSchema(UiBindingValueType::BoundedText), UiBindingTargetProperty::Text, std::string{"\xc3\xa9"},
+                  std::string{"\xc0\xaf"});
+            check(MakeSchema(UiBindingValueType::LocalizedMessage), UiBindingTargetProperty::LocalizedText,
+                  UiBindingLocalizedMessage{"\xc3\xa9"}, UiBindingLocalizedMessage{"\xe2\x82"});
+        }
+
         TEST_CASE("Binding batches reject duplicate targets and preserve exact schema requirements on reload",
                   "[runtime_ui][binding][reload]") {
             const auto schema = MakeSchema();

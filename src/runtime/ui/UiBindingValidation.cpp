@@ -146,13 +146,14 @@ namespace Horo::Runtime::Ui {
                        : InvalidFallback();
         }
 
-        [[nodiscard]] Result<void> ValidateTextFallback(const UiBindingValue &value, const UiBindingValueLimits &limits) {
-            return std::get<std::string>(value).size() <= limits.maximumBytes ? Result<void>::Success() : InvalidFallback();
+        /** @brief Checks bounded UTF-8 for authored fallback and live provider text before publication. */
+        [[nodiscard]] Result<void> ValidateTextFallback(const std::string_view text, const UiBindingValueLimits &limits) {
+            return text.size() <= limits.maximumBytes && IsValidUtf8ScalarSequence(text) ? Result<void>::Success() : InvalidFallback();
         }
 
         [[nodiscard]] Result<void> ValidateLocalizedFallback(const UiBindingValue &value, const UiBindingValueLimits &limits) {
             const auto &message = std::get<UiBindingLocalizedMessage>(value);
-            return !message.key.empty() && message.key.size() <= limits.maximumBytes ? Result<void>::Success() : InvalidFallback();
+            return message.key.empty() ? InvalidFallback() : ValidateTextFallback(message.key, limits);
         }
 
         [[nodiscard]] Result<void> ValidateReferenceFallback(const UiBindingValue &value, const UiBindingValueType expected,
@@ -193,7 +194,7 @@ namespace Horo::Runtime::Ui {
                 case FixedScalar:
                     return ValidateScalarFallback(value, limits);
                 case BoundedText:
-                    return ValidateTextFallback(value, limits);
+                    return ValidateTextFallback(std::get<std::string>(value), limits);
                 case LocalizedMessage:
                     return ValidateLocalizedFallback(value, limits);
                 case Vector2:
@@ -301,10 +302,6 @@ namespace Horo::Runtime::Ui {
     Result<void> BindingInternal::ValidateValue(const UiBindingValue &value, const UiBindingValueType type,
                                                 const UiBindingValueLimits &limits) {
         if (const auto valid = ValidateFallback(value, type, limits); valid.HasError())
-            return Failure(UiErrors::BindingValueInvalid);
-        if (const auto *text = std::get_if<std::string>(&value); text && !IsValidUtf8ScalarSequence(*text))
-            return Failure(UiErrors::BindingValueInvalid);
-        if (const auto *message = std::get_if<UiBindingLocalizedMessage>(&value); message && !IsValidUtf8ScalarSequence(message->key))
             return Failure(UiErrors::BindingValueInvalid);
         return Result<void>::Success();
     }
