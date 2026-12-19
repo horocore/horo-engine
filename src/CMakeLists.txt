@@ -3051,6 +3051,11 @@ if (HORO_BUILD_EDITOR_GUI)
         "$<LINK_ONLY:HoroEditorNavigationInspectorSessionInternal>")
 
     target_compile_features(HoroGui PUBLIC cxx_std_20)
+    # sccache expands Ninja's response file before spawning cl.exe. HoroGui's
+    # staged include paths exceed the Windows command-line limit (error 206).
+    if(MSVC AND CMAKE_GENERATOR MATCHES "^Ninja" AND CMAKE_CXX_COMPILER_LAUNCHER MATCHES "sccache")
+        set_property(TARGET HoroGui PROPERTY CXX_COMPILER_LAUNCHER "")
+    endif()
     target_include_directories(HoroGui
             PRIVATE
             ${PROJECT_SOURCE_DIR}/vendor/stb
