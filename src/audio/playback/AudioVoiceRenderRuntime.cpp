@@ -367,16 +367,10 @@ namespace Horo::Audio {
         if (const auto *publication = std::get_if<AudioPublishVoiceStateCommand>(&record.command.payload)) {
             return s.ApplyPublication(*publication, record.sequence);
         }
-        if (const auto *parameter = std::get_if<AudioSetParameterCommand>(&record.command.payload)) {
-            if (parameter->voice != s.voice || parameter->parameter != s.descriptor.gainParameter || !std::isfinite(parameter->value) ||
-                parameter->value < 0.0F || parameter->value > 16.0F)
-                return &AudioErrors::PlaybackRequestInvalid;
-            s.callback.gain = parameter->value;
-            s.callback.callbackSequence = record.sequence;
-            return nullptr;
-        }
         const auto *error = std::visit([&s]<typename Command>(const Command &command) noexcept -> const ErrorCodeDescriptor * {
-            if constexpr (std::is_same_v<Command, AudioVoiceControlRequest>)
+            if constexpr (std::is_same_v<Command, AudioSetParameterCommand>)
+                return s.ApplyGain(command);
+            else if constexpr (std::is_same_v<Command, AudioVoiceControlRequest>)
                 return s.Control(command);
             else if constexpr (std::is_same_v<Command, AudioStartVoiceCommand>)
                 return s.Control({command.voice, AudioVoiceControl::Start});
@@ -388,6 +382,18 @@ namespace Horo::Audio {
         if (!error)
             s.callback.callbackSequence = record.sequence;
         return error;
+    }
+
+    /** @copydoc AudioVoiceRenderRuntime::State::ApplyGain */
+    const ErrorCodeDescriptor *AudioVoiceRenderRuntime::State::ApplyGain(const AudioSetParameterCommand &command) noexcept {
+        if (command.voice != voice || command.parameter != descriptor.gainParameter || !std::isfinite(command.value) ||
+            command.value < 0.0F || command.value > 16.0F)
+            return &AudioErrors::PlaybackRequestInvalid;
+        AudioVoiceState current{};
+        if (const auto *error = registry->CheckState(voice, current))
+            return error;
+        callback.gain = command.value;
+        return nullptr;
     }
 
     /** @copydoc AudioVoiceRenderRuntime::State::ApplyPublication */

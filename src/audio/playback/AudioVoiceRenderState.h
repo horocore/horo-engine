@@ -115,6 +115,8 @@ namespace Horo::Audio {
         /** @brief Own one immutable generation and its optional replacement pitch bank before queue admission. */
         Result<VoiceRenderSlot> PrepareSlot(const AudioVoiceRenderRequest &request, const MixerRenderPlan &graph,
                                             const AudioStereoSpatialTarget &target, std::uint32_t bus, std::int32_t index) const;
+        /** @brief Apply a bounded gain only while the registry still owns the addressed generation. */
+        const ErrorCodeDescriptor *ApplyGain(const AudioSetParameterCommand &command) noexcept;
         /** @brief Resolve an exact retained publication on callback, acknowledging success or rejection without reclamation. */
         const ErrorCodeDescriptor *ApplyPublication(const AudioPublishVoiceStateCommand &publication, std::uint64_t sequence) noexcept;
         /** @brief Apply resident or stream lifecycle without reclamation or worker cancellation on callback. */

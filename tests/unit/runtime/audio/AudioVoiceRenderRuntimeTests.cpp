@@ -144,6 +144,28 @@ namespace Horo::Tests::VoiceRenderFixture {
         CHECK(rig.voice->Reconcile().sequence == changed.sequence);
     }
 
+    TEST_CASE("A queued gain for a recycled voice cannot consume the callback sequence", "[audio][voice_render][stale-gain]") {
+        Rig rig;
+        rig.BeginAcknowledged();
+        const auto old = rig.voice->Voice();
+        const AudioSetParameterCommand gain{old, Descriptor().gainParameter, 0.25F};
+        REQUIRE(rig.staging.Submit({Scope, gain}).status == AudioCommandStagingStatus::Ok);
+        const auto record = ConsumePublished(rig.staging);
+        REQUIRE(rig.registry->TryCancel(old) == nullptr);
+        REQUIRE(rig.registry->Release(old).HasValue());
+        const auto replacement = rig.registry->CreateVoice();
+        REQUIRE(replacement.HasValue());
+        REQUIRE(replacement.Value().slot == old.slot);
+        REQUIRE(replacement.Value().generation != old.generation);
+        const auto before = rig.registry->Snapshot(replacement.Value()).Value();
+
+        CHECK(rig.voice->Apply(record) == &AudioErrors::HandleStale);
+        CHECK(rig.voice->Apply(record) == &AudioErrors::HandleStale);
+        CHECK(rig.registry->Snapshot(replacement.Value()).Value() == before);
+        REQUIRE(rig.registry->TryCancel(replacement.Value()) == nullptr);
+        REQUIRE(rig.registry->Release(replacement.Value()).HasValue());
+    }
+
     TEST_CASE("Adjacent gain coalescing preserves lifecycle and retained state publication order", "[audio][voice_render]") {
         Rig rig;
         rig.BeginAcknowledged();
