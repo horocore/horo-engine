@@ -170,6 +170,7 @@ def verify_artifact(path: Path, digest: str, *, bounded_json: bool = False) -> b
             hasher.update(chunk)
             if size <= MAX_RECORD_BYTES:
                 record_bytes.extend(chunk)
+    require(not bounded_json or first_content, "Observation has no content")
     require(not first_content.startswith(b"[") or last_content != b"]" or size <= MAX_RECORD_BYTES,
             "Physical observation JSON exceeds the size limit")
     require(size > 0 and hasher.hexdigest() == digest, f"Artifact content does not match {digest}")

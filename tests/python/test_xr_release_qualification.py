@@ -2173,3 +2173,15 @@ def test_interaction_scenario_checks_embedded_evidence(release, capture, error):
     else:
         assert result.returncode == 1
         assert error in result.stderr
+
+
+@pytest.mark.parametrize("data", [b" \r\n\t", b"\xef\xbb\xbf", b" " * 65537],
+                         ids=["whitespace", "bom-only", "oversize-whitespace"])
+def test_interaction_scenario_requires_nonblank_output(release, data):
+    matrix, evidence = release
+    report = store_interaction_report(matrix, evidence)
+    report["scenarios"]["worldSpaceUi"]["artifactSha256"] = store(evidence, data)
+    store_interaction_report(matrix, evidence, report)
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Observation has no content" in result.stderr
