@@ -205,6 +205,12 @@ namespace Horo::Audio {
         SECTION("preview destination inherited a foreign runtime") {
             plan.preview->epoch.device.owner = AudioRuntimeId::Create(3).Value();
         }
+        SECTION("preview has no selected rate") {
+            plan.preview->sampleRate = 0;
+        }
+        SECTION("preview exceeds the supported rate") {
+            plan.preview->sampleRate = MaximumAudioSampleRate + 1;
+        }
         SECTION("preview accidentally aliases the game route") {
             plan.preview = plan.game;
             secondary = primary;
@@ -212,6 +218,21 @@ namespace Horo::Audio {
         CHECK_FALSE(plan.RoutesTo(AudioOutputRole::Preview, plan.preview->epoch));
         CHECK_FALSE(EstimateAudioOutputDriftPpm(plan, primary, secondary));
         CHECK(plan.RoutesTo(AudioOutputRole::Game, game.candidate.epoch));
+    }
+
+    TEST_CASE("A preview cannot outlive an incomplete game route", "[audio][outputs]") {
+        OutputFixture game(1, 48'000), preview(2, 44'100);
+        auto plan = PlanAudioOutputs(Pair, game.candidate, &preview.candidate);
+        REQUIRE(plan.status == AudioOutputStatus::Accepted);
+        SECTION("game format revision is missing") {
+            plan.game->epoch.formatRevision = 0;
+        }
+        SECTION("game rate is below the supported range") {
+            plan.game->sampleRate = MinimumAudioSampleRate - 1;
+        }
+        CHECK_FALSE(plan.RoutesTo(AudioOutputRole::Game, plan.game->epoch));
+        CHECK_FALSE(plan.RoutesTo(AudioOutputRole::Preview, preview.candidate.epoch));
+        CHECK_FALSE(EstimateAudioOutputDriftPpm(plan, game.Window(0, 48'000), preview.Window(0, 44'100)));
     }
 
     TEST_CASE("Incomparable output clock observations leave drift unknown", "[audio][outputs]") {

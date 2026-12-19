@@ -8,6 +8,12 @@ namespace Horo::Audio {
                    clock.discontinuityRevision && clock.producerClockDomain && clock.producerGeneration;
         }
 
+        /** @brief Recheck the retained destination after independent device or format replacement. */
+        bool ValidRoute(const AudioOutputRoute &route) noexcept {
+            return MatchesAudioDeviceEpoch(route.epoch, route.epoch) && BoundClock(route.clock, route.epoch) &&
+                   route.sampleRate >= MinimumAudioSampleRate && route.sampleRate <= MaximumAudioSampleRate;
+        }
+
         /** @brief Bind negotiation, backend and clock to the same runtime and current callback generation. */
         bool ValidOutput(const AudioOutputCandidate &output) noexcept {
             const auto &clock = output.clock;
@@ -60,14 +66,12 @@ namespace Horo::Audio {
 
     /** @copydoc AudioOutputPlan::RoutesTo */
     bool AudioOutputPlan::RoutesTo(const AudioOutputRole role, const AudioDeviceEpoch &current) const noexcept {
-        if (!game || !BoundClock(game->clock, game->epoch) ||
-            (status != AudioOutputStatus::Accepted && status != AudioOutputStatus::PreviewDisabled))
+        if (!game || !ValidRoute(*game) || (status != AudioOutputStatus::Accepted && status != AudioOutputStatus::PreviewDisabled))
             return false;
         if (role == AudioOutputRole::Game)
-            return MatchesAudioDeviceEpoch(game->epoch, current);
+            return game->epoch == current;
         return status == AudioOutputStatus::Accepted && role == AudioOutputRole::Preview && preview &&
-               game->clock.owner != preview->clock.owner && BoundClock(preview->clock, preview->epoch) &&
-               MatchesAudioDeviceEpoch(preview->epoch, current);
+               game->clock.owner != preview->clock.owner && ValidRoute(*preview) && preview->epoch == current;
     }
 
     /** @copydoc PlanAudioOutputs */
@@ -107,9 +111,9 @@ namespace Horo::Audio {
     /** @copydoc EstimateAudioOutputDriftPpm */
     std::optional<double> EstimateAudioOutputDriftPpm(const AudioOutputPlan &plan, const AudioOutputClockWindow &game,
                                                       const AudioOutputClockWindow &preview) noexcept {
-        if (!plan.game || !plan.preview || !plan.RoutesTo(AudioOutputRole::Game, plan.game->epoch) ||
-            !plan.RoutesTo(AudioOutputRole::Preview, plan.preview->epoch) || !ValidWindow(*plan.game, game) ||
-            !ValidWindow(*plan.preview, preview) || game.first.producerClockDomain != preview.first.producerClockDomain ||
+        if (!plan.game || !plan.preview || !plan.RoutesTo(AudioOutputRole::Preview, plan.preview->epoch) ||
+            !ValidWindow(*plan.game, game) || !ValidWindow(*plan.preview, preview) ||
+            game.first.producerClockDomain != preview.first.producerClockDomain ||
             game.first.producerGeneration != preview.first.producerGeneration ||
             game.first.producerNanoseconds != preview.first.producerNanoseconds ||
             game.last.producerNanoseconds != preview.last.producerNanoseconds)
