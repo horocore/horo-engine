@@ -106,6 +106,16 @@ namespace Horo::Editor::InspectorPanelDetail {
             Ui::Hint(summary.c_str(), context.theme.fonts);
         }
 
+        /** @brief Retired IDs reserve wire identities and have no current value, condition or authoring action. */
+        void DrawReplicationFields(const ReplicationInspectorSchema &schema, const EditorGuiContext &context) {
+            for (const auto &field : schema.fields)
+                DrawReplicationField(field, context);
+            for (const auto id : schema.tombstonedFields) {
+                const auto line = std::format("{} {}", ReplicationText.Text(context.localization, "retired_field"), id.Value());
+                Ui::Hint(line.c_str(), context.theme.fonts);
+            }
+        }
+
         /** @brief Gameplay versions select the attachment. Wire compatibility is independent and comes only from the publication. */
         std::optional<ProjectPath> DrawBehaviorReplication(const ReplicationInspectorProjection &projection,
                                                            const Gameplay::BehaviorComponent &attached,
@@ -132,8 +142,7 @@ namespace Horo::Editor::InspectorPanelDetail {
                                                  ReplicationText.Text(context.localization, "compatible"), range.minimum.major,
                                                  range.minimum.minor, range.maximum.major, range.maximum.minor);
                 Ui::Hint(details.c_str(), fonts);
-                for (const auto &field : schema.fields)
-                    DrawReplicationField(field, context);
+                DrawReplicationFields(schema, context);
                 if (schema.scripted && schema.scriptSource)
                     source = &*schema.scriptSource;
             }

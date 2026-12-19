@@ -40,7 +40,8 @@ namespace Horo::Editor {
         Network::ReplicationCompatibilityRange compatibility;
         std::string module;
         std::vector<ReplicationInspectorField> fields;
-        std::optional<ProjectPath> scriptSource{}; /**< Exact project-relative Lua source when known. */
+        std::optional<ProjectPath> scriptSource{};        /**< Exact project-relative Lua source when known. */
+        std::vector<Network::FieldId> tombstonedFields{}; /**< Canonical retired IDs, permanently unavailable for reuse. */
     };
 
     /** @brief Immutable after publication. Diagnostics can refer to declarations with no loaded owner. */

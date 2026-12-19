@@ -67,6 +67,7 @@ namespace Horo::Editor {
                 row.version = schema.version;
                 row.compatibility = schema.compatibility;
                 row.module = schema.owner.value;
+                row.tombstonedFields = schema.tombstonedFields;
                 row.fields.reserve(schema.fields.size());
                 for (const auto &field : schema.fields)
                     row.fields.push_back({field.id, field.valueType, field.codec, field.introducedVersion, field.condition,

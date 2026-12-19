@@ -3556,6 +3556,7 @@
     "workspace.inspector.replication.open_script": {"text": "Open script"},
     "workspace.inspector.replication.schema": {"text": "Replication schema"},
     "workspace.inspector.replication.compatible": {"text": "Accepted versions"},
+    "workspace.inspector.replication.retired_field": {"text": "Retired field ID"},
     "workspace.inspector.replication.field": {"text": "Field"},
     "workspace.inspector.replication.value_type": {"text": "Value type ID"},
     "workspace.inspector.replication.codec": {"text": "Codec ID"},

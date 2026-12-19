@@ -1394,6 +1394,14 @@ submissions, and pass selected short-lived baseline copies into the codec. Copie
 maintenance or lifecycle retirement. No Scene/Gameplay mutation, transport I/O,
 automatic registration or public dependency direction changes are introduced.
 
+### Replication authoring evidence
+
+The behavior inspector reads a detached project registry projection. For both
+native and scripted behaviors the exact owner and version select the schema.
+Retired field IDs appear separately from active field values and stay reserved
+for compatibility. They have no edit action. A module identifier alone cannot
+associate an RPC with an individual behavior.
+
 ### Network debugger projection and capture
 
 `NetworkDebugger` is an opt-in `NetworkApi` diagnostics owner. Host composition

@@ -503,6 +503,7 @@ TEST_CASE("actual native and Lua discovery publishes deep inert replication meta
         REQUIRE(schema.HasValue());
         CHECK(row.version == schema.Value()->version);
         CHECK(row.compatibility == schema.Value()->compatibility);
+        CHECK(row.tombstonedFields == schema.Value()->tombstonedFields);
         CHECK(row.module == schema.Value()->owner.value);
         if (row.id.Value() == 1001) {
             CHECK_FALSE(row.scripted);
@@ -532,6 +533,27 @@ TEST_CASE("actual native and Lua discovery publishes deep inert replication meta
     }
     CHECK(metadata->Registered()->Schemas().size() == 2);
     CHECK(metadata->Inventory()->declarations.front().schema == ScriptSchema());
+}
+
+TEST_CASE("Detached replication inspection preserves canonical retired field identities", "[editor][replication]") {
+    TemporaryProject project;
+    const auto source = WriteReplicatedScript(project);
+    Write(source, R"(return horo.behavior { display_name="Replicated", replication={major=1, minor=0,
+        minimum_minor=0, maximum_minor=0, capture_phase="gameplay", apply_phase="pre_physics",
+        fields={{id=7, value_type=1, codec=2, kind="number", introduced_major=1, introduced_minor=0,
+                 condition="always", requirement="required", maximum_bytes=8, maximum_elements=1}}, tombstones={9052,8041}} })");
+    auto registry = Editor::ProjectGameplayRegistry::Discover(project.root);
+    RequireValidRegistry(*registry);
+    const auto projection = registry->ReplicationProjection();
+    registry.reset();
+    REQUIRE(projection);
+    REQUIRE(projection->schemas.size() == 1);
+    const auto &schema = projection->schemas.front();
+    REQUIRE(schema.fields.size() == 1);
+    CHECK(schema.fields.front().id.Value() == 7);
+    REQUIRE(schema.tombstonedFields.size() == 2);
+    CHECK(schema.tombstonedFields[0].Value() == 8041);
+    CHECK(schema.tombstonedFields[1].Value() == 9052);
 }
 
 TEST_CASE("A restored Lua generation cannot redirect the inspector outside its project", "[editor][replication]") {
