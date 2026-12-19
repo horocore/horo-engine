@@ -4,6 +4,17 @@
 #include <cstdint>
 
 namespace Horo::Editor {
+    /** @brief Distance between adjacent tree guides in logical pixels. */
+    inline constexpr float kHierarchyIndent = 8.0F;
+
+    inline constexpr float kHierarchyInset = 7.0F;
+    inline constexpr float kHierarchyChevronWidth = 13.0F;
+
+    /** @brief Returns the unclipped center shared by expand arrows and descendant guides. */
+    [[nodiscard]] constexpr float HierarchyChevronCenter(std::uint32_t depth, float scale) noexcept {
+        return (kHierarchyInset + static_cast<float>(depth) * kHierarchyIndent + kHierarchyChevronWidth * 0.5F) * scale;
+    }
+
     /** @brief One horizontal interval in a hierarchy row's local coordinate space. */
     struct HierarchyRowRange {
         float minimum{0.0F};
@@ -41,20 +52,20 @@ namespace Horo::Editor {
      * @param depth Visible tree depth of the row.
      * @param uiScale Active editor UI scale multiplier.
      * @param actionsWidth Width reserved for persistent or hover action icons.
+     * @param leaf Place the object icon in the unused disclosure column.
      * @return Clamped layout whose label shrinks before icon columns overlap.
      */
     [[nodiscard]] inline HierarchyRowLayout CalculateHierarchyRowLayout(const float availableWidth, const std::uint32_t depth,
-                                                                        const float uiScale, const float actionsWidth = 0.0F) noexcept {
+                                                                        const float uiScale, const float actionsWidth = 0.0F,
+                                                                        const bool leaf = false) noexcept {
         const float scale = std::clamp(uiScale, 0.75F, 2.0F);
         const float width = std::max(1.0F, availableWidth);
         const float rightPadding = 7.0F * scale;
-        const float indent = (7.0F + static_cast<float>(depth) * 18.0F) * scale;
-        // Every row reserves the same chevron column so type icons and labels do
-        // not shift when a node gains or loses children. Leaf rows leave it blank.
-        const float chevronWidth = 13.0F * scale;
-        const float chevronIconGap = 6.0F * scale;
+        const float indent = HierarchyChevronCenter(depth, scale) - kHierarchyChevronWidth * 0.5F * scale;
+        const float chevronWidth = leaf ? 0.0F : kHierarchyChevronWidth * scale;
+        const float chevronIconGap = (leaf ? 6.0F : 2.0F) * scale;
         const float iconWidth = 16.0F * scale;
-        const float iconLabelGap = 6.0F * scale;
+        const float iconLabelGap = 3.0F * scale;
         const float clampedActionsWidth = std::clamp(actionsWidth, 0.0F, width);
 
         HierarchyRowLayout layout;

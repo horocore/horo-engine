@@ -44,6 +44,7 @@ namespace Horo::Editor {
         Created,
         Renamed,
         TransformChanged,
+        Reparented,
         ComponentChanged,
         EditorStateChanged,
         Duplicated,
@@ -87,6 +88,12 @@ namespace Horo::Editor {
     struct RenameSceneObjectCommand {
         SceneObjectId object;
         std::string name;
+    };
+
+    /** @brief Move an object subtree while preserving its world transform. An empty parent selects the scene root. */
+    struct ReparentSceneObjectCommand {
+        SceneObjectId object;
+        std::optional<SceneObjectId> parent;
     };
 
     /** @brief Typed request to replace an object's local transform. */
@@ -577,6 +584,12 @@ namespace Horo::Editor {
 
         /** @brief Validates and atomically commits a transform command. */
         [[nodiscard]] Result<SceneCommandResult> Execute(const SetSceneObjectTransformCommand &command);
+
+        /** @brief Reparent atomically, rejecting cycles, locks and unrepresentable local transforms.
+         * @param command Object and destination parent.
+         * @return Undoable change or a validation error.
+         */
+        [[nodiscard]] Result<SceneCommandResult> Execute(const ReparentSceneObjectCommand &command);
 
         /** @brief Validates and atomically commits one batch transform command. */
         [[nodiscard]] Result<SceneCommandResult> Execute(const SetSceneObjectTransformsCommand &command);

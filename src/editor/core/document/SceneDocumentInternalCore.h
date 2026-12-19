@@ -43,6 +43,15 @@ namespace Horo::Editor::SceneDocumentDetail {
         std::string after;
     };
 
+    /** @brief Parent and local transform are one history operation. */
+    struct ReparentedObjectDelta {
+        SceneObjectId object;
+        std::optional<SceneObjectId> beforeParent;
+        std::optional<SceneObjectId> afterParent;
+        Math::Transform before;
+        Math::Transform after;
+    };
+
     struct TransformedObjectDelta {
         SceneObjectId object;
         Math::Transform before;
@@ -204,7 +213,7 @@ namespace Horo::Editor::SceneDocumentDetail {
     };
 
     using SceneCommandDelta =
-        std::variant<CreatedObjectDelta, RenamedObjectDelta, TransformedObjectDelta, TransformedObjectsDelta, CameraChangedDelta,
+        std::variant<CreatedObjectDelta, RenamedObjectDelta, ReparentedObjectDelta, TransformedObjectDelta, TransformedObjectsDelta, CameraChangedDelta,
                      LightChangedDelta, TriggerVolumeChangedDelta, AudioSourceChangedDelta, CharacterChangedDelta,
                      AudioListenerChangedDelta, NavigationComponentsChangedDelta, EditorStateChangedDelta, ComponentAddedDelta,
                      ComponentRemovedDelta, BehaviorsChangedDelta, GameplayComponentsChangedDelta, DeletedObjectsDelta,

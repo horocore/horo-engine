@@ -10,6 +10,7 @@
 #include <array>
 #include <functional>
 #include <optional>
+#include <string_view>
 #include <variant>
 
 struct ImDrawList;
@@ -29,6 +30,7 @@ namespace Horo::Editor {
         const Error *prefabPostCommitError{};
         const Error *prefabHierarchyError{};
         bool prefabHierarchyUnavailable{};
+        std::string_view projectName{};
     };
 
     /** @brief Opens the workspace's prefab creation flow with an authored object selected. */
@@ -47,8 +49,15 @@ namespace Horo::Editor {
         AssetSceneDropRequest drop;
     };
 
+    /** @brief Ordinary scene hierarchy move captured by the panel. */
+    struct HierarchyMoveIntent {
+        SceneSource::SceneObjectId object;
+        std::optional<SceneSource::SceneObjectId> parent;
+        DocumentRevision revision;
+    };
+
     /** @brief Workspace-facing outcome of one Hierarchy gesture. */
-    using HierarchyPanelIntent = std::variant<HierarchyEditIntent, HierarchyPrefabCreationIntent, HierarchyAssetPlacementIntent>;
+    using HierarchyPanelIntent = std::variant<HierarchyEditIntent, HierarchyMoveIntent, HierarchyPrefabCreationIntent, HierarchyAssetPlacementIntent>;
 
     /** @brief Synchronous recipient of frame commands, borrowed only while drawing. */
     using HierarchyIntentSink = std::function<void(HierarchyPanelIntent)>;
@@ -111,7 +120,14 @@ namespace Horo::Editor {
         [[nodiscard]] bool DrawRows(const std::vector<HierarchyVisibleRow> &rows, const RowDrawLayout &layout,
                                     const HierarchyPanelFrame &view, const HierarchyIntentSink &emit, const EditorGuiContext &context);
         [[nodiscard]] RowFrame BuildRowFrame(const HierarchyVisibleRow &row, const RowDrawLayout &layout, DocumentRevision revision,
-                                             const HierarchyIntentSink &emit, ImDrawList &drawList, const EditorGuiContext &context) const;
+                                             const HierarchyIntentSink &emit, ImDrawList &drawList, const EditorGuiContext &context);
+        /** @brief Accept a hierarchy move on the current row, including a fast release without a prior preview. */
+        void AcceptObjectDrop(std::optional<SceneSource::SceneObjectId> parent, const HierarchyIntentSink &emit);
+        /** @brief Show the prospective parent and child next to the pointer without changing the tree. */
+        void DrawMovePreview(const HierarchyPanelFrame &view, const EditorGuiContext &context) const;
+        std::optional<HierarchyMoveIntent> dragSource_;
+        bool dropAllowed_{};
+        float targetHighlight_{};
         /** @brief Captures a root drag and accepts only ordinary scene parents through typed workspace intent. */
         void DrawPrefabDragDrop(HierarchyNodeId id, const HierarchyIntentSink &emit, const EditorGuiContext &context) const;
         /** @brief Accepts a root placement move to the containing scene root. */
@@ -133,7 +149,13 @@ namespace Horo::Editor {
                                  const HierarchyIntentSink &emit);
         void DrawRowLabel(const RowFrame &frame, const HierarchyIntentSink &emit);
 
+        /** @brief Draws the presentation-only root without adding a scene object or changing selection. */
+        [[nodiscard]] bool DrawProjectRoot(const HierarchyIntentSink &emit, const RowDrawLayout &layout, const HierarchyPanelFrame &view,
+                                           const EditorGuiContext &context);
+
         HierarchyEditSession editSession_;
+        bool rootExpanded_{true};
+        DocumentRevision lastReveal_{};
         std::array<char, 128> searchBuffer_{};
         std::array<char, 129> renameBuffer_{};
         std::optional<HierarchyNodeId> renamingId_;

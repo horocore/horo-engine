@@ -260,6 +260,12 @@ namespace Horo::Editor::SceneDocumentDetail {
         FindObject(objects, delta.object)->name = delta.after;
     }
 
+    inline void ApplyTypedDelta(std::vector<SceneObjectSnapshot> &objects, const ReparentedObjectDelta &delta) {
+        const auto object = FindObject(objects, delta.object);
+        object->parent = delta.afterParent;
+        object->localTransform = delta.after;
+    }
+
     inline void ApplyTypedDelta(std::vector<SceneObjectSnapshot> &objects, const TransformedObjectDelta &delta) {
         FindObject(objects, delta.object)->localTransform = delta.after;
     }
@@ -353,6 +359,12 @@ namespace Horo::Editor::SceneDocumentDetail {
 
     inline void RevertTypedDelta(std::vector<SceneObjectSnapshot> &objects, const RenamedObjectDelta &delta) {
         FindObject(objects, delta.object)->name = delta.before;
+    }
+
+    inline void RevertTypedDelta(std::vector<SceneObjectSnapshot> &objects, const ReparentedObjectDelta &delta) {
+        const auto object = FindObject(objects, delta.object);
+        object->parent = delta.beforeParent;
+        object->localTransform = delta.before;
     }
 
     inline void RevertTypedDelta(std::vector<SceneObjectSnapshot> &objects, const TransformedObjectDelta &delta) {
