@@ -188,6 +188,7 @@ target_link_libraries(HoroCoreAudioDspTests PRIVATE HoroEngine::AudioDsp HoroAud
 horo_register_catch_test(HoroCoreAudioDspTests LABELS "unit;audio;headless")
 target_sources(HoroAudioMixerPublicHeaderConsumer PRIVATE support/MixerSnapshotPublicContract.cpp)
 add_executable(HoroAudioMixerTests
+        unit/runtime/audio/AdaptiveMusicRemixRenderTests.cpp
         unit/runtime/audio/MixerSnapshotRenderTests.cpp
         unit/runtime/audio/MixerSnapshotTests.cpp
         unit/runtime/audio/AudioAccessibilityMixTests.cpp
