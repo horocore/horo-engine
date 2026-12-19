@@ -452,6 +452,19 @@ namespace Horo::Audio {
         return {.terminal = rendered.terminal};
     }
 
+    /** @copydoc AudioVoiceRenderRuntime::State::RenderUnrouted */
+    AudioVoiceMixRenderResult AudioVoiceRenderRuntime::State::RenderUnrouted(const std::uint32_t frames) noexcept {
+        if (released || callback.terminalReported)
+            return {};
+        AudioVoiceState state{};
+        if (const auto *error = registry->CheckState(voice, state))
+            return {.error = error};
+        callback.terminalReported = IsTerminalAudioVoiceState(state);
+        if (!callback.terminalReported && stream && stream->IsStopped())
+            return CancelStoppedStream(frames);
+        return {.terminal = callback.terminalReported};
+    }
+
     /** @copydoc AudioVoiceRenderRuntime::Render */
     AudioVoiceMixRenderResult AudioVoiceRenderRuntime::Render(const std::uint32_t frames) noexcept {
         State &s = *state_;
@@ -459,16 +472,8 @@ namespace Horo::Audio {
             return {.error = &AudioErrors::ResamplerInvalid};
         for (auto &plane : s.scratch.output)
             std::fill_n(plane.samples.begin(), frames, 0.0F);
-        if (!s.callback.active) {
-            // Unload or reset can cancel a prepared voice before it owns any mixer route.
-            if (s.released || s.callback.terminalReported)
-                return {};
-            AudioVoiceState state{};
-            if (const auto *error = s.registry->CheckState(s.voice, state))
-                return {.error = error};
-            s.callback.terminalReported = IsTerminalAudioVoiceState(state);
-            return {.terminal = s.callback.terminalReported};
-        }
+        if (!s.callback.active)
+            return s.RenderUnrouted(frames);
         AudioVoiceMixRenderResult result;
         if (!s.publications.closed.load())
             result = s.resident ? s.RenderResident(frames) : s.RenderStream(frames);

@@ -151,6 +151,8 @@ namespace Horo::Audio {
         void AdvanceStream(double sourceAdvance, std::uint32_t outputFrames) noexcept;
         /** @brief Silence-only virtual work and bounded catch-up of a worker-positioned ring. */
         AudioVoiceMixRenderResult RenderVirtualStream(std::uint32_t frames) noexcept;
+        /** @brief Report terminal state or stream revocation before the voice owns a mixer route. */
+        AudioVoiceMixRenderResult RenderUnrouted(std::uint32_t frames) noexcept;
         /** @brief Render owned resident PCM once, then apply the prepared spatial matrix without double rate conversion. */
         AudioVoiceMixRenderResult RenderResident(std::uint32_t frames) noexcept;
         /** @brief Feed retained stream PCM to its sole spatial converter, retaining every unconsumed input frame. */

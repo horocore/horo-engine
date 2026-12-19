@@ -579,6 +579,43 @@ namespace Horo::Tests::VoiceRenderFixture {
         rig.Finish(*runtime, 0);
     }
 
+    TEST_CASE("Service stop before route publication cancels without waiting for a lifecycle barrier",
+              "[audio][voice_render][stream][lifecycle][unrouted]") {
+        const auto started = GENERATE(false, true);
+        StreamRig rig;
+        auto runtime = rig.Create();
+        auto staging = Staging();
+        if (started)
+            StreamRig::Start(*runtime, staging);
+        REQUIRE_FALSE(runtime->Render(1).terminal);
+        REQUIRE(rig.service->Stop(rig.stream).HasValue());
+
+        const auto allocations = AllocationProbe::Count();
+        const auto frees = AllocationProbe::FreeCount();
+        const auto stopped = runtime->Render(7);
+        const auto next = runtime->Render(3);
+        const auto allocationEnd = AllocationProbe::Count();
+        const auto freeEnd = AllocationProbe::FreeCount();
+        CHECK(allocationEnd == allocations);
+        CHECK(freeEnd == frees);
+        CHECK(stopped.error == nullptr);
+        CHECK(stopped.terminal);
+        CHECK(stopped.input.samples.planes.empty());
+        CHECK_FALSE(next.terminal);
+        CHECK(runtime->Cursor().frame == 0);
+        runtime->EndBlock();
+
+        const auto barrier = started ? staging.StageReset() : staging.StageSceneUnload(Scope.scene);
+        REQUIRE(barrier.status == AudioCommandStagingStatus::Ok);
+        REQUIRE(runtime->Apply(ConsumePublished(staging)) == nullptr);
+        CHECK_FALSE(runtime->Render(1).terminal);
+        runtime->EndBlock();
+        CHECK(rig.service->Retire(rig.stream).HasError());
+        rig.Finish(*runtime, 0);
+        REQUIRE(runtime->TerminalSnapshot().has_value());
+        CHECK(runtime->TerminalSnapshot()->state == AudioVoiceState::Cancelled);
+    }
+
     TEST_CASE("Service stop cancels paused and buffered package voices before the lifecycle barrier",
               "[audio][voice_render][stream][lifecycle][qualification]") {
         for (const bool paused : {false, true}) {
