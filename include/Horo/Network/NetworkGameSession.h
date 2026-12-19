@@ -141,6 +141,8 @@ namespace Horo::Network {
         }
 
     private:
+        friend class NetworkPlayerHandoff;
+
         struct Player final {
             NetworkGamePlayer binding;
             CancellationSource jobs;

@@ -1957,3 +1957,7 @@ roster and replication leases without introducing a transport dependency.
 Only opt-in consumers link the bridge between NetworkInputHistory and
 NetworkRuntime. The standalone public header consumer builds with the
 replication capture tests. Neither owner depends back on the bridge.
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/NetworkPlayerHandoff.h`.
+Its standalone header consumer checks the opt-in handoff without introducing
+a dependency on a scene loader or a platform service.

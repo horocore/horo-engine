@@ -128,6 +128,10 @@ namespace Horo::Network {
         [[nodiscard]] std::size_t Size() const noexcept;
 
     private:
+        friend class NetworkPlayerHandoff;
+        /** @brief Match exact authenticated peer identity after both games have admitted play. */
+        [[nodiscard]] bool SharesPeer(NetworkPlayerTicket ticket, const NetworkPlayerRoster &other,
+                                      NetworkPlayerTicket otherTicket) const noexcept;
         [[nodiscard]] bool Available() const noexcept;
         [[nodiscard]] bool Advance(std::uint64_t now) const noexcept;
         [[nodiscard]] const Entry *Find(NetworkPlayerTicket ticket) const noexcept;

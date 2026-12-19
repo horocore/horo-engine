@@ -681,6 +681,7 @@ add_executable(HoroNetworkRuntimeTests
         unit/runtime/networking/ReplicationInspectionTests.cpp
         unit/runtime/networking/PeerSessionLifecycleTests.cpp
         unit/runtime/networking/NetworkGameSessionTests.cpp
+        unit/runtime/networking/NetworkPlayerHandoffTests.cpp
         unit/runtime/networking/NetworkPlayerRosterTests.cpp
         unit/runtime/networking/ReplicationScaleTests.cpp
         unit/runtime/networking/ReplicationWorldLifecycleTests.cpp

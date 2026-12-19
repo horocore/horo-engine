@@ -212,6 +212,19 @@ namespace Horo::Network {
         return true;
     }
 
+    /** @copydoc NetworkPlayerRoster::SharesPeer */
+    bool NetworkPlayerRoster::SharesPeer(NetworkPlayerTicket ticket, const NetworkPlayerRoster &other,
+                                         NetworkPlayerTicket otherTicket) const noexcept {
+        if (!Available() || !other.Available())
+            return false;
+        const auto *left = Find(ticket);
+        const auto *right = other.Find(otherTicket);
+        if (!left || !right || left->deadline || right->deadline || left->principal != right->principal)
+            return false;
+        const auto peer = left->peer.lock();
+        return peer && peer == right->peer.lock();
+    }
+
     /** @copydoc NetworkPlayerRoster::IsActive */
     bool NetworkPlayerRoster::IsActive(NetworkPlayerTicket ticket, std::uint64_t now) const noexcept {
         if (!Advance(now))
