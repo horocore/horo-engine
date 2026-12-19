@@ -75,6 +75,7 @@ namespace Horo::Network {
         InterestQuery cut{};           /**< Exact scheduling scope and tick. A selection cannot be reused across cuts. */
         std::uint32_t dispatchOrder{}; /**< Zero-based decision order within this cut, including deferrals. */
         NetworkBudgetOutcome reason{}; /**< First binding limit or selection, before transport handoff. */
+        ReplicationTraffic traffic{};  /**< Scheduled class. Only state-bearing handoffs can satisfy a pending state update. */
     };
 
     /** @brief Accepted cost and bounded overload evidence for one committed cut. */

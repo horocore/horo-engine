@@ -974,6 +974,10 @@ When a temporary work grant blocks a serviceable lifecycle or deadline row, the
 first such row protects its token requirement from lower-ranked sends. Excess
 tokens remain available. An oversized row never earns this protection.
 
+Dormancy wake completion requires the selected spawn or state decision for the
+same cut and object. Sending cosmetic or control traffic leaves the pending
+state obligation intact.
+
 ### World reservations
 
 For a multi-peer authority, activate one `ReplicationWorldBudget` alongside

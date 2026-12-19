@@ -102,8 +102,8 @@ namespace Horo::Network {
          * @brief Retires a pending projection only after the selected send has entered its required delivery queue.
          * @param cut Same tick and scope as the last evaluation.
          * @param activity Exact current publication, revalidated at the send boundary.
-         * @param decision Scheduler selection for this exact object, recipient, session, generation and tick.
-         * @return Success once, or a stale or unselected rejection retaining all pending evidence.
+         * @param decision Selected State or Spawn carrying the current projection for this exact object, recipient and cut.
+         * @return Success once, or a stale, unselected or unrelated delivery rejection retaining all pending evidence.
          */
         [[nodiscard]] Result<void> CommitSent(InterestQuery cut, const ReplicationActivity &activity, const ReplicationDecision &decision);
 

@@ -34,7 +34,7 @@ namespace Horo::Network {
             }
 
             ReplicationDecision Decision(ReplicationSelection status = ReplicationSelection::Selected) const {
-                return {.object = activity.authority.object, .status = status, .cut = cut};
+                return {.object = activity.authority.object, .status = status, .cut = cut, .traffic = ReplicationTraffic::State};
             }
 
             void Send(ReplicationDormancy &ledger) const {
@@ -83,6 +83,41 @@ namespace Horo::Network {
         CHECK(ledger.CommitSent(cut, activity, Decision()).HasError());
         ++cut.tick;
         CHECK_FALSE(ledger.Evaluate(cut, activity).Value().eligibleSince);
+    }
+
+    TEST_CASE_METHOD(DormancyFixture, "Only a selected state or spawn can retire a required wake", "[network][dormancy]") {
+        auto ledger = Sleeping();
+        const auto wakeTick = ++cut.tick;
+        ++activity.publicationRevision;
+        activity.required = true;
+        auto scheduler = ReplicationScheduler::Create(settings, cut, {1, 100, 4, 100}).Value();
+        const auto select = [&](ReplicationTraffic traffic) {
+            const auto pending = ledger.Evaluate(cut, activity).Value();
+            REQUIRE(pending.eligibleSince == wakeTick);
+            REQUIRE(pending.required);
+            const std::array candidates{ReplicationCandidate{activity.authority.object, traffic, *pending.eligibleSince, 1, 1, 1, 1, 1}};
+            std::array<ReplicationDecision, 1> output{};
+            REQUIRE(scheduler.Schedule(cut, candidates, output).Value().selected == 1);
+            return output.front();
+        };
+        for (auto traffic : {ReplicationTraffic::Cosmetic, ReplicationTraffic::Control}) {
+            const auto unrelated = select(traffic);
+            CHECK(ledger.CommitSent(cut, activity, unrelated).HasError());
+            activity.required = false;
+            ++cut.tick;
+        }
+        SECTION("state update") {
+            const auto update = select(ReplicationTraffic::State);
+            REQUIRE(ledger.CommitSent(cut, activity, update).HasValue());
+        }
+        SECTION("full spawn") {
+            const auto spawn = select(ReplicationTraffic::Spawn);
+            REQUIRE(ledger.CommitSent(cut, activity, spawn).HasValue());
+        }
+        ++cut.tick;
+        const auto clean = ledger.Evaluate(cut, activity).Value();
+        CHECK_FALSE(clean.eligibleSince);
+        CHECK_FALSE(clean.required);
     }
 
     TEST_CASE_METHOD(DormancyFixture, "Distant updates coalesce without resetting cadence and nearby movement accelerates them",

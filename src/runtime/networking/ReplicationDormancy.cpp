@@ -110,7 +110,8 @@ namespace Horo::Network {
         if (!cut_.generation || cut != cut_ || decision.cut != cut || activity != last_ || !state_.eligibleSince ||
             decision.object != last_.authority.object)
             return Result<void>::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
-        if (decision.status != ReplicationSelection::Selected)
+        if (decision.status != ReplicationSelection::Selected ||
+            (decision.traffic != ReplicationTraffic::State && decision.traffic != ReplicationTraffic::Spawn))
             return Result<void>::Failure(MakeError(NetworkErrors::TransportBudgetInvalid));
         sentTick_ = cut.tick;
         pending_ = false;
