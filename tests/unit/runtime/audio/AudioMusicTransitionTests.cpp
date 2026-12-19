@@ -118,6 +118,31 @@ namespace Horo::Audio {
             CHECK(rig.scheduler.Cancel(rig.request.id) == Status::Cancelled);
         }
 
+        TEST_CASE("Repeated and competing requests cannot rewind a missed music handoff", "[audio][commands][music]") {
+            MusicRig rig;
+            const auto first = rig.request.id;
+            const auto pending = rig.Schedule();
+            REQUIRE(pending.status == Status::Scheduled);
+            rig.clock.sampleFrame = 120;
+            SECTION("a duplicate observes pause") {
+                rig.clock.state = AudioSampleClockState::Paused;
+                CHECK(rig.Schedule().status == Status::Duplicate);
+                rig.clock.state = AudioSampleClockState::Running;
+            }
+            SECTION("a competing transition observes the running clock") {
+                ++rig.request.id.sequence;
+                CHECK(rig.Schedule().status == Status::Busy);
+            }
+
+            ScheduledAudioCommandBatch output;
+            rig.clock.sampleFrame = pending.sampleFrame;
+            CHECK(rig.scheduler.Handoff(first, rig.clock, output) == Status::Stale);
+            rig.clock.sampleFrame = 120;
+            CHECK(rig.scheduler.Handoff(first, rig.clock, output) == Status::Late);
+            CHECK(output.commandCount == 0);
+            CHECK(rig.scheduler.Cancel(first) == Status::Cancelled);
+        }
+
         TEST_CASE("A paused music clock fences older running observations in the same epoch", "[audio][commands][music]") {
             MusicRig rig;
             auto paused = rig.clock;
