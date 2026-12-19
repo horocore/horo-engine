@@ -124,6 +124,40 @@ namespace Horo::Tests::OpenXR {
         };
     }  // namespace
 
+    TEST_CASE("OpenXR stereo projection rejects non-color attachments before native discovery",
+              "[unit][xr][native][swapchain][foveation]") {
+        Fixture fixture;
+        SwapchainScript script;
+        ImagePort images;
+        OpenXRSwapchain swapchain{fixture.owner, images};
+        constexpr std::array extensions{std::string_view{XR_HTC_FOVEATION_EXTENSION_NAME}};
+        constexpr std::array requested{NativeExtensionRequest{extensions.front()}};
+        fixture.script.extraExtensions = extensions;
+        ++fixture.script.extensionCount;
+        const auto preparation = PrepareFoveationSession(fixture, requested);
+        constexpr Render::RenderTextureDescriptor color{.extent = {800, 600},
+                                                        .format = Render::RenderTextureFormat::Rgba8Unorm,
+                                                        .layerCount = 2,
+                                                        .usage = Render::RenderTextureUsage::RenderAttachment};
+        constexpr std::array eyes{Render::FramebufferExtent{800, 540}, Render::FramebufferExtent{760, 600}};
+        auto depth = color;
+        depth.format = Render::RenderTextureFormat::Depth32Float;
+        auto sampled = color;
+        sampled.usage = Render::RenderTextureUsage::Sampled;
+        for (const auto &texture : {depth, sampled}) {
+            REQUIRE(texture.IsValid());
+            CHECK(swapchain.StageFixedProjection(preparation, texture, 37, eyes, &SwapchainScript::GetProc).HasError());
+            CHECK(swapchain.StageColorProjection(preparation, texture, &SwapchainScript::GetProc).HasError());
+            REQUIRE(script.calls.empty());
+            CHECK(swapchain.Phase() == NativeSwapchainPhase::Empty);
+        }
+        REQUIRE(swapchain.StageFixedProjection(preparation, color, 37, eyes, &SwapchainScript::GetProc).Value());
+        CHECK(script.creates == 1);
+        CHECK(script.foveationModes.size() == 1);
+        REQUIRE(swapchain.Close().Value());
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR fixed foveation publishes only the exact successfully prepared stereo color allocation",
               "[unit][xr][native][swapchain][foveation]") {
         enum class Runtime {

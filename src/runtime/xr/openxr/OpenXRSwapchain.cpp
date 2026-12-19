@@ -51,16 +51,26 @@ namespace Horo::XR::OpenXRInternal {
             return usage;
         }
 
+        /** @brief Identifies formats requiring a depth swapchain role. */
+        [[nodiscard]] bool IsDepthFormat(const Render::RenderTextureFormat format) noexcept {
+            using enum Render::RenderTextureFormat;
+            return format == Depth16Unorm || format == Depth24Stencil8 || format == Depth32Float || format == Depth32FloatStencil8;
+        }
+
+        /** @brief Validates the stereo color attachment before either projection path allocates native images. */
+        [[nodiscard]] bool ValidStereoColorProjection(const Render::RenderTextureDescriptor &texture) noexcept {
+            return texture.IsValid() && texture.layerCount == 2 && texture.sampleCount == 1 && texture.mipCount == 1 &&
+                   texture.dimension == Render::RenderTextureDimension::TwoD && !IsDepthFormat(texture.format) &&
+                   Render::HasTextureUsage(texture.usage, Render::RenderTextureUsage::RenderAttachment);
+        }
+
         /** @brief Enforces an allocation shape the native base swapchain contract can describe. */
         [[nodiscard]] bool ValidRequest(const NativeSwapchainRequest &request) noexcept {
-            using enum Render::RenderTextureFormat;
-            const auto format = request.texture.format;
-            const bool depth =
-                format == Depth16Unorm || format == Depth24Stencil8 || format == Depth32Float || format == Depth32FloatStencil8;
             return request.target.IsValid() && request.role < NativeSwapchainRole::Count &&
                    request.foveation < NativeSwapchainFoveation::Count && request.texture.IsValid() &&
                    request.texture.dimension == Render::RenderTextureDimension::TwoD && request.texture.mipCount == 1 &&
-                   request.texture.layerCount <= XRViewRenderHardLimits::MaximumArrayLayers && depth == IsDepthSwapchain(request.role) &&
+                   request.texture.layerCount <= XRViewRenderHardLimits::MaximumArrayLayers &&
+                   IsDepthFormat(request.texture.format) == IsDepthSwapchain(request.role) &&
                    request.reprojection.has_value() == IsReprojectionSwapchain(request.role);
         }
 
@@ -431,9 +441,7 @@ namespace Horo::XR::OpenXRInternal {
         using Outcome = Result<std::uint32_t>;
         if (const auto lane = CheckThread(); lane.HasError())
             return Outcome::Failure(lane.ErrorValue());
-        if (!getProc || native_ != XR_NULL_HANDLE || phase_ != NativeSwapchainPhase::Empty || !texture.IsValid() ||
-            texture.layerCount != 2 || texture.sampleCount != 1 || texture.mipCount != 1 ||
-            texture.dimension != Render::RenderTextureDimension::TwoD)
+        if (!getProc || native_ != XR_NULL_HANDLE || phase_ != NativeSwapchainPhase::Empty || !ValidStereoColorProjection(texture))
             return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
         const auto owner = session_->BorrowPreparedSession(session);
         if (owner.HasError())
@@ -463,9 +471,7 @@ namespace Horo::XR::OpenXRInternal {
         using Staged = Result<bool>;
         if (auto thread = CheckThread(); thread.HasError())
             return Staged::Failure(thread.ErrorValue());
-        if (!getProc || native_ != XR_NULL_HANDLE || phase_ != NativeSwapchainPhase::Empty || !texture.IsValid() ||
-            texture.layerCount != eyes.size() || texture.sampleCount != 1 || texture.mipCount != 1 ||
-            texture.dimension != Render::RenderTextureDimension::TwoD)
+        if (!getProc || native_ != XR_NULL_HANDLE || phase_ != NativeSwapchainPhase::Empty || !ValidStereoColorProjection(texture))
             return Staged::Failure(MakeError(XRErrors::OperationIncompatible));
         const auto extension = session_->ReadExtensionAdmission(session.activeAttempt, XR_HTC_FOVEATION_EXTENSION_NAME);
         if (extension.HasError())
