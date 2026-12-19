@@ -142,6 +142,42 @@ namespace Horo::Audio {
             CHECK_FALSE(ReadAudioAcousticProbe(first.bytes, wrong, regions[0].id));
         }
 
+        TEST_CASE("Acoustic bake rejects delays below the rounded travel time for one millimetre", "[audio][acoustic][bake]") {
+            const auto table = Table();
+            std::array regions{Region(2), Region(5)};
+            regions.back().maximumMillimetres[2] = regions.back().minimumMillimetres[2] + 1;
+            auto profile = Profile();
+            std::uint32_t expected = 3;
+            std::uint8_t tooShort = 1;
+            SECTION("Default propagation speed") {
+                REQUIRE(profile.speedMillimetresPerSecond == 343'000);
+            }
+            SECTION("Faster propagation permits a shorter delay") {
+                profile.speedMillimetresPerSecond = 600'000;
+                expected = 2;
+            }
+            SECTION("Half-microsecond tie rounds up") {
+                profile.speedMillimetresPerSecond = 400'000;
+                tooShort = 2;
+            }
+            const auto fresh = Bake(regions, table, nullptr, profile);
+            const auto probe = ReadAudioAcousticProbe(fresh.bytes, fresh.identity, regions.back().id);
+            REQUIRE(probe);
+            REQUIRE(probe->reflections.back().delayMicroseconds == expected);
+
+            // The final two v1 arrivals are opposite Z faces. Preserve their equality and the input key.
+            auto previous = fresh;
+            constexpr std::size_t arrivalBytes = 4 + 2 * AudioAcousticBandHz.size();
+            previous.bytes[previous.bytes.size() - 2 * arrivalBytes] = tooShort;
+            previous.bytes[previous.bytes.size() - arrivalBytes] = tooShort;
+            previous.identity.digest = ComputeSha256(std::as_bytes(std::span(previous.bytes)));
+            CHECK_FALSE(ValidateAudioAcousticBake(previous.bytes, previous.identity));
+            CHECK_FALSE(ReadAudioAcousticProbe(previous.bytes, previous.identity, regions.front().id));
+            const auto rebuilt = Bake(regions, table, &previous, profile);
+            CHECK(rebuilt.reusedRegions == 0);
+            CHECK(rebuilt.bytes == fresh.bytes);
+        }
+
         TEST_CASE("Acoustic admission enforces bounded geometry and validates the whole artifact before exposing a probe",
                   "[audio][acoustic][bake]") {
             auto profile = Profile();

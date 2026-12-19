@@ -93,6 +93,11 @@ namespace Horo::Audio {
             return {};
         }
 
+        /** @brief Round the travel time of an integer millimetre extent to the nearest microsecond, with ties up. */
+        std::uint64_t DelayMicroseconds(const std::uint64_t extent, const std::uint32_t speed) noexcept {
+            return (extent * 1'000'000 + speed / 2) / speed;
+        }
+
         /** @brief At the box center, a first reflection travels exactly one box extent along the face normal. */
         bool Solve(const AudioAcousticRegion &region, const Faces &faces, const AudioAcousticBakeProfile &profile,
                    const Output record) noexcept {
@@ -103,8 +108,7 @@ namespace Horo::Audio {
                 const std::int64_t high = region.maximumMillimetres[axis];
                 if (low >= high)
                     return false;
-                const auto speed = profile.speedMillimetresPerSecond;
-                const auto delay = (static_cast<std::uint64_t>(high - low) * 1'000'000 + speed / 2) / speed;
+                const auto delay = DelayMicroseconds(static_cast<std::uint64_t>(high - low), profile.speedMillimetresPerSecond);
                 if (!delay || delay > MaximumDelay)
                     return false;
                 Put(record, CenterOffset + axis * 8, static_cast<std::uint64_t>(high + low));
@@ -144,7 +148,7 @@ namespace Horo::Audio {
         }
 
         /** @brief Reject invalid record fields before returning any probe, even with a matching digest. */
-        bool ValidRecord(const Bytes record, const std::uint16_t scale) noexcept {
+        bool ValidRecord(const Bytes record, const std::uint16_t scale, const std::uint64_t minimumDelay) noexcept {
             if (!Get<std::uint64_t>(record, RoomOffset))
                 return false;
             for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -155,7 +159,8 @@ namespace Horo::Audio {
             for (std::size_t face = 0; face < 6; ++face) {
                 const auto offset = ReflectionsOffset + face * ArrivalBytes;
                 const auto delay = Get<std::uint32_t>(record, offset);
-                if (!delay || delay > MaximumDelay || (face % 2 && delay != Get<std::uint32_t>(record, offset - ArrivalBytes)))
+                if (delay < minimumDelay || delay > MaximumDelay ||
+                    (face % 2 && delay != Get<std::uint32_t>(record, offset - ArrivalBytes)))
                     return false;
                 for (std::size_t band = 0; band < AudioAcousticBandHz.size(); ++band)
                     if (Get<std::uint16_t>(record, offset + 4 + 2 * band) > scale)
@@ -208,18 +213,20 @@ namespace Horo::Audio {
             return false;
         const auto count = Get<std::uint16_t>(bytes, CountOffset);
         const auto scale = Get<std::uint16_t>(bytes, ScaleOffset);
+        const auto speed = Get<std::uint32_t>(bytes, SpeedOffset);
         if (!count || count > MaximumAudioAcousticRegions || bytes.size() != HeaderBytes + count * RecordBytes ||
             Get<std::uint32_t>(bytes, FormatOffset) != expected.formatVersion ||
             Get<std::uint64_t>(bytes, ProviderOffset) != expected.provider.Value() ||
             Get<std::uint32_t>(bytes, VersionOffset) != expected.providerVersion ||
-            Get<std::uint64_t>(bytes, PlatformOffset) != expected.platformProfile || !Get<std::uint32_t>(bytes, SpeedOffset) ||
-            scale > AudioAcousticUnity || ComputeSha256(std::as_bytes(bytes)) != expected.digest)
+            Get<std::uint64_t>(bytes, PlatformOffset) != expected.platformProfile || !speed || scale > AudioAcousticUnity ||
+            ComputeSha256(std::as_bytes(bytes)) != expected.digest)
             return false;
+        const auto minimumDelay = std::max<std::uint64_t>(1, DelayMicroseconds(1, speed));
         std::uint64_t previous{};
         for (std::size_t i = 0; i < count; ++i) {
             const auto record = bytes.subspan(HeaderBytes + RecordBytes * i, RecordBytes);
             const auto id = Get<std::uint64_t>(record, RegionOffset);
-            if (id <= previous || !ValidRecord(record, scale))
+            if (id <= previous || !ValidRecord(record, scale, minimumDelay))
                 return false;
             previous = id;
         }
