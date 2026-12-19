@@ -84,7 +84,7 @@ namespace Horo::XR {
                     return current == XRSessionState::Stopping || current == XRSessionState::Inactive;
                 case XRSessionEvent::SessionLost:
                 case XRSessionEvent::InstanceLost:
-                    return current != XRSessionState::Destroyed;
+                    return current < XRSessionState::Destroyed;
             }
             return false;
         }
