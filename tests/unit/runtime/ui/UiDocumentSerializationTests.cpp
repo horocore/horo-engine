@@ -230,6 +230,29 @@ namespace Horo::Runtime::Ui {
             REQUIRE(SerializeUiDocument(decoded.Value()).Value() == encoded.Value());
         }
 
+        TEST_CASE("Signed UI properties preserve integer boundaries and reject unsigned overflow",
+                  "[runtime_ui][document][serialization][fuzz]") {
+            auto document = nlohmann::json::parse(SerializeUiDocument(MakeTypedValueDocument()).Value());
+            auto &property = document.at("elements").at(0).at("properties").at(1);
+            REQUIRE(property.at("key") == "integer");
+            auto &value = property.at("value").at("value");
+            constexpr auto maximum = std::numeric_limits<std::int64_t>::max();
+            for (const auto boundary : {std::numeric_limits<std::int64_t>::min(), maximum}) {
+                CAPTURE(boundary);
+                value = boundary;
+                const auto decoded = DeserializeUiDocument(document.dump());
+                REQUIRE(decoded.HasValue());
+                CHECK(nlohmann::json::parse(SerializeUiDocument(decoded.Value()).Value()) == document);
+            }
+            for (const auto overflow : {static_cast<std::uint64_t>(maximum) + 1, std::numeric_limits<std::uint64_t>::max()}) {
+                CAPTURE(overflow);
+                value = overflow;
+                const auto decoded = DeserializeUiDocument(document.dump());
+                REQUIRE(decoded.HasError());
+                CHECK(decoded.ErrorValue().code.Value() == UiErrors::DocumentSerializationInvalid.code.Value());
+            }
+        }
+
         TEST_CASE("Localized integer arguments reject unsigned overflow before formatting",
                   "[runtime_ui][document][serialization][localization]") {
             constexpr auto maximum = std::numeric_limits<std::int64_t>::max();

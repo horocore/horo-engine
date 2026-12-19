@@ -84,13 +84,6 @@ namespace Horo::Runtime::Ui::SerializationInternal {
         return Result<std::string>::Success(std::move(text));
     }
 
-    /** @brief Reject unsigned JSON magnitudes that would wrap into negative counts or timestamps. */
-    [[nodiscard]] Result<std::int64_t> ReadLocalizedInteger(const Json &value) {
-        if (!value.is_number_integer() || (value.is_number_unsigned() && !std::in_range<std::int64_t>(value.get<std::uint64_t>())))
-            return Failed<std::int64_t>(UiErrors::LocalizedArgumentInvalid);
-        return Result<std::int64_t>::Success(value.get<std::int64_t>());
-    }
-
     [[nodiscard]] OrderedJson EncodeLocalizedArgumentValue(const UiLocalizedArgumentValue &value) {
         return std::visit([]<typename T>(const T &typed) {
             using Value = std::decay_t<T>;
@@ -114,7 +107,7 @@ namespace Horo::Runtime::Ui::SerializationInternal {
     }
 
     template <typename Value> [[nodiscard]] Result<UiLocalizedArgumentValue> DecodeLocalizedIntegerArgument(const Json &encoded) {
-        auto decoded = ReadLocalizedInteger(encoded);
+        auto decoded = ReadSignedInteger(encoded, UiErrors::LocalizedArgumentInvalid);
         if (decoded.HasError())
             return Result<UiLocalizedArgumentValue>::Failure(decoded.ErrorValue());
         return Result<UiLocalizedArgumentValue>::Success(UiLocalizedArgumentValue{Value{decoded.Value()}});
