@@ -186,6 +186,31 @@ namespace Horo::Runtime::Ui {
             CHECK(atlas.Evict({1}).Value().evictedEntries == 1);
         }
 
+        TEST_CASE("Glyph atlas recycles bounded storage under sustained frame and upload pressure", "[runtime_ui][glyph_atlas][soak]") {
+            auto atlas = MakeAtlas();
+            std::array<std::byte, 16> bytes{};
+            const auto fallback = CompleteUpload(atlas, Key(0), bytes, 1);
+            constexpr std::uint32_t frames = 1024;
+            for (std::uint32_t index = 1; index <= frames; ++index) {
+                const auto glyph = Key(index);
+                const auto upload = CompleteUpload(atlas, glyph, bytes, index + 1);
+                const auto frame = atlas.BeginFrame().Value();
+                REQUIRE(atlas.Resolve(frame, glyph).HasValue());
+                RequireError(atlas.RequestUpload(Raster(Key(index + 1), bytes)), UiErrors::GlyphAtlasPressure);
+                const auto outcome = index % 2 == 0 ? UiGlyphAtlasFrameOutcome::Presented : UiGlyphAtlasFrameOutcome::Skipped;
+                REQUIRE(atlas.RetireFrame(frame, outcome).HasValue());
+                REQUIRE(atlas.Discard(upload).HasValue());
+                const auto state = atlas.Snapshot();
+                REQUIRE(state.pinnedEntries == 0);
+                REQUIRE(state.pendingUploadBytes == 0);
+                REQUIRE(state.occupiedTiles == 2);
+            }
+            CHECK(atlas.Snapshot().pressureCount == frames);
+            CHECK(atlas.Evict({2}).Value().evictedEntries == 1);
+            CHECK(atlas.Snapshot().occupiedTiles == 1);
+            REQUIRE(atlas.Discard(fallback).HasValue());
+        }
+
         TEST_CASE("Recycling a failed glyph rejects stale discard after atlas entry reuse", "[runtime_ui][glyph_atlas][retry]") {
             auto atlas = MakeAtlas();
             std::array<std::byte, 16> bytes{};
