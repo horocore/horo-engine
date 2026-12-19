@@ -497,6 +497,32 @@ TEST_CASE("Source focus hands pointer input back to a shared text control", "[ed
     CHECK(fixture.first.OwnsInput());
 }
 
+TEST_CASE("A source drag stops when the host loses the pointer before button release", "[editor][source][widget]") {
+    WidgetFixture fixture;
+    const auto document = fixture.Open("capture.cpp", "alpha bravo charlie\nsecond line here\nthird line here\nfourth line here\n");
+    fixture.first.Publish(document);
+    static_cast<void>(fixture.Frame(fixture.first));
+    auto &io = ImGui::GetIO();
+    io.AddMousePosEvent(110, 50);
+    static_cast<void>(fixture.Frame(fixture.first));
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    CHECK_FALSE(fixture.Frame(fixture.first));
+    io.AddMousePosEvent(210, 80);
+    CHECK_FALSE(fixture.Frame(fixture.first));
+    const auto selection = fixture.first.Selection();
+    REQUIRE(selection.anchor != selection.caret);
+    constexpr auto missing = std::numeric_limits<float>::lowest();
+    io.AddMousePosEvent(missing, missing);
+    CHECK_FALSE(fixture.Frame(fixture.first));
+    CHECK(fixture.first.Selection() == selection);
+    io.AddMousePosEvent(120, 55);
+    CHECK_FALSE(fixture.Frame(fixture.first));
+    CHECK(fixture.first.Selection() == selection);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    CHECK_FALSE(fixture.Frame(fixture.first));
+    CHECK(fixture.first.Selection() == selection);
+}
+
 TEST_CASE("Dragging through several source lines selects bytes without creating a document edit", "[editor][source][widget]") {
     WidgetFixture fixture;
     const auto original =
