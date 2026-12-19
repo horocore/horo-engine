@@ -461,7 +461,8 @@ namespace Horo::Runtime::Ui {
     /** @copydoc UiAccessibilityChangePublisher::MatchesPresentation */
     bool UiAccessibilityChangePublisher::MatchesPresentation(const UiAccessibilitySnapshot &snapshot, const UiPresentationReceipt &receipt,
                                                              const UiPresentedInteractionState &presented) const noexcept {
-        if (!IsCurrentSnapshot(snapshot) || !receipt.IsValid() || receipt.outcome != UiPresentationOutcome::Presented)
+        if (!IsCurrentSnapshot(snapshot) || !receipt.IsValid() || receipt.outcome != UiPresentationOutcome::Presented ||
+            !presented.LastSnapshotPresented())
             return false;
         const auto &source = snapshot.Descriptor();
         return receipt.view == presented.View() && receipt.canvas == presented.Canvas() && receipt.canvas == source.canvas &&

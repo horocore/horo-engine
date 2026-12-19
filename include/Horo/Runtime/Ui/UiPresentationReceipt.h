@@ -76,6 +76,12 @@ namespace Horo::Runtime::Ui {
 
         /** @brief Returns the last observed snapshot revision, or invalid zero before any receipt. */
         [[nodiscard]] UiRenderSnapshotRevision LastObservedSnapshot() const noexcept;
+
+        /** @return True only when the most recently accepted receipt reported successful presentation. */
+        [[nodiscard]] bool LastSnapshotPresented() const noexcept {
+            return lastSnapshotPresented_;
+        }
+
         /** @brief Returns the last successfully presented interaction revision, or invalid zero before presentation. */
         [[nodiscard]] UiInteractionRevision LastPresentedInteraction() const noexcept;
 
@@ -103,5 +109,6 @@ namespace Horo::Runtime::Ui {
         UiRenderSnapshotRevision lastWorldProjectionLoss_;
         UiInteractionRevision lastPresentedInteraction_;
         std::optional<UiWorldCanvasProjection> worldProjection_;
+        bool lastSnapshotPresented_{};
     };
 }  // namespace Horo::Runtime::Ui

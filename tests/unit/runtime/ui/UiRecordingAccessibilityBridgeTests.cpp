@@ -149,6 +149,15 @@ namespace Horo::Runtime::Ui {
             REQUIRE(view.Apply(next).HasValue());
             CHECK(bridge.Submit(snapshot, publisher, next) == Admission::StaleGeneration);
             CHECK(bridge.Submit(snapshot, publisher, receipt) == Admission::StaleGeneration);
+            if (next.outcome != UiPresentationOutcome::Presented) {
+                CHECK(view.LastPresentedInteraction() == receipt.interactionRevision);
+                const auto conflicting = Presented(snapshot, 2);
+                REQUIRE(view.Apply(conflicting).HasError());
+                CHECK(bridge.Submit(snapshot, publisher, conflicting) == Admission::StaleGeneration);
+                const auto retry = Presented(snapshot, 3);
+                REQUIRE(view.Apply(retry).HasValue());
+                CHECK(bridge.Submit(snapshot, publisher, retry) == Admission::Accepted);
+            }
         }
 
         TEST_CASE("Recording bridge copies retained speech, respects backpressure and drains completions on shutdown",

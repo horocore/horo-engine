@@ -59,10 +59,11 @@ namespace Horo::Runtime::Ui {
             return Failure<bool>(UiErrors::RenderPresentationStale);
 
         lastObservedSnapshot_ = receipt.snapshotRevision;
+        lastSnapshotPresented_ = receipt.outcome == UiPresentationOutcome::Presented;
         if (worldProjection_ && !receipt.worldProjection)
             lastWorldProjectionLoss_ = receipt.snapshotRevision;
         worldProjection_ = receipt.worldProjection;
-        if (receipt.outcome != UiPresentationOutcome::Presented)
+        if (!lastSnapshotPresented_)
             return Result<bool>::Success(false);
 
         const bool advanced = !lastPresentedInteraction_.IsValid() ||
