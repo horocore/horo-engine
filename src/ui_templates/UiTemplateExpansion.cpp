@@ -365,8 +365,9 @@ namespace Horo::UiTemplates {
             Result<std::set<UiElementId>> AppendSlotElements(const UiTemplateSlot &slot, std::vector<UiDocumentElement> elements,
                                                              const UiElementId parent, const std::size_t depth, const bool templateOwned) {
                 std::set<UiElementId> fragmentIds;
+                const auto &types = catalog_.Schemas().elementTypes;
                 for (const auto &element : elements) {
-                    if (!element.id.IsValid())
+                    if (!element.id.IsValid() || std::ranges::find(types, element.type) == types.end())
                         return Result<std::set<UiElementId>>::Failure(MakeError(UiErrors::TemplateGraphInvalid));
                     if (!fragmentIds.insert(element.id).second)
                         return Result<std::set<UiElementId>>::Failure(MakeError(UiErrors::TemplateGraphInvalid));

@@ -212,7 +212,8 @@ namespace Horo::UiTemplates {
         }
 
         /** @brief Admits declared slot cardinality and registered parent identity. */
-        Result<void> ValidateSlots(const UiTemplateDocument &document, const UiTemplateLimits &limits) {
+        Result<void> ValidateSlots(const UiTemplateDocument &document, const UiTemplateSchemaSnapshot &schemas,
+                                   const UiTemplateLimits &limits) {
             std::set<UiTemplateSlotId> slots;
             for (const auto &slot : document.slots) {
                 if (!slot.id.IsValid() || slot.minimumChildren > slot.maximumChildren || slot.maximumChildren > limits.maximumElements ||
@@ -220,6 +221,9 @@ namespace Horo::UiTemplates {
                     slot.defaultContent.size() > limits.maximumElements ||
                     std::ranges::find(document.elements, slot.parent, &UiTemplateElement::id) == document.elements.end())
                     return Invalid("Template slot identity, parent, cardinality or source budget is invalid.");
+                for (const auto &kind : slot.allowedRootKinds)
+                    if (std::ranges::find(schemas.elementTypes, kind) == schemas.elementTypes.end())
+                        return Invalid("Template slot root kind has no registered element schema.");
                 if (!slots.insert(slot.id).second)
                     return Invalid("Template slot identity, parent, cardinality or source budget is invalid.");
             }
@@ -241,13 +245,14 @@ namespace Horo::UiTemplates {
         }
 
         /** @brief Rejects malformed public interface identities and unbounded target/slot declarations. */
-        Result<void> ValidateInterface(const UiTemplateDocument &document, const UiTemplateLimits &limits) {
+        Result<void> ValidateInterface(const UiTemplateDocument &document, const UiTemplateSchemaSnapshot &schemas,
+                                       const UiTemplateLimits &limits) {
             if (document.parameters.size() > limits.maximumParameters || document.slots.size() > limits.maximumSlots ||
                 document.nested.size() > limits.maximumInstances)
                 return Result<void>::Failure(MakeError(UiErrors::TemplateGraphBudgetExceeded));
             if (const auto parameters = ValidateParameters(document, limits); parameters.HasError())
                 return parameters;
-            if (const auto slots = ValidateSlots(document, limits); slots.HasError())
+            if (const auto slots = ValidateSlots(document, schemas, limits); slots.HasError())
                 return slots;
             return ValidateNestedInstances(document, limits);
         }
@@ -361,7 +366,7 @@ namespace Horo::UiTemplates {
                                       const UiTemplateSchemaSnapshot &schemas, const UiTemplateLimits &limits) {
             if (const auto valid = ValidateElements(document, schemas, limits); valid.HasError())
                 return valid;
-            if (const auto valid = ValidateInterface(document, limits); valid.HasError())
+            if (const auto valid = ValidateInterface(document, schemas, limits); valid.HasError())
                 return valid;
             if (const auto valid = ValidateTargets(document, documents, schemas); valid.HasError())
                 return valid;

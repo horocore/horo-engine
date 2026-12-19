@@ -6,6 +6,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
+#include <vector>
 
 namespace Horo::UiTemplates {
     namespace {
@@ -113,6 +114,52 @@ namespace Horo::UiTemplates {
         CHECK(second.Value().elements[3].parent == second.Value().elements[2].id);
         CHECK(std::get<UiReference>(second.Value().elements[3].properties.front().value).element == second.Value().elements[2].id);
         CHECK(second.Value().elements[3].references.front().element == second.Value().elements[2].id);
+    }
+
+    TEST_CASE("Template slot admission checks all declared root kinds even when empty", "[runtime_ui][template][headless]") {
+        auto source = Source();
+        source.slots.push_back(Slot());
+        const auto extra = Assets::AssetTypeId::Parse("ui.label").Value();
+        source.slots.front().allowedRootKinds.push_back(extra);
+        auto schemas = Schemas();
+        const auto rejected = UiTemplateCatalog::Create({source}, schemas, {});
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == UiErrors::TemplateGraphInvalid.code.Value());
+        schemas.elementTypes.push_back(extra);
+        CHECK(UiTemplateCatalog::Create({source}, schemas, {}).HasValue());
+    }
+
+    TEST_CASE("Template slot descendants require registered types independently of allowed root kinds",
+              "[runtime_ui][template][headless][failure]") {
+        auto source = Source();
+        source.slots.push_back(Slot());
+        auto record = Instance();
+        const auto childKind = Assets::AssetTypeId::Parse("ui.label").Value();
+        const std::vector<UiDocumentElement> fragment{{Identity<UiElementId>(10), {}, Kind(), {}, {}},
+                                                      {Identity<UiElementId>(11), Identity<UiElementId>(10), childKind, {}, {}}};
+        SECTION("Document supplied fragment") {
+            record.slots = {{source.slots.front().id, fragment, {}}};
+        }
+        SECTION("Template default fragment") {
+            source.slots.front().defaultContent = fragment;
+        }
+
+        const std::array occupied{record.parent};
+        const auto document = Identity<UiDocumentId>(1);
+        auto schemas = Schemas();
+        const auto catalog = UiTemplateCatalog::Create({source}, schemas, {});
+        REQUIRE(catalog.HasValue());
+        const auto rejected = ExpandTemplate(catalog.Value(), document, record, occupied);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == UiErrors::TemplateGraphInvalid.code.Value());
+
+        schemas.elementTypes.push_back(childKind);
+        const auto registered = UiTemplateCatalog::Create({source}, schemas, {});
+        REQUIRE(registered.HasValue());
+        const auto expanded = ExpandTemplate(registered.Value(), document, record, occupied);
+        REQUIRE(expanded.HasValue());
+        REQUIRE(expanded.Value().elements.size() == 4);
+        CHECK(expanded.Value().elements.back().type == childKind);
     }
 
     TEST_CASE("Optional template targets require exact registered categories even without a supplied value",
