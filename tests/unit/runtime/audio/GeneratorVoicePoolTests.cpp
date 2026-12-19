@@ -334,3 +334,42 @@ TEST_CASE("Generator profiling replays a separate voice without consuming live s
     REQUIRE(first.left == second.left);
     REQUIRE(first.right == second.right);
 }
+
+TEST_CASE("Generator profile charges identify the first unaffordable instruction in execution order", "[generator][profile]") {
+    const auto sum = IdOf<GeneratorNodeId>(1), first = IdOf<GeneratorNodeId>(2), second = IdOf<GeneratorNodeId>(3);
+    const std::array nodes{GeneratorNode{sum, GeneratorSum{}}, GeneratorNode{second, GeneratorWhiteNoise{}},
+                           GeneratorNode{first, GeneratorWhiteNoise{}}};
+    const std::array links{GeneratorLink{IdOf<GeneratorLinkId>(1), second, sum, 0}, GeneratorLink{IdOf<GeneratorLinkId>(2), first, sum, 1}};
+    const std::array outputs{sum, sum};
+    const SoundGeneratorSource source{GeneratorAssetId::Create(AssetKey).Value(), 13, 1, nodes, links, outputs};
+    auto profile = Program().Profile();
+    const auto plan = CompiledSoundGenerator::Compile(source, profile).Value();
+    const auto report = GeneratorVoicePool::Prepare(plan, {}, Limits()).Value().ProfileOffline(16, 7).Value();
+    REQUIRE(report.nodes.size() == 3);
+    REQUIRE(report.nodes.front().node == first);
+    REQUIRE(report.nodes[1].node == second);
+    REQUIRE(report.nodes.back().node == sum);
+
+    const auto reject = [&](GeneratorBudget axis, GeneratorNodeId expected, std::uint64_t charge) {
+        GeneratorBudgetRejection failure;
+        REQUIRE(CompiledSoundGenerator::Compile(source, profile, &failure).HasError());
+        CHECK(failure.asset == report.asset);
+        CHECK(failure.revision == report.revision);
+        CHECK(failure.dimension == axis);
+        CHECK(failure.node == expected);
+        CHECK(failure.required == charge);
+        CHECK(failure.available == charge - 1);
+    };
+    const auto throughSecond = report.nodes[0].stateBytes + report.nodes[1].stateBytes;
+    REQUIRE(throughSecond > 0);
+    profile.maximumStateBytes = throughSecond - 1;
+    reject(GeneratorBudget::State, second, throughSecond);
+    profile.maximumStateBytes = report.perVoice.stateBytes;
+    profile.maximumScratchBytes = report.perVoice.scratchBytes - 1;
+    reject(GeneratorBudget::Scratch, sum, report.perVoice.scratchBytes);
+    ++profile.maximumScratchBytes;
+    profile.maximumOperations = report.perVoice.operationsPerBlock - 1;
+    reject(GeneratorBudget::Work, sum, report.perVoice.operationsPerBlock);
+    ++profile.maximumOperations;
+    REQUIRE(CompiledSoundGenerator::Compile(source, profile).HasValue());
+}
