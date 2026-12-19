@@ -265,6 +265,50 @@ namespace Horo::Audio {
                 CHECK(retained.expired());
             }
         };
+
+        void CheckDecodedFill(AudioMetrics &metrics, const AudioFrontend &owner, const AudioStreamRequest &request, double expected) {
+            const auto depth = owner.Snapshot().outputTiming.decodedQueueDepth;
+            REQUIRE(depth);
+            CHECK(depth->sampleRate == 48'000);
+            REQUIRE(metrics.ObserveGauge(AudioMetricGauge::StreamFillRatio, static_cast<double>(depth->frames) / request.ringFrames));
+            REQUIRE(metrics.Publish());
+            AudioProfilerFrame frame;
+            REQUIRE(metrics.TryRefresh(frame));
+            const auto fill = frame.gauges[static_cast<std::size_t>(AudioMetricGauge::StreamFillRatio)];
+            CHECK(fill.state == AudioProfilerSampleState::Current);
+            CHECK(fill.value == expected);
+        }
+
+        void CheckArchivedPlayback(AudioFrontend &owner, Tests::VoiceRenderFixture::CapturingOutput &output,
+                                   const AudioStreamRequest &request) {
+            AudioMetrics metrics{1, true};
+            CheckDecodedFill(metrics, owner, request, 1.0);
+            REQUIRE(owner.Transport({owner.Snapshot().voice, AudioVoiceControl::Start}).Value().status == AudioCommandStagingStatus::Ok);
+            REQUIRE(owner.Pump({1, 1'000'000'000}).HasValue());
+            REQUIRE(output.null->AdvanceCallback().HasValue());
+            // Four stereo source frames span two cooked chunks. The remaining callback frames must be silent.
+            const std::array<AudioSample, 16> expectedLeft{0.0F, 32'767.0F / 32'768.0F, -0.5F, 0.0F};
+            const std::array<AudioSample, 16> expectedRight{0.5F, -1.0F, 0.25F, -0.25F};
+            CHECK(output.left == expectedLeft);
+            CHECK(output.right == expectedRight);
+
+            CheckDecodedFill(metrics, owner, request, 0.0);
+            REQUIRE(output.null->AdvanceCallback().HasValue());
+            const std::array<AudioSample, 16> silence{};
+            CHECK(output.left == silence);
+            CHECK(output.right == silence);
+
+            CheckDecodedFill(metrics, owner, request, 0.0);
+        }
+
+        void AwaitDecodedEnd(AudioStreamingService &service, const auto &stream) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            while (!service.Snapshot(stream).Value().sourceEnded && std::chrono::steady_clock::now() < deadline) {
+                service.Pump();
+                std::this_thread::yield();
+            }
+            REQUIRE(service.Snapshot(stream).Value().sourceEnded);
+        }
     }  // namespace
 
     TEST_CASE("An archived stereo WAV reaches Null through the production frontend and reports decoded fill",
@@ -305,42 +349,13 @@ namespace Horo::Audio {
         auto &owner = *frontend.Value();
         {
             Voice::RetireOnExit retirement{owner, *output, AudioFrontendPhase::Closed};
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-            while (!service->Snapshot(stream).Value().sourceEnded && std::chrono::steady_clock::now() < deadline) {
-                service->Pump();
-                std::this_thread::yield();
-            }
-            REQUIRE(service->Snapshot(stream).Value().sourceEnded);
+            AwaitDecodedEnd(*service, stream);
             REQUIRE(owner.Start({1, 1'000'000'000}).HasValue());
             Voice::CompleteOutputStart(owner, *output);
             CHECK(output->primingSilent);
             REQUIRE_FALSE(provider.expired());
-            const auto snapshot = owner.Snapshot();
-            const auto depth = snapshot.outputTiming.decodedQueueDepth;
-            REQUIRE(depth);
-            CHECK(depth->sampleRate == 48'000);
-            AudioMetrics metrics{1, true};
-            REQUIRE(metrics.ObserveGauge(AudioMetricGauge::StreamFillRatio, static_cast<double>(depth->frames) / request.ringFrames));
-            REQUIRE(metrics.Publish());
-            AudioProfilerFrame frame;
-            REQUIRE(metrics.TryRefresh(frame));
-            const auto fill = frame.gauges[static_cast<std::size_t>(AudioMetricGauge::StreamFillRatio)];
-            CHECK(fill.state == AudioProfilerSampleState::Current);
-            CHECK(fill.value == 1.0);
-
-            REQUIRE(owner.Transport({snapshot.voice, AudioVoiceControl::Start}).Value().status == AudioCommandStagingStatus::Ok);
-            REQUIRE(owner.Pump({1, 1'000'000'000}).HasValue());
-            REQUIRE(output->null->AdvanceCallback().HasValue());
-            // Four stereo source frames span two cooked chunks. The remaining callback frames must be silent.
-            const std::array<AudioSample, 16> expectedLeft{0.0F, 32'767.0F / 32'768.0F, -0.5F, 0.0F};
-            const std::array<AudioSample, 16> expectedRight{0.5F, -1.0F, 0.25F, -0.25F};
-            CHECK(output->left == expectedLeft);
-            CHECK(output->right == expectedRight);
+            CheckArchivedPlayback(owner, *output, request);
             CHECK(service->Snapshot(stream).Value().bufferedFrames == 0);
-            REQUIRE(output->null->AdvanceCallback().HasValue());
-            const std::array<AudioSample, 16> silence{};
-            CHECK(output->left == silence);
-            CHECK(output->right == silence);
             CHECK(service->Snapshot(stream).Value().underrunFrames == 0);
         }
         REQUIRE(owner.Snapshot().phase == AudioFrontendPhase::Closed);
