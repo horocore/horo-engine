@@ -406,6 +406,19 @@ namespace Horo::XR {
             RequireFailureIdentity(QueryXRPlaneHits(snapshot.Value(), request), XRErrors::TrackingSnapshotStale);
             request.now = sampledAt;
 
+            SECTION("a later read expires an earlier hit without another plane publication") {
+                const auto boundary = XRRuntimeTime::Create(130).Value();
+                REQUIRE(publication->Publish(scope, boundary, std::span{&plane, 1}).HasValue());
+                const auto onTime = publication->Read(scope, boundary);
+                REQUIRE(onTime.HasValue());
+                CHECK(onTime.Value().RetainsObservation(hits.Value().SampledAt()));
+
+                const auto later = publication->Read(scope, XRRuntimeTime::Create(131).Value());
+                REQUIRE(later.HasValue());
+                CHECK_FALSE(later.Value().RetainsObservation(hits.Value().SampledAt()));
+                CHECK(later.Value().RetainsObservation(boundary));
+                CHECK(onTime.Value().RetainsObservation(hits.Value().SampledAt()));
+            }
             SECTION("unchanged planes cannot extend the lifetime of earlier samples or hits") {
                 const auto boundary = XRRuntimeTime::Create(130).Value();
                 const auto later = XRRuntimeTime::Create(140).Value();

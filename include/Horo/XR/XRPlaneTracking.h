@@ -83,7 +83,8 @@ namespace Horo::XR {
 
         /** @brief Checks an earlier observation from this same plane publication.
          * @param sampledAt Source batch time retained with the derived evidence.
-         * @return True if the time is valid, no later than this batch, and survives the withdrawal cutoff.
+         * @return True for a valid observation no later than this batch that survives withdrawal and
+         * remains within the producer's maximum age at this snapshot's read time.
          * @pre The caller matches the derived evidence's scope to this snapshot before checking its time.
          */
         [[nodiscard]] bool RetainsObservation(XRRuntimeTime sampledAt) const noexcept;
