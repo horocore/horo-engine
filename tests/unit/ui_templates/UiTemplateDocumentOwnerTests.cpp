@@ -576,6 +576,51 @@ namespace Horo::UiTemplates {
         CHECK(owner->Undo().HasError());
     }
 
+    TEST_CASE("Template publication requires live catalog authority only for the proposed state",
+              "[runtime_ui][template][catalog-lifetime]") {
+        const auto makeCatalog = [baseline = Catalog(Source(1))](const std::uint8_t revision) {
+            auto created = UiTemplateCatalog::Create({Source(revision)}, baseline->Schemas(), {});
+            REQUIRE(created.HasValue());
+            return std::make_shared<UiTemplateCatalog>(std::move(created).Value());
+        };
+        const auto previous = makeCatalog(1);
+        const auto schemas = makeCatalog(1);
+        const auto replacement = makeCatalog(2);
+        const std::array leases{UiTemplateCatalogLease{Reference(1), previous}};
+        auto created = UiTemplateDocumentOwner::Create(Document(), leases, schemas, UiTemplateLimits{});
+        REQUIRE(created.HasValue());
+        auto owner = std::move(created).Value();
+        const auto before = SerializeTemplateDocument(owner->Capture()).Value();
+        const auto prepared = owner->PrepareRebase(Identity<UiTemplateInstanceId>(1), Reference(2), replacement);
+        REQUIRE(prepared.HasValue());
+        REQUIRE(owner->CanCommit(prepared.Value()).HasValue());
+
+        SECTION("Retired replacement lease") {
+            replacement->Shutdown();
+        }
+        SECTION("Retired authoring schemas") {
+            schemas->Shutdown();
+        }
+        SECTION("Retired lease removed by the rebase") {
+            previous->Shutdown();
+            REQUIRE(owner->Commit(prepared.Value()).HasValue());
+            CHECK(owner->Capture().Source().ordinary.Revision().Value() == 2);
+            return;
+        }
+
+        const auto admission = owner->CanCommit(prepared.Value());
+        REQUIRE(admission.HasError());
+        CHECK(admission.ErrorValue().code.Value() == UiErrors::TemplateGraphShutdown.code.Value());
+        const auto rejected = owner->Commit(prepared.Value());
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == UiErrors::TemplateGraphShutdown.code.Value());
+        CHECK(SerializeTemplateDocument(owner->Capture()).Value() == before);
+        const auto undo = owner->PrepareUndo();
+        REQUIRE(undo.HasError());
+        CHECK(undo.ErrorValue().code.Value() == UiErrors::TemplateUndoEmpty.code.Value());
+        CHECK(prepared.Value().Preview().Expansions().front().elements.size() == 1);
+    }
+
     TEST_CASE("Cancelled foreign and retired owner candidates cannot publish and snapshots retain their data",
               "[runtime_ui][template][headless]") {
         auto owner = Owner();
