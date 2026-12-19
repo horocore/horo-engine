@@ -117,9 +117,9 @@ TEST_CASE("Focused Source presentation aligns only Source slots and distinguishe
     const auto currentId = current.Identity().instance;
     const auto sceneId = DocumentInstanceId::Create(20).Value();
     const auto scenePath = SourceDocumentId::Parse("main.horo_scene").Value();
-    const std::array tabs{WorkspaceDocumentTab{.identity = first.Identity()},
-                          WorkspaceDocumentTab{.identity = {{DocumentKind::Scene, scenePath}, sceneId}},
-                          WorkspaceDocumentTab{.identity = current.Identity()}};
+    std::array tabs{WorkspaceDocumentTab{.identity = first.Identity()},
+                    WorkspaceDocumentTab{.identity = {{DocumentKind::Scene, scenePath}, sceneId}},
+                    WorkspaceDocumentTab{.identity = current.Identity()}};
     SourceWorkspacePresentation presentation;
     presentation.documents = {SourceDocumentSnapshot{}, current};
     presentation.focus = std::make_shared<const Language::LanguageSourceFocus>(Language::LanguageSourceFocus{current, {6, 10}});
@@ -142,11 +142,38 @@ TEST_CASE("Focused Source presentation aligns only Source slots and distinguishe
     CHECK(*fixture.session.ReadSelection(current) == SourceContextRange{6, 4});
     CHECK_FALSE(fixture.session.NeedsFocus(currentId));
 
-    CHECK_FALSE(draw(sceneId));
+    presentation.focus.reset();
+    SECTION("a scene tab releases source focus") {
+        CHECK_FALSE(draw(sceneId));
+    }
+    SECTION("an unavailable source tab releases focus without accepting edits") {
+        const auto unavailable = draw(first.Identity().instance);
+        REQUIRE(unavailable);
+        CHECK_FALSE(unavailable->textInputOwned);
+        CHECK(std::holds_alternative<std::monostate>(unavailable->action));
+    }
+    SECTION("reordered source publications cannot edit another live document") {
+        presentation.documents = {current, first};
+        ImGui::GetIO().AddInputCharactersUTF8("X");
+        const auto mismatched = draw(first.Identity().instance);
+        REQUIRE(mismatched);
+        CHECK_FALSE(mismatched->textInputOwned);
+        CHECK(std::holds_alternative<std::monostate>(mismatched->action));
+        presentation.documents = {first, current};
+    }
+    SECTION("a matching instance with a different source path is unavailable") {
+        tabs.back().identity.key.source = SourceDocumentId::Parse("renamed.cpp").Value();
+        const auto mismatched = draw(currentId);
+        REQUIRE(mismatched);
+        CHECK_FALSE(mismatched->textInputOwned);
+        CHECK(std::holds_alternative<std::monostate>(mismatched->action));
+        tabs.back().identity = current.Identity();
+    }
     CHECK(fixture.session.NeedsFocus(currentId));
-
-    const auto unavailable = draw(first.Identity().instance);
-    REQUIRE(unavailable);
-    CHECK_FALSE(unavailable->textInputOwned);
-    CHECK(std::holds_alternative<std::monostate>(unavailable->action));
+    const auto restored = draw(currentId);
+    REQUIRE(restored);
+    CHECK(restored->textInputOwned == true);
+    CHECK(std::holds_alternative<std::monostate>(restored->action));
+    REQUIRE(fixture.session.ReadSelection(current));
+    CHECK(*fixture.session.ReadSelection(current) == SourceContextRange{6, 4});
 }
