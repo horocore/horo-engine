@@ -87,15 +87,16 @@ namespace {
                           GeneratorEvent{voice, 10, 1, Parameter, 0.25F},  GeneratorEvent{voice, 10, 4, Gate, 1}};
     }
 
+    constexpr std::array NoiseQ23{1340741, 378312,  4858454, -600677,  -5256031, -4158249, 2315195,  3540718,
+                                  4195458, 4650168, 3837173, -7632626, -35532,   -8310454, -4311577, 6672149};
+
     /** @brief Dyadic quarter-period square times ramp plus ADSR times three-frame PCM. Right is node 4's signed Q23 stream. */
     void CheckReference(const Block &block, const std::size_t offset) {
         constexpr std::array signal{0.25F, 0.0F, -0.25F,  -0.25F,  0.25F, 0.375F, 0.125F,  0.0F,
                                     0.0F,  0.0F, -0.375F, -0.125F, 0.5F,  0.0F,   -0.125F, 0.0F};
-        constexpr std::array noise{1340741, 378312,  4858454, -600677,  -5256031, -4158249, 2315195,  3540718,
-                                   4195458, 4650168, 3837173, -7632626, -35532,   -8310454, -4311577, 6672149};
         for (std::size_t frame = offset; frame < signal.size(); ++frame) {
             CHECK(block.left[frame - offset] == signal[frame]);
-            CHECK(block.right[frame - offset] == static_cast<float>(noise[frame]) * 0x1p-23F);
+            CHECK(block.right[frame - offset] == static_cast<float>(NoiseQ23[frame]) * 0x1p-23F);
         }
     }
 
@@ -381,5 +382,57 @@ namespace {
         CHECK(Checked([&] {
             return pool.ApplyBatch(Scope, local, batch).status;
         }) == Status::Ready);
+    }
+
+    TEST_CASE("A shared noise node advances once per sample across both sum inputs and a direct output", "[generator][qualification]") {
+        const auto noise = NodeId(4);
+        const auto sum = NodeId(1);
+        std::array nodes{GeneratorNode{noise, GeneratorWhiteNoise{}}, GeneratorNode{sum, GeneratorSum{}}};
+        std::array links{GeneratorLink{IdOf<GeneratorLinkId>(1), noise, sum, 0}, GeneratorLink{IdOf<GeneratorLinkId>(2), noise, sum, 1}};
+        const std::array outputs{sum, noise};
+        const auto compile = [&] {
+            return CompiledSoundGenerator::Compile({GeneratorAssetId::Create(Key).Value(), 1, 1, nodes, links, outputs},
+                                                   {1, AudioSpeakerPreset::Stereo, 48'000, 16});
+        };
+        const auto plan = compile().Value();
+        std::ranges::reverse(nodes);
+        std::ranges::reverse(links);
+        const auto reordered = compile().Value();
+        REQUIRE(std::ranges::equal(plan.Bytes(), reordered.Bytes()));
+
+        auto pool = GeneratorVoicePool::Prepare(reordered, {}, Limits(reordered)).Value();
+        Block block;
+        MixerVoiceInput input{{Owner, 1, 1}, 1, 0, block.View()};
+        REQUIRE(Checked([&] {
+            return pool.Start(input.voice, Seed);
+        }) == Status::Ready);
+        constexpr unsigned Prefix = 5;
+        input.samples.validFrames = Prefix;
+        REQUIRE(Checked([&] {
+            return pool.Render(input, 1, true);
+        }) == Status::Virtual);
+        // Reject competing writers on either pin while the live producer retains its virtual cursor.
+        for (std::uint8_t pin = 0; pin < 2; ++pin) {
+            links[0].input = pin;
+            links[1].input = pin;
+            REQUIRE(compile().HasError());
+        }
+
+        const auto checkOutput = [&](unsigned offset) {
+            input.samples.validFrames = 16 - offset;
+            REQUIRE(Checked([&] {
+                return pool.Render(input, 1, false);
+            }) == Status::Rendered);
+            for (std::size_t i = 0; i < input.samples.validFrames; ++i) {
+                const auto expected = static_cast<float>(NoiseQ23[offset + i]) * 0x1p-23F;
+                CHECK(block.right[i] == expected);
+                CHECK(block.left[i] == 2 * expected);
+            }
+        };
+        checkOutput(Prefix);
+        REQUIRE(Checked([&] {
+            return pool.Restart(input.voice);
+        }) == Status::Ready);
+        checkOutput(0);
     }
 }  // namespace
