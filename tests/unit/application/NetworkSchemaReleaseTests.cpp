@@ -10,6 +10,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <utility>
 
 namespace Horo::Application {
@@ -21,9 +22,11 @@ namespace Horo::Application {
         using Network::TestSupport::RequireError;
 
         /** @brief Build one exact registered field so a cross-profile mismatch can identify its source. */
-        NetworkWireSchema FieldSchema(WireFixture &wire, ReplicationCondition condition) {
+        NetworkWireSchema FieldSchema(WireFixture &wire, ReplicationCondition condition, std::optional<FieldId> retired = {}) {
             auto schema = Network::TestSupport::Schema();
             schema.fields.front().condition = condition;
+            if (retired)
+                schema.tombstonedFields = {*retired};
             wire.inventory.declarations = {{schema}};
             wire.capture = ReplicationMetadataCapture::Build(wire.inventory, std::array{schema}, std::array{schema.owner}).Value();
             const std::array adapters{ReplicationSerializerDescriptor{.valueType = schema.fields.front().valueType,
@@ -43,8 +46,9 @@ namespace Horo::Application {
             Fixture target;
             ReleaseArtifactManifestData data;
 
-            explicit Package(NetworkProjectRole role, ReplicationCondition condition = ReplicationCondition::Always)
-                : schema(FieldSchema(wire, condition)), target(schema.HandshakeFingerprint()) {
+            explicit Package(NetworkProjectRole role, ReplicationCondition condition = ReplicationCondition::Always,
+                             std::optional<FieldId> retired = {})
+                : schema(FieldSchema(wire, condition, retired)), target(schema.HandshakeFingerprint()) {
                 const bool client = role == NetworkProjectRole::Client;
                 const bool dedicated = role == NetworkProjectRole::DedicatedServer;
                 auto settings = ParseNetworkProjectSettings(SerializeNetworkProjectSettings(target.project)).Value();
@@ -531,6 +535,10 @@ namespace Horo::Application {
             Package client(NetworkProjectRole::Client);
             Package server(NetworkProjectRole::DedicatedServer);
             NetworkSchemaDifference expected{};
+            SECTION("retired field identity") {
+                server = Package(NetworkProjectRole::DedicatedServer, ReplicationCondition::Always, FieldId::Create(41).Value());
+                expected = {NetworkSchemaMismatch::Field, 10, 41};
+            }
             SECTION("field condition") {
                 server = Package(NetworkProjectRole::DedicatedServer, ReplicationCondition::OwnerOnly);
                 expected = {NetworkSchemaMismatch::Field, 10, 1};

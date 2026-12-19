@@ -73,6 +73,25 @@ namespace Horo::Network {
         CHECK(original.HandshakeFingerprint() != changed().HandshakeFingerprint());
     }
 
+    TEST_CASE("RPC schema diagnostics identify the first divergent retired parameter in either direction", "[network][schema]") {
+        TestSupport::Manifest::WireFixture wire;
+        const std::array adapters{Adapter()};
+        auto rpc = Calls(adapters.front())->Descriptors().front();
+        const auto build = [&] {
+            const auto snapshot = BuildRpcDescriptorSnapshot(std::array{rpc}, adapters).Value();
+            return wire.Build(adapters, snapshot).Value();
+        };
+        const auto common = RpcParameterId::Create(3).Value();
+        rpc.tombstonedParameters = {common, RpcParameterId::Create(57).Value()};
+        const auto left = build();
+        rpc.tombstonedParameters = {RpcParameterId::Create(41).Value(), common};
+        const auto right = build();
+        CHECK(left.Compare(right) == NetworkSchemaDifference{NetworkSchemaMismatch::Parameter, 1, 41});
+        CHECK(right.Compare(left) == left.Compare(right));
+        rpc.tombstonedParameters = {common};
+        CHECK(left.Compare(build()) == NetworkSchemaDifference{NetworkSchemaMismatch::Parameter, 1, 57});
+    }
+
     TEST_CASE("A declared RPC needs one exact delivery mode across packages and installed providers", "[network][schema][rpc_delivery]") {
         using namespace TestSupport::Manifest;
         WireFixture wire;

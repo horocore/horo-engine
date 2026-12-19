@@ -1840,7 +1840,9 @@ transport requirements and compares the full wire digests through their componen
 identities. Each declared RPC needs an exact delivery mode common to the
 packaged and installed providers on both peers. Unreliable RPCs accept either
 sequenced or unordered delivery only when the same mode is available end to
-end. Diagnostics carry stable schema/field or RPC/parameter IDs. No rebuild,
+end. Diagnostics carry stable schema/field or RPC/parameter IDs. When active
+members agree, the first differing retired identity identifies the incompatible
+field or RPC parameter. No rebuild,
 backend activation or execution of gameplay adapters is needed. The adapter is
 opt-in. Existing standalone release profiles do not acquire a network dependency.
 

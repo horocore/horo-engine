@@ -68,6 +68,16 @@ namespace {
         const auto second = wire.Build(adapters).Value();
         CHECK(first.Compare(second) == NetworkSchemaDifference{NetworkSchemaMismatch::Field, 10, 1});
         CHECK(second.Compare(first) == first.Compare(second));
+        schema.tombstonedFields = {TestSupport::FieldIdValue(90), TestSupport::FieldIdValue(41)};
+        capture();
+        const auto retired = wire.Build(adapters).Value();
+        CHECK(second.Compare(retired) == NetworkSchemaDifference{NetworkSchemaMismatch::Field, 10, 41});
+        CHECK(retired.Compare(second) == second.Compare(retired));
+        // A changed active field still takes precedence over a retired ID.
+        CHECK(first.Compare(retired) == NetworkSchemaDifference{NetworkSchemaMismatch::Field, 10, 1});
+        schema.tombstonedFields = {TestSupport::FieldIdValue(41), TestSupport::FieldIdValue(90)};
+        capture();
+        CHECK(retired.Compare(wire.Build(adapters).Value()).kind == NetworkSchemaMismatch::None);
         wire.capture = ReplicationMetadataCapture::Build(wire.inventory, {}, {}).Value();
         REQUIRE(wire.Build().HasError());
     }
