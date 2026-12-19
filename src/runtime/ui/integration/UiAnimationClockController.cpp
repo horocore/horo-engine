@@ -45,7 +45,8 @@ namespace Horo::Runtime {
         auto &domain = storage_->domains[admitted.Value()];
         if (duration.nanoseconds < 0)
             return Result<void>::Failure(MakeError(Ui::UiErrors::ClockInputInvalid));
-        if (duration.nanoseconds > std::numeric_limits<std::int64_t>::max() - domain.pending.nanoseconds)
+        const auto base = domain.seek.value_or(domain.publishedPosition);
+        if (duration.nanoseconds > std::numeric_limits<std::int64_t>::max() - base.nanoseconds - domain.pending.nanoseconds)
             return Result<void>::Failure(MakeError(Ui::UiErrors::ClockOverflow));
         domain.pending.nanoseconds += duration.nanoseconds;
         ++domain.revision;

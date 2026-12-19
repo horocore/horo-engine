@@ -50,6 +50,7 @@ namespace Horo::Runtime {
         for (auto index = static_cast<std::size_t>(Ui::UiTimeDomain::EditorPreview); index < Ui::UiTimeDomainCount; ++index) {
             controls->domains[index] = storage_->controls->domains[index];
             controls->domains[index].clock = clocks.domains[index].clock;
+            controls->domains[index].publishedPosition = clocks.domains[index].elapsed;
             controls->domains[index].pending = {};
             controls->domains[index].seek.reset();
             controls->domains[index].revision = 1;

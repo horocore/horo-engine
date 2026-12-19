@@ -140,7 +140,10 @@ namespace Horo::Runtime {
         }
         storage_->ledger.ConsumeValidated(*storage_->consumption);
         storage_->controls->domains = storage_->candidateControls;
-        for (auto &control : storage_->controls->domains) {
+        const auto clocks = storage_->owner.ClockBindings();
+        for (std::size_t index = 0; index < storage_->controls->domains.size(); ++index) {
+            auto &control = storage_->controls->domains[index];
+            control.publishedPosition = clocks.domains[index].elapsed;
             control.pending = {};
             control.seek.reset();
         }

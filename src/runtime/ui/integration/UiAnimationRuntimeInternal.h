@@ -11,6 +11,7 @@ namespace Horo::Runtime {
         /** @brief Actual application-issued local command state; copied into inactive frame work before consumption. */
         struct ControlledDomain final {
             Ui::UiAnimationClockId clock;
+            Ui::UiDuration publishedPosition;
             Ui::UiDuration pending;
             std::optional<Ui::UiDuration> seek;
             Ui::UiPlaybackRate rate;
