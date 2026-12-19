@@ -113,6 +113,29 @@ namespace Horo::Network {
         return Result<void>::Success();
     }
 
+    /** @copydoc NetworkAdmissionController::ServerAdmission */
+    NetworkServerAdmission NetworkAdmissionController::ServerAdmission() const noexcept {
+        if (impl_->owner != std::this_thread::get_id() || impl_->stopped ||
+            !impl_->policy.endpoints[static_cast<std::size_t>(AdmissionEndpoint::Server)])
+            return {};
+        std::size_t used{};
+        std::size_t incoming{};
+        for (const auto &entry : std::span{impl_->peers}.first(impl_->policy.maximumPeers)) {
+            if (!entry || entry->lifecycle->Terminal())
+                continue;
+            ++used;
+            if (entry->endpoint == AdmissionEndpoint::Server)
+                ++incoming;
+        }
+        return {incoming, true, !impl_->draining && used < impl_->policy.maximumPeers};
+    }
+
+    /** @copydoc NetworkAdmissionController::StopAccepting */
+    void NetworkAdmissionController::StopAccepting() noexcept {
+        if (impl_->owner == std::this_thread::get_id())
+            impl_->draining = true;
+    }
+
     /** @copydoc NetworkAdmissionController::BeginPoll */
     Result<void> NetworkAdmissionController::BeginPoll(const std::uint64_t nowTick) {
         if (impl_->owner != std::this_thread::get_id())
@@ -209,6 +232,8 @@ namespace Horo::Network {
 
     Result<void> NetworkAdmissionController::Impl::DispatchControl(Peer &peer, const MessageEnvelopePayloadView &frame,
                                                                    const std::uint64_t nowTick) {
+        if (RejectsAdmission(peer.endpoint))
+            return AbortProjection(peer, nowTick);
         for (std::size_t i = 0; i < policy.controls.size(); ++i) {
             if (const auto &control = policy.controls[i]; frame.protocol != control.protocol || frame.message != control.id ||
                                                           frame.schema != control.schema || frame.schemaVersion != control.version)

@@ -39,6 +39,11 @@ namespace Horo::Network {
             bool proposalReceived{};
         };
 
+        /** @brief Stop inbound handshakes at reservation, continuation and publication while established traffic drains. */
+        [[nodiscard]] bool RejectsAdmission(AdmissionEndpoint endpoint) const noexcept {
+            return draining && endpoint == AdmissionEndpoint::Server;
+        }
+
         Impl(INetworkTransport &transport, InboundMessageDispatcher &dispatcher, std::shared_ptr<const MessageCodecRegistry> codecs,
              const NetworkAdmissionPolicy &policy, NetworkAdmissionProviders providers, AdmissionProtection protection,
              std::weak_ptr<INetworkAdmissionObserver> observer);
@@ -49,6 +54,8 @@ namespace Horo::Network {
         [[nodiscard]] Result<void> DispatchControl(Peer &peer, const MessageEnvelopePayloadView &frame, std::uint64_t nowTick);
         [[nodiscard]] Result<void> InitializePeer(std::optional<Peer> &slot, const NetworkTransportEvent &event, AdmissionEndpoint endpoint,
                                                   const PeerSessionDeadlines &deadlines);
+        /** @brief Reserve one fresh transport generation before creating a candidate or invoking providers. */
+        [[nodiscard]] Result<void> ReserveConnection(ConnectionHandle connection, AdmissionEndpoint endpoint, std::uint64_t nowTick);
         [[nodiscard]] Result<void> Connect(const NetworkTransportEvent &event, std::uint64_t nowTick);
         [[nodiscard]] Peer *Find(ConnectionHandle connection) noexcept;
         [[nodiscard]] Result<void> AbortProjection(Peer &peer, std::uint64_t nowTick);
@@ -84,6 +91,7 @@ namespace Horo::Network {
         std::size_t framesThisPoll{};
         std::size_t bytesThisPoll{};
         std::thread::id owner{std::this_thread::get_id()};
+        bool draining{};
         bool stopped{};
     };
 }  // namespace Horo::Network

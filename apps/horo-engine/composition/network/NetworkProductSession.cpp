@@ -84,6 +84,27 @@ namespace Horo::Application::Internal {
         return Result<void>::Success();
     }
 
+    /** @copydoc ClientSessionOwner::ObserveListener */
+    void ClientSessionOwner::ObserveListener(Network::ListenerHandle listener,
+                                             const std::shared_ptr<Network::NetworkAdmissionController> &admission) noexcept {
+        if (transport_ && !listener_.IsValid() && listener.IsValid()) {
+            listener_ = listener;
+            server_ = admission;
+        }
+    }
+
+    /** @copydoc ClientSessionOwner::StopAccepting */
+    void ClientSessionOwner::StopAccepting() noexcept {
+        stopRequested_.store(true);
+        if (const auto server = server_.lock())
+            server->StopAccepting();
+    }
+
+    /** @copydoc ClientSessionOwner::AcceptingSessions */
+    bool ClientSessionOwner::AcceptingSessions() const noexcept {
+        return !stopRequested_.load() && mode_ && mode_->ServicesStarted() && !stopped_ && !transportRetired_;
+    }
+
     /** @copydoc ClientSessionOwner::BeginConnectionAttempt */
     Result<void> ClientSessionOwner::BeginConnectionAttempt(const Network::ConnectionHandle connection) {
         if (stopped_ || transportRetired_ || !transport_ || !clock_ || !connection.IsValid() || pendingConnection_.IsValid() ||
@@ -141,24 +162,41 @@ namespace Horo::Application::Internal {
         }
     }
 
+    /** @copydoc ClientSessionOwner::ObserveListenerEvent */
+    void ClientSessionOwner::ObserveListenerEvent(Network::NetworkTransportEventKind kind) noexcept {
+        using enum Network::NetworkTransportEventKind;
+        if (kind == ListenerReady && !listenerFailed_)
+            listening_ = true;
+        if (kind == Failed || kind == Closed) {
+            listening_ = false;
+            listenerFailed_ = true;
+            StopAccepting();
+        }
+    }
+
+    /** @copydoc ClientSessionOwner::ObserveConnectionEnd */
+    void ClientSessionOwner::ObserveConnectionEnd(const Network::NetworkTransportEvent &event) noexcept {
+        if (event.connection == pendingConnection_)
+            EndConnectionAttempt(event.failure ? *event.failure : Network::NetworkErrors::TransportConnectionFailed);
+        if (peer_ && event.connection == connection_) {
+            auto failure = Network::NetworkFailureKind::TransportUnavailable;
+            if (Matches(event.failure, Network::NetworkErrors::NameResolutionFailed))
+                failure = Network::NetworkFailureKind::NameResolutionFailed;
+            else if (Matches(event.failure, Network::NetworkErrors::TransportReliableBackpressure))
+                failure = Network::NetworkFailureKind::TransportSaturated;
+            TransportEnded(failure);
+        }
+    }
+
     /** @copydoc ClientSessionOwner::OnTransportEvent */
     void ClientSessionOwner::OnTransportEvent(const Network::NetworkTransportEvent &event) noexcept {
         if (stopped_ || !transport_)
             return;
         using enum Network::NetworkTransportEventKind;
-        if (event.kind == Closed || event.kind == Failed) {
-            if (event.connection == pendingConnection_)
-                EndConnectionAttempt(event.failure ? *event.failure : Network::NetworkErrors::TransportConnectionFailed);
-            if (peer_ && event.connection == connection_) {
-                auto failure = Network::NetworkFailureKind::TransportUnavailable;
-                if (Matches(event.failure, Network::NetworkErrors::NameResolutionFailed))
-                    failure = Network::NetworkFailureKind::NameResolutionFailed;
-                else if (Matches(event.failure, Network::NetworkErrors::TransportReliableBackpressure))
-                    failure = Network::NetworkFailureKind::TransportSaturated;
-                TransportEnded(failure);
-            }
-            return;
-        }
+        if (!event.connection.IsValid() && listener_.IsValid() && event.listener == listener_)
+            return ObserveListenerEvent(event.kind);
+        if (event.kind == Closed || event.kind == Failed)
+            return ObserveConnectionEnd(event);
         if ((event.kind == Accepted || event.kind == Connected) && (!admitted_ || event.connection != connection_)) {
             try {
                 (void)transport_->Close(event.connection);
@@ -168,21 +206,28 @@ namespace Horo::Application::Internal {
         }
     }
 
+    /** @copydoc ClientSessionOwner::CanPrepareClient */
+    bool ClientSessionOwner::CanPrepareClient(const Network::PeerSessionLifecycle &peer,
+                                              Network::NetworkOperationGeneration generation) const noexcept {
+        if (!AcceptingSessions() || !clock_ || admitted_ || connectionTerminal_)
+            return false;
+        if ((peer_ && !peer_->Terminal()) || !generation.IsValid() || (generation_.IsValid() && generation <= generation_))
+            return false;
+        return peer.State() == Network::PeerSessionState::Negotiating &&
+               (!pendingConnection_.IsValid() || pendingConnection_ == peer.Connection());
+    }
+
     /** @copydoc ClientSessionOwner::OnSessionPrepared */
     Result<void> ClientSessionOwner::OnSessionPrepared(const Network::AdmissionEndpoint endpoint,
                                                        const std::shared_ptr<Network::PeerSessionLifecycle> &lifecycle,
                                                        const Network::NetworkOperationGeneration generation, const std::uint64_t nowTick) {
         if (endpoint == Network::AdmissionEndpoint::Server) {
             // Preparation observes an inert negotiating candidate; binding requires Active.
-            if (!mode_ || !mode_->ServicesStarted() || stopped_ || transportRetired_)
+            if (!AcceptingSessions())
                 return Result<void>::Failure(MakeError(Network::NetworkErrors::NetworkModeUnavailable));
             return Result<void>::Success();
         }
-        if (endpoint != Network::AdmissionEndpoint::Client || !lifecycle || !mode_ || !mode_->ServicesStarted() || stopped_ ||
-            transportRetired_ || !clock_ || admitted_ || connectionTerminal_ || (peer_ && !peer_->Terminal()) || !generation.IsValid() ||
-            (generation_.IsValid() && generation <= generation_) || lifecycle->State() != Network::PeerSessionState::Negotiating)
-            return Result<void>::Failure(MakeError(Network::NetworkErrors::AdmissionBindingInvalid));
-        if (pendingConnection_.IsValid() && pendingConnection_ != lifecycle->Connection())
+        if (endpoint != Network::AdmissionEndpoint::Client || !lifecycle || !CanPrepareClient(*lifecycle, generation))
             return Result<void>::Failure(MakeError(Network::NetworkErrors::AdmissionBindingInvalid));
         const auto tick = clock_->PollTick();
         if (tick.HasError())
@@ -202,7 +247,7 @@ namespace Horo::Application::Internal {
                                                         const std::shared_ptr<Network::PeerSessionLifecycle> &lifecycle,
                                                         const Network::NetworkOperationGeneration generation, const std::uint64_t nowTick) {
         if (endpoint == Network::AdmissionEndpoint::Server) {
-            if (!mode_ || !mode_->ServicesStarted() || stopped_ || transportRetired_)
+            if (!AcceptingSessions())
                 return Result<void>::Failure(MakeError(Network::NetworkErrors::NetworkModeUnavailable));
             if (auto binding = binding_.lock())
                 return binding->BindPeer(endpoint, lifecycle, generation, nowTick);
@@ -315,6 +360,7 @@ namespace Horo::Application::Internal {
     void ClientSessionOwner::Shutdown() noexcept {
         if (stopped_)
             return;
+        StopAccepting();
         EndConnectionAttempt(Network::NetworkErrors::SessionShuttingDown);
         if (admitted_)
             (void)Revoke();

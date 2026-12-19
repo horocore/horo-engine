@@ -5,6 +5,7 @@
 #include "Horo/Network/NetworkAdmissionController.h"
 #include "Horo/Network/NetworkModeComposition.h"
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -88,6 +89,9 @@ namespace Horo::Application::Internal {
          * @return Success for the exact live binding; typed stale-owner error on conflicting/reused binding.
          */
         [[nodiscard]] Result<void> AttachTransport(Network::INetworkTransport &transport);
+        /** @brief Observe only the exact listener and controller attached by this transport service. */
+        void ObserveListener(Network::ListenerHandle listener,
+                             const std::shared_ptr<Network::NetworkAdmissionController> &admission) noexcept;
         /**
          * @brief Retain the exact successful Connect result before the first owner PollEvents.
          * @param connection Actual accepted transport handle, including its generation.
@@ -135,6 +139,17 @@ namespace Horo::Application::Internal {
         friend class ModeParticipant;
         friend class SessionBoundaryService;
         friend class NetworkProductHost;
+        /** @brief Update the exact bound listener independently of connection terminal events. */
+        void ObserveListenerEvent(Network::NetworkTransportEventKind kind) noexcept;
+        /** @brief Retain the canonical failure of the current client connection. */
+        void ObserveConnectionEnd(const Network::NetworkTransportEvent &event) noexcept;
+        /** @brief Only a fresh negotiating peer may replace a completed client attempt. */
+        [[nodiscard]] bool CanPrepareClient(const Network::PeerSessionLifecycle &peer,
+                                            Network::NetworkOperationGeneration generation) const noexcept;
+        /** @brief Close the server gate before session and transport retirement. */
+        void StopAccepting() noexcept;
+        /** @brief Require a live mode before preparing a peer during startup or reconnect. */
+        [[nodiscard]] bool AcceptingSessions() const noexcept;
         /** @brief Bind the canonical mode, whose lifetime contains this session owner. */
         void Bind(Network::NetworkModeComposition &mode) noexcept;
         /** @brief Retain and admit one exact active lifecycle using the shared clock; replacement needs a new connection handle. */
@@ -164,6 +179,11 @@ namespace Horo::Application::Internal {
         Network::NetworkModeComposition *mode_{};
         std::weak_ptr<Network::NetworkWorldBindingController> binding_;
         Network::INetworkTransport *transport_{};  // Borrow ends explicitly before transport shutdown/destruction.
+        std::weak_ptr<Network::NetworkAdmissionController> server_;
+        Network::ListenerHandle listener_{};
+        std::atomic_bool stopRequested_{};
+        bool listening_{};
+        bool listenerFailed_{};
         Network::ConnectionHandle connection_{};
         Network::ConnectionHandle pendingConnection_{};
         std::optional<ClientConnectionAttemptTerminal> connectionTerminal_;

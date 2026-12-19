@@ -151,6 +151,7 @@ namespace Horo::Application::Internal {
                     if (listening.HasError())
                         return Result<void>::Failure(listening.ErrorValue());
                     listener_ = listening.Value();
+                    sessions_->ObserveListener(listener_, admission_);
                 }
                 if (role_ == Client || role_ == ListenServer) {
                     auto connecting = transport_->Connect({.endpoint = connect_});

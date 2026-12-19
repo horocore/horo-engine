@@ -34,6 +34,19 @@ namespace Horo::Application::Internal {
         NetworkAiHealthSource aiHealth;                                /**< Read-only source from the same configured Scene owners. */
     };
 
+    /** @brief Owner-lane server supervision evidence. No endpoint, credential or player identifier escapes. */
+    struct NetworkServerHealth final {
+        bool alive{};
+        bool ready{};
+        bool accepting{};
+        bool draining{};
+        bool unhealthy{};
+        std::size_t peers{};
+        std::uint64_t deadline{};
+        std::size_t forced{};
+        std::optional<Network::NetworkModeRoleView> authority;
+    };
+
     // Application-owned bridge: target admission precedes the canonical runtime lifecycle.
     class NetworkProductHost final {
         struct ConstructionKey final {};
@@ -51,6 +64,17 @@ namespace Horo::Application::Internal {
                            NetworkAiHealthSource aiHealth = {}) noexcept;
         ~NetworkProductHost() noexcept;
 
+        /** @brief Inspect the process host at an owner safe point, without running a frame.
+         * @param scene Exact expected authoritative scene.
+         * @return Bounded report, or no report off the owner lane.
+         */
+        [[nodiscard]] std::optional<NetworkServerHealth> ServerHealth(Runtime::SceneRuntimeId scene) const;
+        /** @brief Stop inbound admission, then let existing peers finish before the absolute session tick.
+         * @param authority Current server role from the ready report.
+         * @param deadline Positive absolute admission-clock tick. Repeated requests cannot extend it.
+         * @return True only when this call initiated the drain. Continue driving RunFrame until shutdown.
+         */
+        [[nodiscard]] bool BeginServerDrain(const Network::NetworkModeRoleView &authority, std::uint64_t deadline);
         [[nodiscard]] Result<void> Startup();
         [[nodiscard]] Result<void> RunFrame();
         /**
@@ -104,6 +128,11 @@ namespace Horo::Application::Internal {
         [[nodiscard]] Result<bool> PollShutdown(std::uint32_t maximumNativeRecords);
 
     private:
+        /** @brief Bound draining before the next owner frame can dispatch network work. */
+        [[nodiscard]] bool DrainComplete();
+        std::uint64_t drainDeadline_{};
+        std::size_t forced_{};
+        bool failed_{};
         NetworkNativeRetirementPoll pollRetirement_;
         NetworkAiHealthSource aiHealth_;
         const std::thread::id owner_{std::this_thread::get_id()};
