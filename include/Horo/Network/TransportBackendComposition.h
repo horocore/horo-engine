@@ -56,6 +56,7 @@ namespace Horo::Network {
     struct TransportTargetBinding final {
         NetworkTransportProviderId provider{};
         TransportBackendId backend{};
+        std::optional<NetworkCooperativeStream> cooperativeStream{}; /**< Optional per-provider client event-loop qualification. */
     };
 
     /** @brief Host-supplied factory; only Activate may invoke it. */

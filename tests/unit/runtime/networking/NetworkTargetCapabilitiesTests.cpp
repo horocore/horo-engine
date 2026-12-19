@@ -163,6 +163,94 @@ namespace {
         CHECK(schema.Manifest(a).HasError());
     }
 
+    TEST_CASE("A cooperative stream admits only qualified client protocols with owner-thread progress", "[network][target][cooperative]") {
+        Fixture fixture;
+        auto &provider = fixture.host.providers[0];
+        provider.cooperativeStream =
+            NetworkCooperativeStream{fixture.host.protocol.protocol, fixture.host.protocol.supportedVersions, true};
+        REQUIRE(fixture.Assess().Admitted());
+        auto &stream = *provider.cooperativeStream;
+        auto expected = NetworkTargetFailureReason::HostUnsupported;
+        auto subject = NetworkTargetCapabilityKind::Provider;
+        SECTION("no owner pump") {
+            stream.ownerPumpAvailable = false;
+        }
+        SECTION("listen authority cannot use a client stream") {
+            fixture.selection.role = NetworkProjectRole::ListenServer;
+        }
+        SECTION("dedicated authority cannot use a client stream") {
+            fixture.selection.role = NetworkProjectRole::DedicatedServer;
+        }
+        SECTION("provider supports a different wire family") {
+            stream.protocol = ProtocolId::Create(99).Value();
+            expected = NetworkTargetFailureReason::Incompatible;
+            subject = NetworkTargetCapabilityKind::Protocol;
+        }
+        SECTION("host supports a version that this provider does not") {
+            stream.versions = {{1, 1}, {1, 2}};
+            expected = NetworkTargetFailureReason::Incompatible;
+            subject = NetworkTargetCapabilityKind::Protocol;
+        }
+        SECTION("unqualified protocol range") {
+            stream.versions = {};
+            expected = NetworkTargetFailureReason::Invalid;
+            subject = NetworkTargetCapabilityKind::Input;
+        }
+        const auto result = fixture.Assess();
+        CHECK(result.diagnostic.reason == expected);
+        CHECK(result.diagnostic.capability == subject);
+        if (subject != NetworkTargetCapabilityKind::Input)
+            CHECK(result.diagnostic.provider == fixture.selection.provider);
+        provider.cooperativeStream.reset();
+        CHECK(fixture.Assess().Admitted());
+    }
+
+    TEST_CASE("Cooperative streams reject unsupported delivery promises in package and host evidence", "[network][target][cooperative]") {
+        Fixture fixture;
+        auto &provider = fixture.host.providers[0];
+        provider.cooperativeStream =
+            NetworkCooperativeStream{fixture.host.protocol.protocol, fixture.host.protocol.supportedVersions, true};
+        auto remediation = NetworkTargetRemediation::SelectAvailableCapability;
+        SECTION("packaged provider advertises datagrams") {
+            fixture.product.providers[0].capabilities.delivery[static_cast<std::size_t>(DeliveryPolicy::UnreliableUnordered)] =
+                TransportSupport::Available;
+            fixture.inventory.providers[0] = fixture.product.providers[0];
+            remediation = NetworkTargetRemediation::RebuildPackage;
+        }
+        SECTION("installed provider advertises unordered messages") {
+            provider.capabilities.delivery[static_cast<std::size_t>(DeliveryPolicy::ReliableUnordered)] = TransportSupport::Available;
+        }
+        SECTION("installed provider advertises per-message deadlines") {
+            provider.capabilities.deadlines = TransportSupport::Available;
+            provider.capabilities.maximumDeadlineMilliseconds = 10;
+        }
+        SECTION("ordered delivery unavailable") {
+            provider.capabilities.delivery[static_cast<std::size_t>(DeliveryPolicy::ReliableOrdered)] = TransportSupport::Unavailable;
+            provider.capabilities.maximumChannels = 0;
+            provider.capabilities.maximumMessageBytes = 0;
+        }
+        const auto result = fixture.Assess();
+        CHECK(result.diagnostic.reason == NetworkTargetFailureReason::Incompatible);
+        CHECK(result.diagnostic.capability == NetworkTargetCapabilityKind::Provider);
+        CHECK(result.diagnostic.remediation == remediation);
+    }
+
+    TEST_CASE("Automation checks cooperative stream readiness without changing the product manifest", "[network][target][cooperative]") {
+        WireFixture wire;
+        const auto schema = wire.Build().Value();
+        Fixture fixture(schema.HandshakeFingerprint());
+        const auto encoded = SerializeNetworkProductCapabilityManifest(fixture.product).Value();
+        fixture.product = ParseNetworkProductCapabilityManifest(encoded).Value();
+        auto &provider = fixture.host.providers[0];
+        provider.cooperativeStream =
+            NetworkCooperativeStream{fixture.host.protocol.protocol, fixture.host.protocol.supportedVersions, true};
+        const auto candidate = wire.Candidate(fixture);
+        REQUIRE(schema.Manifest(candidate).HasValue());
+        provider.cooperativeStream->ownerPumpAvailable = false;
+        REQUIRE(schema.Manifest(candidate).HasError());
+        CHECK(SerializeNetworkProductCapabilityManifest(fixture.product).Value() == encoded);
+    }
+
     TEST_CASE("Network target admits explicit client listen and dedicated roles without renderer tier", "[unit][network][target]") {
         Fixture fixture;
         for (const auto role : {NetworkProjectRole::Client, NetworkProjectRole::ListenServer, NetworkProjectRole::DedicatedServer}) {
@@ -488,6 +576,15 @@ namespace {
         REQUIRE(AssessNetworkTarget(migratedProject.Value(), fixture.product, fixture.inventory, fixture.host, fixture.requirements,
                                     fixture.selection)
                     .Admitted());
+        fixture.host.providers[0].cooperativeStream =
+            NetworkCooperativeStream{fixture.host.protocol.protocol, fixture.host.protocol.supportedVersions, false};
+        CHECK(AssessNetworkTarget(migratedProject.Value(), fixture.product, fixture.inventory, fixture.host, fixture.requirements,
+                                  fixture.selection)
+                  .diagnostic.reason == NetworkTargetFailureReason::HostUnsupported);
+        fixture.host.providers[0].cooperativeStream->ownerPumpAvailable = true;
+        CHECK(AssessNetworkTarget(migratedProject.Value(), fixture.product, fixture.inventory, fixture.host, fixture.requirements,
+                                  fixture.selection)
+                  .Admitted());
         fixture.inventory.providerCount = 0;
         REQUIRE(AssessNetworkTarget(migratedProject.Value(), fixture.product, fixture.inventory, fixture.host, fixture.requirements,
                                     fixture.selection)

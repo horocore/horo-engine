@@ -151,7 +151,8 @@ namespace Horo::Network {
             TransportBackendComposition composition;
             const auto provider = NetworkTransportProviderId::Create(7).Value();
             const auto missing = NetworkTransportProviderId::Create(8).Value();
-            const std::array bindings = {TransportTargetBinding{provider, {"null"}}, TransportTargetBinding{missing, {"gns"}}};
+            const NetworkCooperativeStream stream{ProtocolId::Create(1).Value(), {{1, 0}, {1, 0}}, true};
+            const std::array bindings = {TransportTargetBinding{provider, {"null"}, stream}, TransportTargetBinding{missing, {"gns"}}};
             const auto revision = NetworkHostCapabilityRevision::Create(3).Value();
             const auto roles = NetworkProjectRoleSet::Standalone | NetworkProjectRoleSet::Client;
             const NetworkProjectProtocolPolicy protocol{ProtocolId::Create(1).Value(), {{1, 0}, {1, 1}}, 9};
@@ -167,7 +168,13 @@ namespace Horo::Network {
             REQUIRE(captured.Value().providers[0].hostSupported);
             REQUIRE(captured.Value().providers[0].configured);
             REQUIRE(captured.Value().providers[0].capabilities == Capabilities());
+            const auto &qualification = captured.Value().providers[0].cooperativeStream;
+            REQUIRE(qualification);
+            CHECK(qualification->protocol == stream.protocol);
+            CHECK(qualification->versions == stream.versions);
+            CHECK(qualification->ownerPumpAvailable);
             REQUIRE_FALSE(captured.Value().providers[1].installed);
+            CHECK_FALSE(captured.Value().providers[1].cooperativeStream);
             REQUIRE(counters.created == 0);
             const std::array duplicate = {TransportTargetBinding{provider, {"null"}}, TransportTargetBinding{provider, {"gns"}}};
             RequireError(CaptureNetworkTargetHostFacts(composition, revision, NetworkTargetPlatform::Linux, roles, protocol, duplicate),

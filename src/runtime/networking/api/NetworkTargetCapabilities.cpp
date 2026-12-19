@@ -81,6 +81,15 @@ namespace Horo::Network {
                    ValidProviders(inventory.providers, inventory.providerCount);
         }
 
+        /** @brief Validate inert host facts without treating temporary lack of an owner pump as malformed evidence. */
+        bool ValidHostProvider(const NetworkHostTransportFact &provider) {
+            if (!provider.id.IsValid() || (provider.installed && !ValidateTransportCapabilities(provider.capabilities)) ||
+                (provider.hostSupported && !provider.installed) || (provider.configured && !provider.installed))
+                return false;
+            const auto &stream = provider.cooperativeStream;
+            return !stream || (stream->protocol.IsValid() && stream->versions.IsValid());
+        }
+
         bool ValidHost(const NetworkTargetHostFacts &host) {
             if (!host.revision.IsValid() || host.platform >= NetworkTargetPlatform::Count || !ValidRoles(host.supportedRoles) ||
                 host.providerCount > MaximumNetworkTargetProviders ||
@@ -88,8 +97,7 @@ namespace Horo::Network {
                 return false;
             for (std::size_t index = 0; index < host.providerCount; ++index) {
                 const auto &provider = host.providers[index];
-                if (!provider.id.IsValid() || (provider.installed && !ValidateTransportCapabilities(provider.capabilities)) ||
-                    (provider.hostSupported && !provider.installed) || (provider.configured && !provider.installed))
+                if (!ValidHostProvider(provider))
                     return false;
                 for (std::size_t earlier = 0; earlier < index; ++earlier) {
                     if (host.providers[earlier].id == provider.id)
@@ -278,6 +286,31 @@ namespace Horo::Network {
             return std::nullopt;
         }
 
+        /** @brief Only ordered reliable messages are usable on this profile. A send cannot promise an independent deadline. */
+        bool OrderedStreamOnly(const TransportCapabilities &capabilities) {
+            return capabilities.delivery[static_cast<std::size_t>(DeliveryPolicy::ReliableOrdered)] == TransportSupport::Available &&
+                   std::ranges::count(capabilities.delivery, TransportSupport::Available) == 1 &&
+                   capabilities.deadlines != TransportSupport::Available;
+        }
+
+        /** @brief Apply explicit restrictions for this provider in addition to the product-wide protocol and project policy. */
+        Rejection CheckCooperativeStream(const NetworkTargetAssessment &assessment, const NetworkPackagedTransport &packaged,
+                                         const NetworkHostTransportFact &installed, const NetworkTargetSelection &selection,
+                                         ProtocolId protocol) {
+            if (!installed.cooperativeStream)
+                return std::nullopt;
+            const auto &stream = *installed.cooperativeStream;
+            if (selection.role != NetworkProjectRole::Client || !stream.ownerPumpAvailable)
+                return Reject(assessment, {Provider, HostUnsupported, ChooseSupportedHost, selection.role, selection.provider});
+            if (stream.protocol != protocol || !stream.versions.Contains(selection.protocolVersion))
+                return Reject(assessment, {Protocol, Incompatible, UpgradeProtocol, selection.role, selection.provider, protocol});
+            if (!OrderedStreamOnly(packaged.capabilities))
+                return Reject(assessment, {Provider, Incompatible, RebuildPackage, selection.role, selection.provider});
+            if (!OrderedStreamOnly(installed.capabilities))
+                return Reject(assessment, {Provider, Incompatible, SelectAvailableCapability, selection.role, selection.provider});
+            return std::nullopt;
+        }
+
         Rejection CheckSelectedTransport(const NetworkTargetAssessment &assessment, const NetworkProjectSettings &project,
                                          const NetworkProductCapabilityManifest &product, const NetworkTargetHostFacts &host,
                                          const NetworkTargetSelection &selection) {
@@ -298,7 +331,7 @@ namespace Horo::Network {
                 return Reject(assessment, {Provider, Incompatible, RebuildPackage, role, selection.provider});
             if (!Detail::TransportMeetsProject(installed->capabilities, project))
                 return Reject(assessment, {Provider, Incompatible, SelectAvailableCapability, role, selection.provider});
-            return std::nullopt;
+            return CheckCooperativeStream(assessment, *packaged, *installed, selection, project.Protocol().protocol);
         }
 
         /** @brief Reject unknown roles and lifecycle states before indexing the capability matrix. */
