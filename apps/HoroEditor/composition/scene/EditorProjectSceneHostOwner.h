@@ -114,8 +114,13 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
             if (metadata.HasError())
                 return Result<void>::Failure(metadata.ErrorValue());
             const auto project = Runtime::SaveProjectId::Parse(metadata.Value().projectId);
-            if (project.HasError())
-                return Result<void>::Failure(project.ErrorValue());
+            if (project.HasError()) {
+                // Older editor projects have no UUID. Keep Save unavailable without changing their persistent identity.
+                if (!metadata.Value().projectId.starts_with("proj_"))
+                    return Result<void>::Failure(project.ErrorValue());
+                saveError_ = project.ErrorValue();
+                return Result<void>::Success();
+            }
             saveProject_ = project.Value();
             saveBaseline_ = *definition;
             saveFactory_ = policy.saveFactory;

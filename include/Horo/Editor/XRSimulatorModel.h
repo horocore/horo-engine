@@ -26,10 +26,14 @@ namespace Horo::Editor {
         XR::XRSimulatorStep controls;
     };
 
+    /** @brief Tracks whether the workspace can bind or release the simulator between Play sessions. */
+    enum class XRSimulatorBinding : std::uint8_t { Fixed, Unbound, Bound };
+
     struct XRSimulatorView final {
         bool available{};
         XR::XRSimulatorSnapshot state;
         XR::XRSimulatorStep controls;
+        XRSimulatorBinding binding{XRSimulatorBinding::Fixed};
     };
 
     /** @brief Application-owned synthetic-only port; every borrowed argument ends with its synchronous call.

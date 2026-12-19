@@ -308,9 +308,14 @@ namespace Horo::Editor {
         const auto &tokens = Theme::GetActiveTokens();
         const float scale = tokens.sizes.uiScale;
         ImGui::SetCursorScreenPos(ResolveViewportToolbar(origin, size).optionsPosition);
-        if (Ui::Button(
-                {.label = Text(localization, "title").c_str(), .size = {std::min(220.0F, size.x - 32), 0}, .font = frame.fonts.sans}))
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0F);
+        if (Ui::Button({.label = Text(localization, "title").c_str(),
+                        .size = {0, 26},
+                        .variant = Ui::ButtonVariant::Secondary,
+                        .font = frame.fonts.sans,
+                        .componentSize = Ui::ComponentSize::Small}))
             ImGui::OpenPopup(OptionsPopup);
+        ImGui::PopStyleVar();
         capturesPointer_ = ImGui::IsItemHovered() || ImGui::IsPopupOpen(OptionsPopup);
         const float availableWidth = std::max(1.0F, size.x - 32.0F);
         ImGui::SetNextWindowSizeConstraints({std::min(240.0F * scale, availableWidth), 0.0F},

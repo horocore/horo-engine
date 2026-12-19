@@ -3,6 +3,7 @@
 #include "EditorWorkspaceActiveDocument.h"
 #include "EditorWorkspaceViewCommandData.h"
 #include "EditorWorkspaceViewModel.h"
+#include "SidebarPanel.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/EditorUiLayout.h"
@@ -25,9 +26,11 @@
 #include <imgui_internal.h>
 
 namespace Horo::Editor {
-    constexpr float kMenuBarH = 36.0F;
+    constexpr float kMenuBarH = 28.0F;
+    constexpr float kCaptionHeight = 35.0F;
+    constexpr float kCaptionButtonWidth = 46.0F;
     constexpr float kRecoveryBarH = 40.0F;
-    constexpr float kActivityBarW = 42.0F;
+    constexpr float kActivityBarW = 48.0F;
     constexpr float kMinimumDocumentW = 120.0F;
     constexpr float kMinimumMainH = 100.0F;
 
@@ -476,7 +479,7 @@ namespace Horo::Editor {
         m_extensionRecovery.Draw();
         const ImVec2 display{contentRegion.width, contentRegion.height};
 
-        const float menuH = UsesNativeEditorMenuBar() ? 0.0F : Ui::ScaledLayoutValue(kMenuBarH);
+        const float menuH = UsesNativeEditorMenuBar() ? 0.0F : Ui::ScaledLayoutValue(m_context.caption ? kCaptionHeight : kMenuBarH);
         const float toolbarH = Ui::ScaledLayoutValue(kWorkspaceToolbarHeight);
         const float recoveryH = viewModel.recoveryAvailable ? kRecoveryBarH : 0.0F;
         const bool pairedRecovery = viewModel.prefabApplyRecovery || viewModel.prefabApplyRecoveryNotice != PrefabApplyRecoveryNotice::None;
@@ -577,6 +580,55 @@ namespace Horo::Editor {
             }
         }
 
+        /** @brief Leave native decorations in place when translated menus would overlap window controls. */
+        bool CaptionFits(const EditorGuiContext &context, float width, float titleWidth) {
+            if (!context.caption)
+                return false;
+            float needed = titleWidth + Ui::ScaledLayoutValue(3 * kCaptionButtonWidth + 96);
+            for (const auto &menu : GetEditorMenuModel().menus)
+                needed += ImGui::CalcTextSize(context.localization.Get("editor", menu.labelKey).c_str()).x +
+                          2 * ImGui::GetStyle().ItemSpacing.x;
+            return width >= needed;
+        }
+
+        /** @brief Draws the workspace caption controls and publishes just the unused strip as draggable. */
+        void DrawCaptionControls(EditorWindowCaption &bar, float width, float height) {
+            const float button = Ui::ScaledLayoutValue(kCaptionButtonWidth);
+            bar.height = height;
+            bar.dragStart = ImGui::GetCursorScreenPos().x;
+            bar.dragEnd = width - 3 * button;
+            auto *draw = ImGui::GetWindowDrawList();
+            float x = bar.dragEnd;
+            for (auto action : {EditorWindowAction::Minimize, EditorWindowAction::ToggleMaximize, EditorWindowAction::Close}) {
+                ImGui::SetCursorScreenPos({x, 0});
+                ImGui::PushID(static_cast<int>(action));
+                if (ImGui::InvisibleButton("##CaptionAction", {button, height}, ImGuiButtonFlags_EnableNav))
+                    bar.action = action;
+                if (ImGui::IsItemHovered() || ImGui::IsItemFocused())
+                    draw->AddRectFilled({x, 0}, {x + button, height},
+                                        Theme::U32(action == EditorWindowAction::Close ? Theme::Err() : Theme::Bg3()));
+                const float cx = x + button * 0.5F;
+                const float cy = height * 0.5F;
+                const float r = Ui::ScaledLayoutValue(5);
+                const auto color = Theme::U32(Theme::Text());
+                if (action == EditorWindowAction::Minimize)
+                    draw->AddLine({cx - r, cy}, {cx + r, cy}, color);
+                else if (action == EditorWindowAction::Close) {
+                    draw->AddLine({cx - r, cy - r}, {cx + r, cy + r}, color);
+                    draw->AddLine({cx - r, cy + r}, {cx + r, cy - r}, color);
+                } else {
+                    const float offset = bar.maximized ? Ui::ScaledLayoutValue(2) : 0;
+                    if (bar.maximized) {
+                        draw->AddLine({cx - r + offset, cy - r}, {cx + r, cy - r}, color);
+                        draw->AddLine({cx + r, cy - r}, {cx + r, cy + r - offset}, color);
+                    }
+                    draw->AddRect({cx - r, cy - r + offset}, {cx + r - offset, cy + r}, color);
+                }
+                ImGui::PopID();
+                x += button;
+            }
+        }
+
         /** @brief Draws the fallback menu model while preserving each dropdown's balanced begin/end lifetime. */
         void DrawFallbackMenus(const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand,
                                const EditorGuiContext &context) {
@@ -594,7 +646,7 @@ namespace Horo::Editor {
 
     void EditorWorkspaceView::DrawMenuBar(const ImVec2 &display, const EditorWorkspaceViewModel &viewModel,
                                           EditorWorkspaceViewCommandData &outCommand) const {
-        const float height = Ui::ScaledLayoutValue(kMenuBarH);
+        const float height = Ui::ScaledLayoutValue(m_context.caption ? kCaptionHeight : kMenuBarH);
         Theme::ScopedTextStyle text(m_context.theme.fonts.sans, Theme::TextPx::Label(), Theme::FontPx::Sans);
         ImGui::SetNextWindowPos(ImVec2(0.0F, 0.0F));
         ImGui::SetNextWindowSize(ImVec2(display.x, height));
@@ -613,7 +665,7 @@ namespace Horo::Editor {
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_MenuBar);
 
         if (ImGui::BeginMenuBar()) {
-            const float logoExtent = Ui::ScaledLayoutValue(26);
+            const float logoExtent = Ui::ScaledLayoutValue(22);
             const ImVec2 logoSize(logoExtent, logoExtent);
             ImGui::SetCursorPosY((height - logoExtent) * 0.5F);
             const ImVec2 logoMin = ImGui::GetCursorScreenPos();
@@ -627,7 +679,18 @@ namespace Horo::Editor {
             }
 
             ImGui::SameLine(0.0F, Ui::ScaledLayoutValue(10));
+            const auto &title = m_context.localization.Get("editor", "workspace.window_title");
+            const auto titleSize = ImGui::CalcTextSize(title.c_str());
+            const bool integrated = CaptionFits(m_context, display.x, titleSize.x);
+            if (integrated) {
+                ImGui::SetCursorPosY(0.0F);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(title.c_str());
+                ImGui::SameLine(0, Ui::ScaledLayoutValue(14));
+            }
             DrawFallbackMenus(viewModel, outCommand, m_context);
+            if (integrated)
+                DrawCaptionControls(*m_context.caption, display.x, height);
             ImGui::EndMenuBar();
         }
 
@@ -995,9 +1058,22 @@ namespace Horo::Editor {
                 panel->OnPresentationHidden(outCommand);
             return;
         }
-        if (panel)
-            GuiLive::InvokeVirtual<&IWorkspacePanel::DrawPanel>(m_context.theme.liveReload, *panel, ImGui::GetWindowPos(),
-                                                                ImGui::GetWindowSize(), viewModel, outCommand, m_context);
+        if (!panel)
+            return;
+        // Inspector owns a two-tab header and opens the same body below its tabs.
+        if ((area == WorkspaceDockArea::Right || panel->GetDefaultDockArea() == WorkspaceDockArea::Right) &&
+            panel->GetId() != "horo.inspector") {
+            const auto id = panel->GetId();
+            SidebarPanel::Header(*panel, m_context);
+            const Ui::ScopedContentRegion body{SidebarPanel::Body(id.c_str(), ImGui::GetContentRegionAvail())};
+            const auto available = ImGui::GetContentRegionAvail();
+            GuiLive::InvokeVirtual<&IWorkspacePanel::DrawPanel>(m_context.theme.liveReload, *panel, ImGui::GetCursorScreenPos(),
+                                                                ImVec2{std::max(1.0F, available.x), std::max(1.0F, available.y)},
+                                                                viewModel, outCommand, m_context);
+            return;
+        }
+        GuiLive::InvokeVirtual<&IWorkspacePanel::DrawPanel>(m_context.theme.liveReload, *panel, ImGui::GetWindowPos(),
+                                                            ImGui::GetWindowSize(), viewModel, outCommand, m_context);
     }
 
     void EditorWorkspaceView::DrawMiddleAndBottomDocks(const WorkspaceLayoutGeometry &geo, const EditorWorkspaceViewModel &viewModel,
@@ -1149,7 +1225,7 @@ namespace Horo::Editor {
             return {.cellX = pos.x + border,
                     .contentY = ImGui::GetWindowPos().y + ImGui::GetWindowContentRegionMin().y,
                     .cellWidth = (std::max)(0.0F, (std::max)(0.0F, size.x) - 2.0F * border),
-                    .cellHeight = 30.0F,
+                    .cellHeight = 46.0F,
                     .cellGap = 2.0F,
                     .drawList = ImGui::GetWindowDrawList()};
         }

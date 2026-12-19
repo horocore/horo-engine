@@ -314,6 +314,26 @@ namespace Horo::Editor {
             return false;
         }
         StopSequenceRecording(*m_viewModel);
+        for (const auto &object : SceneState().document.Objects()) {
+            if (object.parent || !object.editorState.background || !object.editorState.visible || !object.components.camera ||
+                !object.components.camera->enabled)
+                continue;
+            const auto &pose = object.localTransform;
+            const auto &lens = *object.components.camera;
+            const auto forward = pose.rotation.Rotate({0.0F, 0.0F, -1.0F});
+            const EditorViewportCamera camera{.projection = lens.projection,
+                                              .position = pose.translation,
+                                              .target = pose.translation + forward * std::max(1.0F, Math::Length(pose.translation)),
+                                              .up = pose.rotation.Rotate({0.0F, 1.0F, 0.0F}),
+                                              .verticalFovRadians = lens.verticalFieldOfViewRadians,
+                                              .orthographicHeight = lens.orthographicHeight,
+                                              .nearPlane = lens.nearPlane,
+                                              .farPlane = lens.farPlane};
+            m_viewModel->hasViewportBackground = true;
+            if (auto result = m_viewport.SetCamera(camera); result.HasError())
+                LOG_WARN("editor.viewport", "Initial camera unavailable: %s", result.ErrorValue().message.c_str());
+            break;
+        }
         m_defaultScenePath = std::move(projectScene.absolutePath);
         m_sceneFingerprint = std::move(projectScene.fingerprint);
         SceneState().history.Clear();

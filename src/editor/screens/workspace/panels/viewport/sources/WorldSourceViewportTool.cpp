@@ -262,15 +262,20 @@ namespace Horo::Editor {
         const bool canEdit = frame.eligible && view.sceneEditMode;
         const auto &toolbar = frame.toolbar;
         bool toolbarHovered = false;
-        if (toolbar.height > 0 && toolbar.width >= toolbar.height) {
+        const auto &sourceLabel = context.localization.Get("editor", "workspace.content_browser.location.sources");
+        const auto &metrics = DesignSystem::MetricsFor(Theme::GetActiveTokens(), Ui::ComponentSize::Small);
+        const float buttonWidth = ImGui::CalcTextSize(sourceLabel.c_str()).x + 2 * metrics.paddingX;
+        if (toolbar.height > 0 && toolbar.width >= buttonWidth) {
             const float scale = Theme::GetActiveTokens().sizes.uiScale;
             ImGui::SetCursorScreenPos(toolbar.position);
-            if (Ui::Button({.label = context.localization.Get("editor", "workspace.content_browser.location.sources").c_str(),
-                            .size = {std::min(toolbar.width, 112.0F * scale) / scale, toolbar.height / scale},
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0F);
+            if (Ui::Button({.label = sourceLabel.c_str(),
+                            .size = {buttonWidth / scale, toolbar.height / scale},
                             .variant = Ui::ButtonVariant::Secondary,
                             .enabled = canEdit,
                             .componentSize = Ui::ComponentSize::Small}))
                 ImGui::OpenPopup("##WorldSources");
+            ImGui::PopStyleVar();
             toolbarHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
             if (toolbarHovered)
                 Ui::ShowTooltip(context.localization.Get("editor", "workspace.world_sources.title").c_str(), &context.theme.fonts);

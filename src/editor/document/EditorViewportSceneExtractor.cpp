@@ -98,6 +98,29 @@ namespace Horo::Editor {
             std::ranges::copy(std::span{objects}.first(snapshot.lightObjects.size()), snapshot.lightObjects.begin());
         }
 
+        /** @brief Converts the optional authored RGB bytes to the viewport's normalized color range. */
+        Math::Vec3 PreviewColor(const SceneSource::ScenePreviewColor &rgb) {
+            return {rgb[0] / 255.0F, rgb[1] / 255.0F, rgb[2] / 255.0F};
+        }
+
+        /** @brief Keeps a selection-independent copy only for scenes that use preview colors. */
+        void ApplyPreviewTint(EditorViewportSceneSnapshot &snapshot, const std::optional<ResolvedSceneObjectEditorState> &state) {
+            if (!state || (!state->local.tint && !state->local.tiledFloor))
+                return;
+            snapshot.authoredTints.resize(snapshot.instances.size());
+            snapshot.authoredTints.back().tiledFloor = state->local.tiledFloor;
+            if (!state->local.tint)
+                return;
+            auto &appearance = snapshot.instances.back().presentation;
+            appearance = {PreviewColor(*state->local.tint), 0.78F};
+            const auto linear = [](const float value) {
+                return value <= 0.04045F ? value / 12.92F : std::pow((value + 0.055F) / 1.055F, 2.4F);
+            };
+            const auto &rgb = appearance.tint;
+            snapshot.authoredTints.back().display = appearance;
+            snapshot.authoredTints.back().linear = {linear(rgb.x), linear(rgb.y), linear(rgb.z)};
+        }
+
         [[nodiscard]] Result<void> ExtractPrimitiveMeshInstance(const Runtime::RuntimeSceneView &scene,
                                                                 const Runtime::RuntimeEntityView &entity,
                                                                 const std::optional<ResolvedSceneObjectEditorState> &editorState,
@@ -133,6 +156,7 @@ namespace Horo::Editor {
                 return Result<void>::Failure(world.ErrorValue());
             extracted.instances.push_back(
                 EditorViewportInstance{handle, world.Value(), resource->localBounds, Render::CoreDefaultMaterial, {}});
+            ApplyPreviewTint(extracted, editorState);
             extracted.instanceObjects.push_back(SceneObjectId{entity.authoredObject->value});
             extracted.instanceMotionObjects.push_back(MotionObjectId(entity.entity));
             extracted.instanceEntities.push_back(entity.entity);
@@ -178,6 +202,7 @@ namespace Horo::Editor {
                 return Result<void>::Failure(world.ErrorValue());
             extracted.instances.push_back(
                 EditorViewportInstance{assetMesh->handle, world.Value(), assetMesh->mesh->localBounds, Render::CoreDefaultMaterial, {}});
+            ApplyPreviewTint(extracted, editorState);
             extracted.instanceObjects.push_back(object.id);
             extracted.instanceMotionObjects.push_back(MotionObjectId(*entity));
             extracted.instanceEntities.push_back(*entity);
@@ -216,6 +241,9 @@ namespace Horo::Editor {
                 return Result<void>::Success();
             if (const auto light = ExtractEntityLight(entity, canonicalLights, snapshot); light.HasError())
                 return light;
+            if (!snapshot.background && !entity.parent && entity.components && entity.components->camera &&
+                entity.components->camera->enabled && editorState && editorState->local.background)
+                snapshot.background = PreviewColor(*editorState->local.background);
             return ExtractPrimitiveMeshInstance(scene, entity, editorState, meshCache, snapshot, policy);
         }
 

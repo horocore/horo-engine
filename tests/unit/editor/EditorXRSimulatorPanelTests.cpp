@@ -52,6 +52,7 @@ namespace {
     struct SimulatorPanelFixture final {
         Tests::EditorGuiContextFixture gui{{640, 760}};
         XRSimulatorPanelView view{textScope};
+        bool hasSelection{};
 
         SimulatorPanelFixture() {
             REQUIRE(
@@ -64,7 +65,7 @@ namespace {
             ImGui::Begin("XR Simulator Panel", nullptr, ImGuiWindowFlags_NoSavedSettings);
             if (drawnText)
                 ImGui::LogToBuffer();
-            const auto action = view.Draw(playState, gui.context);
+            const auto action = view.Draw(playState, gui.context, hasSelection);
             if (drawnText) {
                 *drawnText = ImGui::GetCurrentContext()->LogBuffer.c_str();
                 ImGui::LogFinish();
@@ -82,6 +83,29 @@ namespace {
         }
     };
 }  // namespace
+
+TEST_CASE("Desktop XR activation needs a selection and stopped Play", "[editor][xr][simulator][render]") {
+    SimulatorPanelFixture fixture;
+    const auto port = std::make_shared<RecordingSimulator>();
+    XRSimulatorModel model{port};
+    fixture.view.Attach(&model, {});
+    port->snapshot.binding = XRSimulatorBinding::Unbound;
+    REQUIRE(fixture.Draw(EditorPlayState::Idle) == XRSimulatorPlayAction::None);
+    fixture.Activate("bind");
+    CHECK(fixture.Draw(EditorPlayState::Idle) == XRSimulatorPlayAction::None);
+    fixture.hasSelection = true;
+    fixture.Activate("bind");
+    CHECK(fixture.Draw(EditorPlayState::Playing) == XRSimulatorPlayAction::None);
+    fixture.Activate("bind");
+    CHECK(fixture.Draw(EditorPlayState::Idle) == XRSimulatorPlayAction::Bind);
+    port->snapshot.binding = XRSimulatorBinding::Bound;
+    fixture.Activate("start");
+    CHECK(fixture.Draw(EditorPlayState::Idle) == XRSimulatorPlayAction::Start);
+    fixture.Activate("release");
+    CHECK(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    fixture.Activate("release");
+    CHECK(fixture.Draw(EditorPlayState::Failed) == XRSimulatorPlayAction::Release);
+}
 
 TEST_CASE("A mounted XR simulator without a session can request Play", "[editor][xr][simulator][render]") {
     SimulatorPanelFixture fixture;

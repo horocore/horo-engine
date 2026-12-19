@@ -15,8 +15,11 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         DetachWorkspaceCommands();
         RevokeEditorDiagnostics();
         RevokeSimulatorArtifacts();
-        if (xr_.attached)
+        if (xr_.attached) {
             xr_.host->RevokeInput();
+            if (xr_.simulator)
+                xr_.simulator->selected = nullptr;
+        }
     }
 
     /** @copydoc EditorWorkspaceScreen::AttachXrInput */
@@ -37,6 +40,33 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         controller_->SelectXrPlayHost(xr_.host);
         xr_.observed.reset();
         return Result<void>::Success();
+    }
+
+    /** @copydoc EditorWorkspaceScreen::SetSimulatorEnabled */
+    void EditorWorkspaceScreen::SetSimulatorEnabled(const bool enabled) {
+        if (!controller_ || !xr_.simulator || enabled == xr_.attached)
+            return;
+        const auto &view = controller_->ViewModel();
+        if (view.playState != EditorPlayState::Idle && view.playState != EditorPlayState::Failed)
+            return;
+        if (!enabled) {
+            DetachXrInput();
+            return;
+        }
+        if (!view.primarySelection)
+            return;
+        const auto bound = xr_.simulator->bind(Runtime::SceneObjectId{view.primarySelection->value});
+        if (bound.HasError()) {
+            LOG_ERROR("editor.xr", "Simulator root selection failed: %s", bound.ErrorValue().message.c_str());
+            return;
+        }
+        xr_.host = bound.Value();
+        if (const auto attached = AttachXrInput(); attached.HasError()) {
+            xr_.host = nullptr;
+            LOG_ERROR("editor.xr", "Simulator input attachment failed: %s", attached.ErrorValue().message.c_str());
+            return;
+        }
+        xr_.simulator->selected = xr_.host;
     }
 
     /** @copydoc EditorWorkspaceScreen::ObserveXrPlayState */
@@ -64,6 +94,10 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         const auto detached = xr_.host->DetachInput();
         xr_.host->RevokeInput();  // Non-allocating fail-closed cleanup before the workspace context is released.
         xr_.attached = false;
+        if (xr_.simulator) {
+            xr_.simulator->selected = nullptr;
+            xr_.host = nullptr;
+        }
         xr_.observed.reset();
         if (detached.HasError())
             LOG_ERROR("editor.xr", "XR Input retirement remains owned by the application: %s", detached.ErrorValue().message.c_str());

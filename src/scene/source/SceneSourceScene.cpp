@@ -83,6 +83,9 @@ namespace Horo::SceneSource::Detail {
     }  // namespace
 
     [[nodiscard]] WireJson SceneJson(const SceneSourceView &snapshot) {
+        const auto colorBytes = [](const ScenePreviewColor &rgb) {
+            return WireJson::array({rgb[0], rgb[1], rgb[2]});
+        };
         WireJson objects = WireJson::array();
         for (const SceneObjectSnapshot &object : snapshot.objects) {
             WireJson value{
@@ -93,6 +96,12 @@ namespace Horo::SceneSource::Detail {
                 {"components", ComponentsJson(object.components)},
                 {"editor", {{"visible", object.editorState.visible}, {"locked", object.editorState.locked}}},
             };
+            if (object.editorState.tint)
+                value["editor"]["tint"] = colorBytes(*object.editorState.tint);
+            if (object.editorState.background)
+                value["editor"]["background"] = colorBytes(*object.editorState.background);
+            if (object.editorState.tiledFloor)
+                value["editor"]["tiledFloor"] = true;
             value["primitiveMesh"] = object.primitiveMesh.has_value() ? PrimitiveJson(*object.primitiveMesh) : WireJson(nullptr);
             value["meshAsset"] = object.meshAsset.has_value() ? WireJson(object.meshAsset->ToString()) : WireJson(nullptr);
             if (object.generated)
@@ -165,7 +174,21 @@ namespace Horo::SceneSource::Detail {
         return Result<std::optional<Assets::AssetId>>::Success(std::optional<Assets::AssetId>{std::move(parsed).Value()});
     }
 
-    /** @brief Parses the optional editor visibility and lock state. */
+    /** @brief Rejects malformed channels before narrowing JSON integers to bytes. */
+    bool ReadPreviewColor(const Json &editor, const char *key, std::optional<ScenePreviewColor> &color) {
+        if (!editor.contains(key))
+            return true;
+        const auto &channels = editor[key];
+        if (!channels.is_array() || channels.size() != 3)
+            return false;
+        for (const auto &channel : channels)
+            if (!channel.is_number_unsigned() || channel.get<std::uint64_t>() > 255)
+                return false;
+        color = channels.get<ScenePreviewColor>();
+        return true;
+    }
+
+    /** @brief Parses the optional editor visibility, lock and preview state. */
     [[nodiscard]] Result<SceneObjectEditorState> ParseSceneObjectEditorState(const Json &value) {
         if (!value.contains("editor"))
             return Result<SceneObjectEditorState>::Success(SceneObjectEditorState{});
@@ -173,8 +196,15 @@ namespace Horo::SceneSource::Detail {
         if (!editor.is_object() || !editor.contains("visible") || !editor["visible"].is_boolean() || !editor.contains("locked") ||
             !editor["locked"].is_boolean())
             return Result<SceneObjectEditorState>::Failure(PersistenceError(SceneInvalid, "Scene object editor state is invalid."));
-        return Result<SceneObjectEditorState>::Success(
-            SceneObjectEditorState{.visible = editor["visible"].get<bool>(), .locked = editor["locked"].get<bool>()});
+        SceneObjectEditorState state{.visible = editor["visible"].get<bool>(), .locked = editor["locked"].get<bool>()};
+        if (editor.contains("tiledFloor")) {
+            if (!editor["tiledFloor"].is_boolean())
+                return Result<SceneObjectEditorState>::Failure(PersistenceError(SceneInvalid, "Invalid editor floor pattern."));
+            state.tiledFloor = editor["tiledFloor"].get<bool>();
+        }
+        if (!ReadPreviewColor(editor, "tint", state.tint) || !ReadPreviewColor(editor, "background", state.background))
+            return Result<SceneObjectEditorState>::Failure(PersistenceError(SceneInvalid, "Invalid editor preview color."));
+        return Result<SceneObjectEditorState>::Success(state);
     }
 
     [[nodiscard]] Result<SceneObjectSnapshot> ParseSceneObjectSnapshot(const Json &value, bool &unsupportedComponents) {

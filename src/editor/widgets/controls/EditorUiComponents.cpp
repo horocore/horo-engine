@@ -631,6 +631,32 @@ namespace Horo::Editor::Ui {
         return enabled && clicked;
     }
 
+    /** @copydoc InlineAction */
+    bool InlineAction(const InlineActionProps &props, const Theme::Fonts &fonts) {
+        const auto start = ImGui::GetCursorScreenPos();
+        const ImVec2 end{start.x + props.size.x, start.y + props.size.y};
+        ImGui::BeginDisabled(!props.enabled);
+        const bool clicked = ImGui::InvisibleButton(props.id, props.size, ImGuiButtonFlags_EnableNav);
+        RecordControlMetadata(UiAccessibilityRole::Button, props.label);
+        const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+        const bool focus = ImGui::IsItemFocused();
+        auto *draw = ImGui::GetWindowDrawList();
+        if (props.enabled && (hovered || focus || ImGui::IsItemActive()))
+            draw->AddRectFilled(start, end, Theme::U32(Theme::Bg3()), Theme::GetActiveTokens().radii.control);
+        const float icon = std::min({ScaledLayoutValue(16), props.size.x, props.size.y});
+        const float gap = ScaledLayoutValue(4);
+        const bool show = props.showLabel && props.size.x >= icon + 3 * gap + ImGui::CalcTextSize(props.label).x;
+        const float x = start.x + (show ? gap : (props.size.x - icon) * 0.5F);
+        const auto color = ImGui::GetColorU32(Theme::Text());
+        DrawEditorIcon(draw, props.icon, {x, start.y + (props.size.y - icon) * 0.5F}, {icon, icon}, color, fonts.icon);
+        if (show)
+            draw->AddText({x + icon + gap, start.y + (props.size.y - ImGui::GetFontSize()) * 0.5F}, color, props.label);
+        ImGui::EndDisabled();
+        if (!show && (hovered || focus))
+            ShowTooltip(props.label);
+        return props.enabled && clicked;
+    }
+
     /** @copydoc IconButton */
     bool IconButton(const IconButtonProps &props) {
         const auto &tokens = Theme::GetActiveTokens();
@@ -1212,8 +1238,9 @@ namespace Horo::Editor::Ui {
                           Theme::GetActiveTokens().radii.control);
         const ImVec4 borderColor = options.error ? Theme::Err() : Theme::Border();
         const ImVec4 popupBorderColor = popupOpen ? Theme::Accent() : borderColor;
-        dl->AddRect(fieldPos, {fieldPos.x + fieldW, fieldPos.y + fieldH}, Theme::U32(popupBorderColor),
-                    Theme::GetActiveTokens().radii.control, 0, popupOpen ? 1.5F : 1.0F);
+        if (!options.borderless || options.error)
+            dl->AddRect(fieldPos, {fieldPos.x + fieldW, fieldPos.y + fieldH}, Theme::U32(popupBorderColor),
+                        Theme::GetActiveTokens().radii.control, 0, popupOpen ? 1.5F : 1.0F);
         if (fieldFocused) {
             const float inset = 2.0F * scale;
             dl->AddRect({fieldPos.x - inset, fieldPos.y - inset}, {fieldPos.x + fieldW + inset, fieldPos.y + fieldH + inset},

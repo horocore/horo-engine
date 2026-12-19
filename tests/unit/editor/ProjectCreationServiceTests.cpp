@@ -2,11 +2,15 @@
 #include "Horo/Application/ProjectCollisionSettings.h"
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Application/ProjectSurfaceSettings.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/ProjectCreationService.h"
 #include "Horo/Foundation/DataBus.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Runtime/Input.h"
+#include "Horo/Runtime/Save/SavePublicationIdentity.h"
+#include "Horo/Scene/SceneSource.h"
 
+#include <algorithm>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
@@ -37,6 +41,44 @@ namespace {
         REQUIRE((std::filesystem::is_directory(root / "Assets/Materials")));
         REQUIRE((std::filesystem::is_directory(root / "Assets/Shaders")));
         REQUIRE((std::filesystem::is_regular_file(root / "Assets/Scenes/main.horo")));
+        CHECK(Horo::Runtime::SaveProjectId::Parse(snapshot.projectId).HasValue());
+        const auto identity = Horo::Assets::DecodeAssetIdentitySidecar("Assets/Scenes/main.horo", Read(root / "Assets/Scenes/main.horo.horo"));
+        REQUIRE(identity.HasValue());
+        const auto contents = Read(root / "Assets/Scenes/main.horo");
+        const auto scene = Horo::SceneSource::DecodeSceneSource(contents);
+        REQUIRE(scene.HasValue());
+        const auto &objects = scene.Value().objects;
+        REQUIRE_FALSE(objects.empty());
+        CHECK(objects.front().components.camera.has_value());
+        CHECK(objects.front().editorState.background.has_value());
+        CHECK(std::ranges::count_if(objects, [](const auto &object) { return object.components.light.has_value(); }) == 2);
+        CHECK(std::ranges::any_of(objects, [](const auto &object) {
+            return object.primitiveMesh && object.primitiveMesh->type == Horo::Runtime::PrimitiveMeshType::Cylinder &&
+                   object.editorState.tint.has_value();
+        }));
+        CHECK(std::ranges::count_if(objects, [](const auto &object) { return object.editorState.tiledFloor; }) == 10);
+        for (const auto &object : objects) {
+            CHECK_FALSE(object.name.starts_with("Tile seam "));
+            const bool concrete = object.name == "Platform" || object.name.ends_with(" wall") || object.name.ends_with(" ramp") ||
+                                  object.name == "West ledge";
+            CHECK(object.editorState.tiledFloor == concrete);
+            if (object.primitiveMesh && object.primitiveMesh->type == Horo::Runtime::PrimitiveMeshType::Cylinder)
+                CHECK(std::get<Horo::Runtime::CylinderMeshParameters>(object.primitiveMesh->parameters).radialSegments == 256);
+        }
+        CHECK(std::ranges::any_of(objects, [](const auto &object) { return object.name == "Platform" && object.primitiveMesh; }));
+        CHECK(Horo::SceneSource::EncodeSceneSource({objects, {}}) == contents);
+        auto malformed = contents;
+        const auto color = malformed.find("\"background\"");
+        REQUIRE(color != std::string::npos);
+        const auto channel = malformed.find('[', color);
+        REQUIRE(channel != std::string::npos);
+        malformed.replace(channel + 1, malformed.find(',', channel) - channel - 1, "256");
+        CHECK(Horo::SceneSource::DecodeSceneSource(malformed).HasError());
+        malformed = contents;
+        const auto pattern = malformed.find("\"tiledFloor\"");
+        REQUIRE(pattern != std::string::npos);
+        malformed.replace(malformed.find("true", pattern), 4, "1");
+        CHECK(Horo::SceneSource::DecodeSceneSource(malformed).HasError());
         REQUIRE((std::filesystem::is_regular_file(root / "CMakeLists.txt")));
         REQUIRE((std::filesystem::is_directory(root / "source/gameplay")));
         REQUIRE_FALSE((std::filesystem::exists(root / "source/gameplay/GameModule.cpp")));

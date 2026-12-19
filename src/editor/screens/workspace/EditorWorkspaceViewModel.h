@@ -230,6 +230,7 @@ namespace Horo::Editor {
 
         EditorTransformSpace activeTransformSpace;
         EditorViewportCamera viewportCamera;
+        bool hasViewportBackground{}; /**< Start with the grid hidden over an authored backdrop. */
         std::optional<Math::Mat4> primarySelectionWorldTransform;
         std::optional<Math::Mat4> primarySelectionPreviewWorldTransform;
         std::optional<Math::Mat4> primarySelectionParentWorldTransform;

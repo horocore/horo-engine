@@ -401,7 +401,22 @@ namespace {
                                       "workspace.local_agent.xr_play_simulator_left_aim_setup",
                                       "workspace.local_agent.xr_play_simulator_right_aim_setup", "workspace.xr_simulator.enable_left_aim",
                                       "workspace.xr_simulator.enable_right_aim", "workspace.xr_simulator.left_controller_aim",
-                                      "workspace.xr_simulator.right_controller_aim"});
+                                      "workspace.xr_simulator.right_controller_aim", "web_workspace.menu.ai_assistant",
+                                      "workspace.local_agent.section_xr",
+                                      "workspace.local_agent.section_sources",
+                                      "workspace.local_agent.section_build",
+                                      "workspace.local_agent.section_clipboard",
+                                      "workspace.local_agent.section_scene",
+                                      "workspace.local_agent.section_model",
+                                      "workspace.local_agent.section_context",
+                                      "workspace.xr_simulator.origin_title",
+                                      "workspace.xr_simulator.controls_title",
+                                      "workspace.xr_simulator.events_title",
+                                      "workspace.xr_simulator.capture_title",
+                                      "workspace.foliage.empty_title",
+                                      "workspace.xr_simulator.select_root", "workspace.xr_simulator.bind",
+                                      "workspace.xr_simulator.release", "workspace.xr_simulator.stop_first",
+                                      "workspace.xr_simulator.unavailable"});
     }
 
     /** @brief Requires the localized controls and close decisions belonging to persistent document tabs. */
@@ -1374,6 +1389,13 @@ TEST_CASE("Local model panel copy resolves in both shipped locales", "[unit][edi
                                "endpoint",
                                "discover",
                                "model",
+                               "chat_you",
+                               "chat_hint",
+                               "chat_tip",
+                               "chat_interactive",
+                               "chat_permissions",
+                               "chat_local",
+                               "chat_cloud",
                                "prompt",
                                "ask",
                                "regenerate",

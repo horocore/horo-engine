@@ -219,7 +219,8 @@ namespace {
         using namespace Horo::Editor;
 
         ViewportGridGeometry nearGrid;
-        const EditorViewportCamera nearCamera{};
+        EditorViewportCamera nearCamera{};
+        nearCamera.position.y = 0.5F;
         REQUIRE((BuildViewportGridGeometry(
             ViewportGridGeometryRequest{
                 .camera = ToRenderCamera(nearCamera),
@@ -258,7 +259,7 @@ namespace {
         REQUIRE((maximumZ >= nearCamera.position.z + farCornerRadius));
 
         EditorViewportCamera farCamera = nearCamera;
-        farCamera.position = {0.0F, 0.0F, 40.0F};
+        farCamera.position.z = 40.0F;
         ViewportGridGeometry farGrid;
         REQUIRE((BuildViewportGridGeometry(
             ViewportGridGeometryRequest{
@@ -282,6 +283,48 @@ namespace {
             },
             ultraWideGrid)));
         REQUIRE((ultraWideGrid.regularVertexCount <= ViewportGridGeometry::MaxRegularVertices));
+    }
+
+    TEST_CASE("An edge-on grid leaves the horizon clear", "[unit][editor]") {
+        using namespace Horo;
+        using namespace Horo::Editor;
+        EditorViewportCamera camera;
+        camera.position = {0, 0, 5};
+        camera.target = {};
+        SECTION("Orthographic rays parallel to the plane") {
+            camera.projection = Runtime::CameraProjection::Orthographic;
+            camera.position.y = camera.target.y = 2.0F;
+        }
+        SECTION("Perspective eye on the plane") {
+            camera.target.y = -1.0F;
+        }
+        ViewportGridGeometry grid;
+        REQUIRE(BuildViewportGridGeometry({.camera = ToRenderCamera(camera), .aspect = 1.6F, .viewportHeightPixels = 900}, grid));
+        CHECK(grid.RegularLines().positions.empty());
+        CHECK(grid.Axes().positions.empty());
+    }
+
+    TEST_CASE("Perspective grid ribbons keep their pixel width at both depths", "[unit][editor]") {
+        using namespace Horo;
+        using namespace Horo::Editor;
+        EditorViewportCamera camera;
+        camera.position = {4, 6, 12};
+        const auto forward = Math::Normalize(camera.target - camera.position);
+        ViewportGridGeometry grid;
+        REQUIRE(BuildViewportGridGeometry({.camera = ToRenderCamera(camera), .aspect = 1.6F, .viewportHeightPixels = 900}, grid));
+        const auto vertices = grid.RegularLines().positions;
+        REQUIRE_FALSE(vertices.empty());
+        for (std::size_t index = 0; index < vertices.size(); index += 6) {
+            for (const auto offset : {0U, 1U}) {
+                const auto a = vertices[index + offset];
+                const auto b = vertices[index + (offset == 0 ? 2 : 5)];
+                const auto depth = Math::Dot((a + b) * 0.5F - camera.position, forward);
+                if (depth < 1.0F)
+                    continue;
+                const float pixels = Math::Length(b - a) * 450.0F / (depth * std::tan(camera.verticalFovRadians * 0.5F));
+                CHECK(std::abs(pixels - 1.5F) < 0.015F);
+            }
+        }
     }
 
     TEST_CASE("Viewport Grid Uses Orthographic Height And Rejects Invalid Requests", "[unit][editor]") {

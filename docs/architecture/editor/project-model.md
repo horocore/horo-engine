@@ -71,6 +71,24 @@ The draft controller and durable creation service live together under
 The wizard screen consumes this target through the Editor Services composition.
 Creation and publication tests link the project creation target directly.
 
+For the 3D starter, `HoroEditorProjectCreation` privately consumes
+`HoroSceneSource` to encode typed objects with the same serializer as Save.
+The service writes the arena only during staging with starter content enabled.
+Existing projects require no migration. Optional `editor.tint` and
+`editor.background` fields contain three unsigned RGB bytes. They affect
+editor presentation only. The default OpenGL viewport decodes mesh tints as
+sRGB diffuse paint before lighting and applies any selection overlay last.
+The optional boolean `editor.tiledFloor` enables filtered two-unit joints
+with five subdivisions per axis on each local box face. New starter arenas
+enable this preview on the platform and all four perimeter walls. These lines do not cast shadows,
+create pickable objects or change collision geometry. Missing or false
+preserves a plain surface. The first visible enabled root camera with a
+background supplies the opening view. Its RGB defines the sky tint in the
+OpenGL perspective preview, including editor Play. The brightest directional
+light sets the sun direction. Orthographic and unsupported surfaces retain
+the solid background. Missing fields preserve the previous
+appearance. Older editors can omit these fields when resaving the scene.
+
 The creation wizard exposes the final root in one editable Project Folder field.
 The folder picker selects a parent and resolves `parent / name` through
 `ProjectCreationController::SetProjectParentDirectory`. This works in either input
@@ -150,7 +168,7 @@ into `.horo/packages.json`; it is not a second package request authority.
 {
   "horoVersion": "0.1.0",
   "persistentContract": "sha256:997e790fc23515b362847c755006156aa35353ce7f2624518acf7ed1214ddb03",
-  "projectId": "proj_2a4f...",
+  "projectId": "2a4f11ef-815b-44c5-853b-0c8d794f7687",
   "platformServicesIdSalt": "psid1:0123456789abcdef0123456789abcdef",
   "name": "MyGame",
   "projectVersion": "0.1.0",
@@ -178,6 +196,10 @@ into `.horo/packages.json`; it is not a second package request authority.
 engine migrations. MIG-001A performs bounded, read-only classification through
 `HoroEngine::ProjectCompatibility`; unknown future releases are fail-closed unless an
 injected verifier validates an exact compatibility proof.
+
+New projects receive a canonical UUID for Play Save and an independent UUID
+in the starter scene's `.horo` identity sidecar. Legacy `proj_` identifiers
+remain unchanged. Those workspaces can enter Play with Save unavailable.
 
 `projectId` is generated once at project creation and never changes. It is used
 as a non-secret observability, crash-reporting, and workspace-correlation

@@ -21,6 +21,8 @@ namespace Horo::Editor {
     /** @brief One optional action routed to the canonical workspace Play owner. */
     enum class XRSimulatorPlayAction : std::uint8_t {
         None,
+        Bind,
+        Release,
         Start,
         Resume,
         Pause,
@@ -50,9 +52,10 @@ namespace Horo::Editor {
 
         /** @brief Presents synthetic controls and emits a Play request, if selected.
          * @param playState Current workspace Play projection. @param context Borrowed GUI services for this frame.
+         * @param hasSelection Whether the workspace has a candidate tracking root.
          * @return Play action to route after this draw.
          */
-        [[nodiscard]] XRSimulatorPlayAction Draw(EditorPlayState playState, const EditorGuiContext &context);
+        [[nodiscard]] XRSimulatorPlayAction Draw(EditorPlayState playState, const EditorGuiContext &context, bool hasSelection = false);
 
     private:
         /** @brief Drops any retained operation feedback. */
@@ -76,8 +79,11 @@ namespace Horo::Editor {
         void DrawCapture(const XRSimulatorView &snapshot, const EditorGuiContext &context);
         /** @brief Submits a command tied to the currently observed session. */
         void Apply(const XRSimulatorView &snapshot, XRSimulatorCommandKind kind);
+        /** @brief Emphasis for the current simulator action. */
+        enum class ActionStyle { Secondary, Primary };
         /** @brief Displays a full-width localized control. */
-        [[nodiscard]] bool Button(const EditorGuiContext &context, const char *key) const;
+        [[nodiscard]] bool Button(const EditorGuiContext &context, const char *key,
+                                  ActionStyle style = ActionStyle::Secondary) const;
         /** @brief Reads and admits a scenario against the exact session. */
         void ImportScenario(const XR::XRSessionId &session, IXRSimulatorArtifacts &port);
         /** @brief Exports a capture and reports committed publication separately from durability. */

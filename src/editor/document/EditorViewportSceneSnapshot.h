@@ -76,6 +76,8 @@ namespace Horo::Editor {
         std::vector<EditorViewportMeshResourceView> meshResources;
         std::vector<EditorViewportInstance> instances;
         std::vector<SceneObjectId> instanceObjects;
+        std::vector<EditorViewportSurfacePaint> authoredTints; /**< Untouched when selection temporarily overrides a tint. */
+        std::optional<Math::Vec3> background; /**< Normalized clear RGB from the scene's root preview camera. */
         std::vector<Render::RenderMotionObjectId>
             instanceMotionObjects;                  /**< Tracked draw prefix. Transient editor previews append no IDs. */
         std::vector<std::uint8_t> instancePickable; /**< Parallel 0/1 editor-picking policy for render instances. */
@@ -119,6 +121,16 @@ namespace Horo::Editor {
          * @return Immutable borrow valid until the next publication, clear or destruction.
          */
         [[nodiscard]] EditorViewportSceneView View() const noexcept;
+
+        /** @brief Returns the authored viewport background, if any. */
+        [[nodiscard]] std::optional<Math::Vec3> Background() const noexcept {
+            return m_snapshot.background;
+        }
+
+        /** @brief Borrows the paint table for the same lifetime and instance order as View(). */
+        [[nodiscard]] std::span<const EditorViewportSurfacePaint> AuthoredTints() const noexcept {
+            return m_snapshot.authoredTints;
+        }
 
         /** @brief Copies the selected frontend capability after cold preparation, before preview camera publication. */
         void SetCameraCrossFadeCapacity(EditorViewportCrossFadeCapacity capacity) noexcept {

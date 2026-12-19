@@ -295,9 +295,10 @@ namespace Horo::Editor {
 
         if (DrawTerrainSource(drawList, surfaceLayout, viewModel, command, context))
             return;
+        const bool gridVisible = gridOverride_.value_or(!viewModel.hasViewportBackground && context.settings.settings.gridOverlay);
         const bool hasRenderedViewport =
             DrawBoundViewportSurface(drawList, surfaceLayout, ImGui::GetIO().DisplayFramebufferScale, viewportSurface_,
-                                     gridOverride_.value_or(context.settings.settings.gridOverlay),
+                                     gridVisible,
                                      viewportSurface_ ? SelectedViewportLight(viewModel, prefabActive) : nullptr);
 
         if (prefabActive) {
@@ -342,7 +343,7 @@ namespace Horo::Editor {
             DrawViewportOverlay(origin, {width, height},
                                 ViewportOverlayState{.camera = viewModel.viewportCamera,
                                                      .tool = viewModel.activeTransformTool,
-                                                     .gridVisible = gridOverride_.value_or(context.settings.settings.gridOverlay),
+                                                     .gridVisible = gridVisible,
                                                      .canFocusSelection = viewModel.primarySelectionWorldBounds.has_value(),
                                                      .objectCount = viewModel.objects.size(),
                                                      .canReviewWithAgent =
@@ -362,7 +363,7 @@ namespace Horo::Editor {
             command.floatPayload = width / height;
         }
         if (overlay.toggleGrid)
-            gridOverride_ = !gridOverride_.value_or(context.settings.settings.gridOverlay);
+            gridOverride_ = !gridVisible;
         if (overlay.reviewWithAgent)
             offerAgentViewportReview_(command);
         if (!hasRenderedViewport)
@@ -444,8 +445,17 @@ namespace Horo::Editor {
             assetDragActive = active;
             EmitViewportAssetDropIntent(std::move(intent), command);
         }
-        const auto sourceSlot =
+        auto sourceSlot =
             ResolveViewportStatusRow(layout.origin, {layout.width, layout.height}, viewModel.objects.size(), context.localization);
+        // Both actions share the status row. Reserve the measured review button before placing Sources.
+        if (offerAgentViewportReview_ && viewModel.playState == EditorPlayState::Idle) {
+            const auto &tokens = Theme::GetActiveTokens();
+            const auto &metrics = DesignSystem::MetricsFor(tokens, DesignSystem::ComponentSize::Small);
+            const auto &label = context.localization.Get("editor", "workspace.viewport.review_with_agent");
+            const float reserve = ImGui::CalcTextSize(label.c_str()).x + 2 * metrics.paddingX + tokens.spacing.propertyRowGap;
+            sourceSlot.actionsPosition.x += reserve;
+            sourceSlot.actionsWidth = std::max(0.0F, sourceSlot.actionsWidth - reserve);
+        }
         const WorldSourceViewportTool::Frame sourceFrame{.draw = drawList,
                                                          .origin = layout.origin,
                                                          .size = {layout.width, layout.height},

@@ -85,6 +85,19 @@ namespace {
         CHECK(manager->enabledByDefault);
     }
 
+    TEST_CASE("Workspace tools expose AI and simulator panels without startup flags", "[unit][editor][xr]") {
+        const auto *tools = FindChild(GetEditorMenuModel().menus[5], "web_workspace.menu.tools");
+        REQUIRE(tools);
+        const auto *agent = FindAction(*tools, EditorMenuAction::OpenLocalAgent);
+        const auto *simulator = FindAction(*tools, EditorMenuAction::OpenXrSimulator);
+        REQUIRE(agent);
+        REQUIRE(simulator);
+        CHECK(agent->enabledByDefault);
+        CHECK(simulator->enabledByDefault);
+        CHECK(agent->labelKey == "web_workspace.menu.ai_assistant");
+        CHECK(simulator->labelKey == "workspace.xr_simulator.title");
+    }
+
     TEST_CASE("XR Setup has a native menu action", "[unit][editor][xr]") {
         const auto *setup = FindAction(GetEditorMenuModel().menus[5], EditorMenuAction::OpenXrSetup);
         REQUIRE(setup);

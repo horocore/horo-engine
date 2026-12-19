@@ -171,7 +171,7 @@ namespace {
 TEST_CASE("Parent folder resolution validates the named child without modifying the parent", "[unit][editor][project-creation-location]") {
     using namespace Horo::Editor;
     TemporaryDirectory temporary;
-    const auto parent = temporary.Path() / "Games Üst Klasör";
+    const auto parent = temporary.Path() / u8"Games Üst Klasör 東京";
     std::filesystem::create_directories(parent);
     std::ofstream{parent / "existing-game.txt"} << "keep";
     ProjectCreationController controller{DefaultAvailability()};
@@ -191,16 +191,20 @@ TEST_CASE("Parent folder resolution validates the named child without modifying 
 
     controller.SetProjectName("Renamed");
     controller.SetProjectParentDirectory(parent);
-    REQUIRE(std::filesystem::path{controller.Draft().projectPath} == parent / "Renamed");
+    const auto renamed = (parent / "Renamed").u8string();
+    REQUIRE(controller.Draft().projectPath == std::string(renamed.begin(), renamed.end()));
     std::filesystem::create_directories(parent / "Renamed");
     REQUIRE(controller.Validate().IsValid());
     std::ofstream{parent / "Renamed" / "keep.txt"} << "keep";
     HasDiagnostic(controller.Validate(), ProjectCreationDiagnosticCode::ProjectPathOccupied);
     REQUIRE_FALSE(controller.BuildCreationRequest().has_value());
 
-    controller.SetProjectName("Games Üst Klasör");
+    const std::u8string name = u8"Games Üst Klasör";
+    controller.SetProjectName(std::string{name.begin(), name.end()});
     controller.SetProjectParentDirectory(parent);
-    REQUIRE(std::filesystem::path{controller.Draft().projectPath} == parent / "Games Üst Klasör");
+    const auto named = controller.BuildCreationRequest();
+    REQUIRE(named);
+    REQUIRE(named->projectRoot == parent / name);
     controller.DiscardDraft();
     REQUIRE(controller.Draft().projectName.empty());
     REQUIRE(controller.Draft().projectPath.empty());

@@ -81,15 +81,16 @@ namespace Horo::Editor {
                     host_.SetActiveCreationId(handle.Value().id);
 
                     auto recent = LoadRecentProjectsFromDisk();
-                    std::erase_if(recent, [&request](const RecentProjectEntry &entry) {
-                        return entry.rootPath == request->projectRoot.string();
+                    const auto &root = controller_.Draft().projectPath;
+                    std::erase_if(recent, [&root](const RecentProjectEntry &entry) {
+                        return entry.rootPath == root;
                     });
-                    recent.emplace(recent.begin(), request->projectName, request->projectRoot.string(), "Just now", request->templateId);
+                    recent.emplace(recent.begin(), request->projectName, root, "Just now", request->templateId);
                     SaveRecentProjectsToDisk(recent);
 
                     static_cast<void>(
                         host_.Navigate(GuiRoute{GuiRouteKind::ProjectLoading,
-                                                ProjectLoadingRouteParameters{request->projectRoot.string(), request->projectName}}));
+                                                ProjectLoadingRouteParameters{root, request->projectName}}));
                 }
             }
 

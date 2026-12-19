@@ -940,7 +940,7 @@ horo_allow_target_dependencies(TARGET HoroEditorProjectOpen
         HoroProjectMutationGuard HoroEditorProjectMetadataInternal HoroEditorServiceErrorsInternal
         HoroEditorProjectSessionIdentity HoroEditorRecentProjects)
 horo_allow_target_dependencies(TARGET HoroEditorProjectCreation
-    DEPENDENCIES HoroFoundation HoroEditorProjectCreationController HoroProjectCompatibility HoroEditorCollisionSettings HoroInput HoroPlatformFileStorage
+    DEPENDENCIES HoroFoundation HoroEditorProjectCreationController HoroProjectCompatibility HoroEditorCollisionSettings HoroInput HoroPlatformFileStorage HoroSceneSource
         HoroPlatformServicesAuthoring HoroProjectSurfaceSettings HoroSecureMemory HoroSecurityCore
         HoroEditorProjectMetadataInternal HoroEditorServiceErrorsInternal)
 horo_allow_target_dependencies(TARGET HoroEditorModalHost

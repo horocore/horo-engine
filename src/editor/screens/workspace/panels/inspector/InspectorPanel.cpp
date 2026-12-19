@@ -1,6 +1,7 @@
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 
 #include "EditorPlayState.h"
+#include "editor/screens/workspace/SidebarPanel.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiLiveReload.h"
@@ -255,13 +256,14 @@ namespace Horo::Editor {
     }
 
     void InspectorPanel::DrawIcon(ImDrawList *dl, const ImVec2 &pos, const ImVec2 &size, const ImU32 color) {
-        const float ox = pos.x + (size.x - 14.0f) * 0.5f;
-        const float oy = pos.y + (size.y - 14.0f) * 0.5f;
-
-        // Simple inspector icon (list with details)
-        dl->AddRect(ImVec2(ox + 2, oy + 2), ImVec2(ox + 12, oy + 12), color, 0.0f, 0, 1.5f);
-        dl->AddLine(ImVec2(ox + 4, oy + 5), ImVec2(ox + 10, oy + 5), color, 1.5f);
-        dl->AddLine(ImVec2(ox + 4, oy + 8), ImVec2(ox + 10, oy + 8), color, 1.5f);
+        const ImVec2 c{pos.x + size.x * 0.5F, pos.y + size.y * 0.5F};
+        for (const float offset : {-6.0F, 0.0F, 6.0F}) {
+            const float y = c.y + offset;
+            const float x = c.x + (offset == 0 ? 3.0F : -3.0F);
+            dl->AddLine({c.x - 8, y}, {x - 2, y}, color, 1.5F);
+            dl->AddLine({x + 2, y}, {c.x + 8, y}, color, 1.5F);
+            dl->AddCircle({x, y}, 2, color, 12, 1.5F);
+        }
     }
 
     void InspectorPanel::DrawPanel([[maybe_unused]] const ImVec2 &pos, const ImVec2 &size, const EditorWorkspaceViewModel &vm,
@@ -274,14 +276,10 @@ namespace Horo::Editor {
         };
         m_activeTab = Ui::DrawSideDockTabs(tabNames, m_activeTab, ctx.theme.fonts);
 
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0F, 8.0F));
-        ImGui::BeginChild("##Content", ImVec2(size.x, size.y - tabHeight), ImGuiChildFlags_AlwaysUseWindowPadding,
-                          ImGuiWindowFlags_NoSavedSettings);
+        const Ui::ScopedContentRegion body{SidebarPanel::Body("##Content", {size.x, size.y - tabHeight})};
 
         if (m_activeTab != 0) {
             Ui::Hint(InspectorPanel::kTextScope.Text(ctx.localization, "inspector.scene_unavailable").c_str(), ctx.theme.fonts);
-            ImGui::EndChild();
-            ImGui::PopStyleVar();
             return;
         }
 
@@ -313,9 +311,6 @@ namespace Horo::Editor {
             m_navigationSession.Clear();
             DrawEmptyState(cmd, ctx);
         }
-
-        ImGui::EndChild();
-        ImGui::PopStyleVar();
     }
 
     void InspectorPanel::DrawSelection(const EditorWorkspaceViewModel &viewModel, const std::span<const SceneObjectId> selectedObjects,

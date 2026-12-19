@@ -437,6 +437,9 @@ namespace Horo::Editor {
                 background_->Abandon();
                 prompt_.clear();
                 cloudPrompt_.clear();
+                modelOpen_ = false;
+                toolsOpen_ = false;
+                lastActionFocus_ = 0;
                 cloudProfileAdmitted_ = false;
                 cloudProfileRead_ = false;
                 sceneCount_ = {};
@@ -480,40 +483,216 @@ namespace Horo::Editor {
             }
 
             void DrawIcon(ImDrawList *draw, const ImVec2 &position, const ImVec2 &size, ImU32 color) override {
-                const ImVec2 low{position.x + size.x * 0.15F, position.y + size.y * 0.2F};
-                const ImVec2 high{position.x + size.x * 0.85F, position.y + size.y * 0.7F};
-                draw->AddRect(low, high, color, size.x * 0.12F);
-                draw->AddLine({low.x + size.x * 0.15F, high.y}, {low.x + size.x * 0.15F, high.y + size.y * 0.12F}, color);
+                const ImVec2 c{position.x + size.x * 0.5F, position.y + size.y * 0.5F};
+                draw->AddRect({c.x - 8, c.y - 5}, {c.x + 8, c.y + 7}, color, 3.5F, 0, 1.5F);
+                draw->AddLine({c.x, c.y - 5}, {c.x, c.y - 8}, color, 1.5F);
+                draw->AddCircleFilled({c.x, c.y - 8}, 1.5F, color);
+                for (const float x : {-3.0F, 3.0F})
+                    draw->AddLine({c.x + x, c.y}, {c.x + x, c.y + 3}, color, 2.0F);
             }
 
             void DrawChat(const ImVec2 &size, EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) override {
                 const auto &locale = context.localization;
                 const auto &fonts = context.theme.fonts;
-                ImGui::BeginChild("##LocalAgent", size, false, ImGuiWindowFlags_NoSavedSettings);
+                const auto &tokens = Theme::GetActiveTokens();
+                // Keep room for wrapped review actions on short docks and at large text scales.
+                const float scale = tokens.sizes.uiScale;
+                const float footer = size.y >= 176 * scale ? ImGui::GetTextLineHeight() + tokens.spacing.propertyRowGap : 0.0F;
+                const auto &tip = LocalizedText(locale, "chat_tip");
+                const bool showTip = !cloudMode_ && size.y >= 300 * scale &&
+                                     ImGui::CalcTextSize(tip.c_str()).x + 2 * tokens.spacing.propertyRowGap <= size.x;
+                const float hintHeight = showTip ? ImGui::GetTextLineHeight() + tokens.spacing.propertyRowGap : 0;
+                const float composer = std::min(size.y - footer - 1.0F,
+                                                std::clamp(size.y * 0.22F, 80.0F * scale, 108.0F * scale) + hintHeight);
+                const float gap = ImGui::GetStyle().ItemSpacing.y;
                 textFieldActive_ = false;
-                DrawProviderSelection(locale);
-                DrawProviderOperationUsage(locale);
+                ImGui::BeginChild("##LocalAgent", {size.x, std::max(1.0F, size.y - composer - gap - footer)}, false,
+                                  ImGuiWindowFlags_NoSavedSettings);
+                if (modelOpen_) {
+                    Heading(locale, "section_model", fonts);
+                    DrawProviderSelection(locale);
+                    DrawProviderOperationUsage(locale);
+                    if (!cloudMode_)
+                        DrawProvider(locale, fonts);
+                    ImGui::Separator();
+                }
                 if (cloudMode_) {
                     CancelListening();
                 } else {
                     ReviewOfferedViewport();
-                    DrawProvider(locale, fonts);
                     DrawOptionalListening(context);
                 }
                 DrawSelectedPlayReferences(context);
                 DrawPlayPointingReview(context);
                 DrawPlayContacts(context);
-                if (cloudMode_) {
+                if (cloudMode_)
                     DrawCloud(locale, fonts);
-                    UpdateTextInputFocus();
-                    ImGui::EndChild();
-                    return;
+                else
+                    DrawLocalThread(command, context);
+                ImGui::EndChild();
+                DrawComposer({size.x, std::max(1.0F, composer)}, context, showTip ? tip.c_str() : nullptr);
+                if (footer > 0) {
+                    const auto &mode = LocalizedText(locale, "chat_interactive");
+                    const auto &permission = LocalizedText(locale, "chat_permissions");
+                    Theme::ScopedTextStyle text(fonts.sansCompact, Theme::TextPx::Caption(), Theme::FontPx::SansCompact);
+                    const auto pos = ImGui::GetCursorScreenPos();
+                    const float icon = 14 * scale;
+                    const float space = 5 * scale;
+                    const float split = ImGui::CalcTextSize(mode.c_str()).x + icon + 3 * space;
+                    const bool both = size.x >= split + icon + space + ImGui::CalcTextSize(permission.c_str()).x;
+                    auto *draw = ImGui::GetWindowDrawList();
+                    const auto tint = Theme::U32(Theme::Muted());
+                    if (both) {
+                        Ui::DrawEditorIcon(draw, Ui::UiIcon::Description, pos, {icon, icon}, tint, fonts.icon);
+                        draw->AddText({pos.x + icon + space, pos.y}, tint, mode.c_str());
+                    }
+                    const float x = pos.x + (both ? split : 0);
+                    Ui::DrawEditorIcon(draw, Ui::UiIcon::Lock, {x, pos.y}, {icon, icon}, tint, fonts.icon);
+                    draw->AddText({x + icon + space, pos.y}, tint, permission.c_str());
                 }
-                Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "prompt"), Theme::Text(), fonts);
-                ImGui::BeginDisabled(awaitingCheckpoint_ || ContextLocksComposer() || sceneQueryReview_ || editPlanOffer_ || editPlan_);
-                static_cast<void>(DrawTextField("##Prompt", prompt_, 4096, fonts));
+                UpdateTextInputFocus();
+            }
+
+        private:
+            /** @brief Keeps the draft editable while provider configuration and context pickers are open. */
+            bool ComposerLocked() const {
+                if (cloudMode_)
+                    return Busy() || cloudReview_ || !cloudProfileAdmitted_;
+                return awaitingCheckpoint_ || ContextLocksComposer() || sceneQueryReview_ || editPlanOffer_ || editPlan_;
+            }
+
+            /** @brief Renders the bounded multi-line draft. Enter submits, Ctrl+Enter inserts a line. */
+            bool DrawDraft(const EditorGuiContext &context, const float height) {
+                auto &draft = cloudMode_ ? cloudPrompt_ : prompt_;
+                std::array<char, 4096> buffer{};
+                std::copy_n(draft.data(), std::min(draft.size(), buffer.size() - 1), buffer.data());
+                ImGui::BeginDisabled(ComposerLocked());
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0F);
+                const float verticalInset = std::clamp((height - ImGui::GetTextLineHeight()) * 0.5F, 0.0F, ImGui::GetStyle().FramePadding.y);
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {ImGui::GetStyle().FramePadding.x, verticalInset});
+                ImGui::PushStyleColor(ImGuiCol_FrameBg, Theme::CardSurface());
+                const bool enter = ImGui::InputTextMultiline(cloudMode_ ? "##CloudPrompt" : "##Prompt", buffer.data(), buffer.size(),
+                                                             {-1, height}, ImGuiInputTextFlags_EnterReturnsTrue |
+                                                                               ImGuiInputTextFlags_CtrlEnterForNewLine);
+                if (ImGui::IsItemEdited())
+                    draft.assign(buffer.data());
+                textFieldActive_ |= ImGui::IsItemActive();
+                if (draft.empty() && !ImGui::IsItemActive()) {
+                    const auto p = ImGui::GetItemRectMin();
+                    const auto pad = ImGui::GetStyle().FramePadding;
+                    ImGui::PushClipRect(p, ImGui::GetItemRectMax(), true);
+                    ImGui::GetWindowDrawList()->AddText({p.x + pad.x, p.y + pad.y}, Theme::U32(Theme::Muted()),
+                                                       LocalizedText(context.localization, "chat_hint").c_str());
+                    ImGui::PopClipRect();
+                }
+                ImGui::PopStyleColor();
+                ImGui::PopStyleVar(2);
                 ImGui::EndDisabled();
+                return enter;
+            }
+
+            /** @brief Submits only admitted local turns. Cloud submissions always enter the existing approval flow. */
+            void DrawComposer(const ImVec2 size, const EditorGuiContext &context, const char *tip) {
+                const auto &locale = context.localization;
+                const auto &tokens = Theme::GetActiveTokens();
+                const float scale = tokens.sizes.uiScale;
+                const float pad = std::min(tokens.spacing.propertyRowGap, size.x * 0.05F);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {pad, pad});
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, tokens.radii.control);
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {pad, pad});
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, Theme::CardSurface());
+                ImGui::PushStyleColor(ImGuiCol_Border, Theme::CardBorder());
+                ImGui::BeginChild("##ChatComposer", size, ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding,
+                                  ImGuiWindowFlags_NoSavedSettings);
+                if (tip) {
+                    ImGui::TextColored(Theme::Muted(), "%s", tip);
+                    ImGui::GetWindowDrawList()->AddLine({ImGui::GetCursorScreenPos().x - pad, ImGui::GetCursorScreenPos().y - pad * 0.5F},
+                                                        {ImGui::GetCursorScreenPos().x + size.x - pad, ImGui::GetCursorScreenPos().y - pad * 0.5F},
+                                                        Theme::U32(Theme::CardBorder()));
+                }
+                const float width = ImGui::GetContentRegionAvail().x;
+                const float side = std::max(1.0F, std::min(28.0F * scale, (width - 2 * pad) * 0.25F));
+                const bool enter = DrawDraft(context, std::max(ImGui::GetTextLineHeightWithSpacing(),
+                                                               ImGui::GetContentRegionAvail().y - side - pad));
+                const float submitX = ImGui::GetCursorPosX() + width - side;
+                DrawModelControls(context, side, pad);
+                ImGui::SameLine(submitX);
+                DrawSubmit(context, side, enter);
+                ImGui::EndChild();
+                ImGui::PopStyleColor(2);
+                ImGui::PopStyleVar(3);
+            }
+
+            /** @brief Opens provider and context tools without replacing the draft. */
+            void DrawModelControls(const EditorGuiContext &context, const float side, const float pad) {
+                const auto &locale = context.localization;
+                const float scale = Theme::GetActiveTokens().sizes.uiScale;
+                const float logicalSide = side / scale;
+                if (!cloudMode_) {
+                    if (Ui::IconButton({.id = "##Attachments", .glyph = Ui::IconButtonGlyph::Plus, .size = {logicalSide, logicalSide},
+                                        .tooltip = LocalizedText(locale, "section_context").c_str(), .borderless = true,
+                                        .selected = false}))
+                        toolsOpen_ = !toolsOpen_;
+                    ImGui::SameLine();
+                }
+                const float available = std::max(1.0F, ImGui::GetContentRegionAvail().x - side - pad);
+                const auto &model = cloudMode_ ? cloudModel_ : model_;
+                const auto &label = LocalizedText(locale, cloudMode_ ? "chat_cloud" : "chat_local");
+                const float modelWidth = std::min(available, ImGui::CalcTextSize(label.c_str()).x + 30 * scale);
+                if (Ui::InlineAction({.id = label.c_str(), .icon = Ui::UiIcon::Storage,
+                                      .size = {modelWidth, side}, .label = label.c_str()}, context.theme.fonts))
+                    modelOpen_ = !modelOpen_;
+                if (ImGui::IsItemHovered() || ImGui::IsItemFocused())
+                    Ui::ShowTooltip(LocalizedText(locale, "section_model").c_str());
+                if (!model.empty() && available - modelWidth > 3 * pad) {
+                    ImGui::SameLine();
+                    const auto p = ImGui::GetCursorScreenPos();
+                    const ImVec2 end{p.x + available - modelWidth - pad, p.y + side};
+                    ImGui::PushClipRect(p, end, true);
+                    ImGui::GetWindowDrawList()->AddText({p.x, p.y + (side - ImGui::GetFontSize()) * 0.5F}, Theme::U32(Theme::Muted()),
+                                                       model.c_str());
+                    ImGui::PopClipRect();
+                }
+            }
+
+            /** @brief Keeps provider approval and local submission separate for both keyboard and pointer input. */
+            void DrawSubmit(const EditorGuiContext &context, const float side, const bool enter) {
+                const auto &locale = context.localization;
+                const bool ready = !ComposerLocked() && (cloudMode_ ? CanReviewCloud() && !cloudModel_.empty() && !cloudPrompt_.empty()
+                                                                     : CanSendPrompt() && !contextPreview_ && sourcePicker_ == SourcePickerMode::None);
+                if (enter && !ready && !cloudMode_ && (model_.empty() || endpoint_.empty()))
+                    modelOpen_ = true;
+                const bool clicked = Ui::InlineAction({.id = cloudMode_ ? "###cloud_review" : "###ask",
+                                                       .icon = Ui::UiIcon::ArrowUpward,
+                                                       .size = {side, side},
+                                                       .label = LocalizedText(locale, cloudMode_ ? "cloud_review" : "ask").c_str(),
+                                                       .showLabel = false,
+                                                       .enabled = ready}, context.theme.fonts);
+                if (ready && (clicked || enter)) {
+                    modelOpen_ = false;
+                    toolsOpen_ = false;
+                    if (cloudMode_)
+                        PrepareCloudReview(false);
+                    else
+                        Send(prompt_);
+                }
+            }
+
+            /** @brief Displays only the submitted plain message, never attached source or tool data. */
+            void DrawSubmittedMessage(const ILocalizationService &locale, const Theme::Fonts &fonts) const {
+                if (visiblePrompt_.empty())
+                    return;
+                Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "chat_you"), Theme::Muted(), fonts);
+                Ui::WrappedText(ImGui::GetContentRegionAvail().x, visiblePrompt_, Theme::Text(), fonts);
+                ImGui::Separator();
+            }
+
+            /** @brief Keeps responses and review workflows in the scrollable conversation area. */
+            void DrawLocalThread(EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
+                const auto &locale = context.localization;
+                const auto &fonts = context.theme.fonts;
                 DrawSendActions(locale, fonts);
+                DrawSubmittedMessage(locale, fonts);
                 const auto *cancel = CanRevokeSceneQuery() ? "scene_query_revoke" : "stop";
                 if (Busy() && Button(locale, cancel, background_->CanCancel())) {
                     if (editPlan_)
@@ -533,6 +712,7 @@ namespace Horo::Editor {
                 }
                 DrawSceneQueryActivity(locale, fonts, command);
                 if (!response_.empty()) {
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "title"), Theme::Muted(), fonts);
                     Ui::WrappedText(ImGui::GetContentRegionAvail().x, response_, Theme::Text(), fonts);
                     DrawModelUsage(locale);
                 }
@@ -541,11 +721,8 @@ namespace Horo::Editor {
                 if (liveDraft_ && history_.HasRecovery() && background_->CanCancel() && Button(locale, "history_draft_offer", true))
                     history_.ReviewLiveDraft(*liveDraft_);
                 textFieldActive_ |= history_.Draw(context);
-                UpdateTextInputFocus();
-                ImGui::EndChild();
             }
 
-        private:
             /** @brief Draws the native listening controls only when the runtime supplies that host. */
             void DrawOptionalListening([[maybe_unused]] const EditorGuiContext &context) {
 #if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION) && defined(HORO_HAS_OPENXR_VULKAN_HOST)
@@ -1064,7 +1241,8 @@ namespace Horo::Editor {
                     return;
                 const auto &locale = context.localization;
                 if (pointing_.simulatorAim.available && pointing_.simulatorAim.start) {
-                    DrawSimulatorAimActions(context);
+                    if (toolsOpen_ && Section(locale, "section_xr"))
+                        DrawSimulatorAimActions(context);
                 } else if (pointing_.available && pointing_.start && pointing_.available() &&
                            ReviewButton(locale, "xr_play_pointing_review", reviewPointingButton_)) {
                     StartPointingReview();
@@ -1349,11 +1527,12 @@ namespace Horo::Editor {
 
             /** @brief Keeps the full localized action legible and preserves the stable navigation ID. */
             [[nodiscard]] bool ReviewButton(const ILocalizationService &locale, const char *key, ReviewButtonPresentation &presentation,
-                                            const bool enabled = true) {
+                                            const bool enabled = true, Ui::ButtonVariant variant = Ui::ButtonVariant::Secondary,
+                                            const float inset = 0.0F) {
                 const auto &visible = LocalizedText(locale, key);
                 const auto &tokens = Theme::GetActiveTokens();
                 const auto &metrics = DesignSystem::MetricsFor(tokens, Ui::ComponentSize::Medium);
-                const float available = std::max(1.0F, ImGui::GetContentRegionAvail().x);
+                const float available = std::max(1.0F, ImGui::GetContentRegionAvail().x - 2.0F * inset);
                 {
                     const Theme::ScopedTextStyle textStyle{nullptr, metrics.fontSize, Theme::FontPx::Sans};
                     const ReviewButtonPresentation::MeasureKey geometry{ImGui::GetFont(), ImGui::GetFontSize(), available,
@@ -1366,8 +1545,16 @@ namespace Horo::Editor {
                 }
                 const bool clicked = Ui::Button({.label = presentation.layout.label.c_str(),
                                                  .size = {0, presentation.layout.height / tokens.sizes.uiScale},
+                                                 .variant = variant,
                                                  .enabled = enabled,
                                                  .style = {.width = Ui::StyleWidth::FillAvailable}});
+                // At high DPI a wrapped action may be only partly in view after tab navigation.
+                if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible && lastActionFocus_ != ImGui::GetItemID()) {
+                    lastActionFocus_ = ImGui::GetItemID();
+                    const auto top = ImGui::GetWindowPos().y;
+                    if (ImGui::GetItemRectMin().y < top || ImGui::GetItemRectMax().y > top + ImGui::GetWindowHeight())
+                        ImGui::SetScrollHereY(0.5F);
+                }
                 if (presentation.layout.label.find('\n') != std::string::npos &&
                     (ImGui::IsItemFocused() || ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)))
                     Ui::ShowTooltip(visible.c_str());
@@ -1393,11 +1580,43 @@ namespace Horo::Editor {
             }
 
             /** @brief Reuse wrapped labels across composer and attachment actions, including repeated file rows. */
-            [[nodiscard]] bool Button(const ILocalizationService &locale, const char *key, const bool enabled) {
+            [[nodiscard]] bool Button(const ILocalizationService &locale, const char *key, const bool enabled,
+                                      Ui::ButtonVariant variant = Ui::ButtonVariant::Secondary, const float inset = 0.0F) {
                 auto action = buttonLabels_.find(key);
                 if (action == buttonLabels_.end())
                     action = buttonLabels_.try_emplace(key).first;
-                return ReviewButton(locale, key, action->second, enabled);
+                return ReviewButton(locale, key, action->second, enabled, variant, inset);
+            }
+
+            /** @brief Wraps section names at the actual dock edge, including scaled translations. */
+            void Heading(const ILocalizationService &locale, const char *key, const Theme::Fonts &fonts) {
+                ImGui::PushTextWrapPos(0.0F);
+                Ui::SectionTitle(LocalizedText(locale, key).c_str(), fonts);
+                ImGui::PopTextWrapPos();
+            }
+
+            /** @brief Keeps context actions in the composer window so keyboard and review IDs remain stable. */
+            bool Section(const ILocalizationService &locale, const char *key) {
+                auto *storage = ImGui::GetStateStorage();
+                const auto id = ImGui::GetID(key);
+                bool open = storage->GetBool(id);
+                const auto &tokens = Theme::GetActiveTokens();
+                const float inset = std::min(tokens.spacing.sidebarPaddingX * 1.5F, ImGui::GetContentRegionAvail().x * 0.16F);
+                if (Button(locale, key, true, Ui::ButtonVariant::Secondary, inset)) {
+                    open = !open;
+                    storage->SetBool(id, open);
+                }
+                const auto min = ImGui::GetItemRectMin();
+                const auto max = ImGui::GetItemRectMax();
+                const float unit = std::min(tokens.sizes.uiScale, inset / 12.0F);
+                const float x = min.x + inset * 0.65F;
+                const float y = (min.y + max.y) * 0.5F;
+                const auto color = Theme::U32(Theme::Muted());
+                auto *draw = ImGui::GetWindowDrawList();
+                draw->AddLine({x - 4 * unit, y}, {x + 4 * unit, y}, color, unit);
+                if (!open)
+                    draw->AddLine({x, y - 4 * unit}, {x, y + 4 * unit}, color, unit);
+                return open;
             }
 
             /** @brief Tracks only the chat's own active text widgets. */
@@ -1419,6 +1638,8 @@ namespace Horo::Editor {
             /** @brief Retires a displayed response and its usage and tool receipts together. */
             void ClearResponse() {
                 response_.clear();
+                visiblePrompt_.clear();
+                sentFromComposer_ = false;
                 modelUsage_.reset();
                 sceneQuery_.reset();
             }
@@ -1550,6 +1771,8 @@ namespace Horo::Editor {
                 submittedPrompt_.reset();
                 submittedReference_.reset();
                 response_.clear();
+                visiblePrompt_.clear();
+                sentFromComposer_ = false;
                 modelUsage_.reset();
                 try {
                     const auto endpoint = reviewed.config.endpoint;
@@ -1559,8 +1782,13 @@ namespace Horo::Editor {
                         return RunCloudOperation(std::move(review), std::move(credentials), turn, stop);
                     }};
                     status_ = StartModelOperation(endpoint, std::move(task));
-                    if (!status_)
+                    if (!status_) {
+                        if (requestId != 0) {
+                            visiblePrompt_ = cloudPrompt_;
+                            sentFromComposer_ = true;
+                        }
                         status_ = "cloud_working";
+                    }
                 } catch (const std::bad_alloc &) {
                     status_ = "failed";
                 }
@@ -1596,31 +1824,30 @@ namespace Horo::Editor {
                         return store.Load();
                     }, nullptr);
                 }
-                ImGui::BeginDisabled(Busy() || cloudReview_ || !cloudProfileAdmitted_);
-                show(LocalizedText(locale, "cloud_endpoint"));
-                if (DrawTextField("##CloudEndpoint", cloudEndpoint_, 256, fonts)) {
-                    models_.clear();
-                    selection_ = -1;
-                    response_.clear();
-                    status_ = nullptr;
+                if (modelOpen_) {
+                    ImGui::BeginDisabled(Busy() || cloudReview_ || !cloudProfileAdmitted_);
+                    show(LocalizedText(locale, "cloud_endpoint"));
+                    if (DrawTextField("##CloudEndpoint", cloudEndpoint_, 256, fonts)) {
+                        models_.clear();
+                        selection_ = -1;
+                        ClearResponse();
+                        status_ = nullptr;
+                    }
+                    if (Button(locale, "cloud_key_enroll", ValidCloudModelEndpoint(cloudEndpoint_)))
+                        EnrollCloudCredential();
+                    if (Button(locale, "cloud_key_revoke", cloudProfile_.has_value()))
+                        RevokeCloudCredential();
+                    if (Button(locale, "discover", CanReviewCloud()))
+                        PrepareCloudReview(true);
+                    show(LocalizedText(locale, "model"));
+                    if (DrawTextField("##CloudModel", cloudModel_, 256, fonts))
+                        selection_ = -1;
+                    DrawAvailableModels(fonts, cloudModel_);
+                    if (Button(locale, "cloud_model_save", CanReviewCloud() && !cloudModel_.empty() && cloudProfile_->model != cloudModel_))
+                        RememberCloudModel();
+                    ImGui::EndDisabled();
                 }
-                if (Button(locale, "cloud_key_enroll", ValidCloudModelEndpoint(cloudEndpoint_)))
-                    EnrollCloudCredential();
-                if (Button(locale, "cloud_key_revoke", cloudProfile_.has_value()))
-                    RevokeCloudCredential();
-                if (Button(locale, "discover", CanReviewCloud()))
-                    PrepareCloudReview(true);
-                show(LocalizedText(locale, "model"));
-                if (DrawTextField("##CloudModel", cloudModel_, 256, fonts))
-                    selection_ = -1;
-                DrawAvailableModels(fonts, cloudModel_);
-                if (Button(locale, "cloud_model_save", CanReviewCloud() && !cloudModel_.empty() && cloudProfile_->model != cloudModel_))
-                    RememberCloudModel();
-                show(LocalizedText(locale, "prompt"));
-                static_cast<void>(DrawTextField("##CloudPrompt", cloudPrompt_, 4096, fonts));
-                if (Button(locale, "cloud_review", CanReviewCloud() && !cloudModel_.empty() && !cloudPrompt_.empty()))
-                    PrepareCloudReview(false);
-                ImGui::EndDisabled();
+                DrawSubmittedMessage(locale, fonts);
                 if (cloudReview_)
                     DrawCloudReview(locale, fonts);
                 if (Busy() && !cloudProfileBusy_ && Button(locale, "stop", background_->CanCancel()))
@@ -1628,6 +1855,7 @@ namespace Horo::Editor {
                 if (status_)
                     show(LocalizedText(locale, status_));
                 if (!response_.empty()) {
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "title"), Theme::Muted(), fonts);
                     show(response_);
                     DrawModelUsage(locale);
                 }
@@ -2127,22 +2355,25 @@ namespace Horo::Editor {
                 if (DrawEditPlanning(locale, fonts))
                     return;
                 const bool ready = CanSendPrompt();
-                if (Button(locale, "ask", ready)) {
-                    Send(prompt_);
+
+                if (!visiblePrompt_.empty() && !Busy() && DrawRegenerate(locale))
                     return;
-                }
-                if (DrawRegenerate(locale)) {
+                if (!toolsOpen_)
                     return;
-                }
                 if (Button(locale, "history_recovery_offer", ready && history_.CanReviewRecovery())) {
                     awaitingCheckpoint_ = history_.ReviewRecoveryPrompt(prompt_);
                     return;
                 }
-                if (DrawSourceContextActions(locale, ready) || DrawBuildContextActions(locale, ready) ||
-                    DrawClipboardActions(locale, ready) || DrawEditorDiagnosticsAction(locale, ready)) {
+                ImGui::Separator();
+                Heading(locale, "section_context", fonts);
+                if (Section(locale, "section_sources") && DrawSourceContextActions(locale, ready))
                     return;
-                }
-                DrawSceneActions(locale, ready);
+                if (Section(locale, "section_build") && (DrawBuildContextActions(locale, ready) || DrawEditorDiagnosticsAction(locale, ready)))
+                    return;
+                if (Section(locale, "section_clipboard") && DrawClipboardActions(locale, ready))
+                    return;
+                if (Section(locale, "section_scene"))
+                    DrawSceneActions(locale, ready);
             }
 
             /** @brief Offers explicit Scene evidence or a separately scoped scene count tool. */
@@ -2211,6 +2442,7 @@ namespace Horo::Editor {
                 if (!Button(locale, "regenerate", sameDestination && CanRunTurn()))
                     return false;
                 Send(plainReplay_->prompt);
+                sentFromComposer_ = false;
                 return true;
             }
 
@@ -3309,7 +3541,8 @@ namespace Horo::Editor {
             void DrawPatchReview(const ILocalizationService &locale, const Theme::Fonts &fonts, EditorWorkspaceViewCommandData &command) {
                 if (!patchReview_) {
                     DrawPatchDestination(locale, fonts);
-                    DrawPatchRestore(locale);
+                    if (toolsOpen_)
+                        DrawPatchRestore(locale);
                     return;
                 }
                 ImGui::BeginDisabled(patchCheckpoint_.Busy() || sourceApplyQueued_);
@@ -3363,9 +3596,12 @@ namespace Horo::Editor {
                 else if (sceneCount)
                     submittedReference_ = AgentHistoryReference{AgentHistoryReferenceKind::ToolCall, turn_ + 1, contextGeneration_};
                 submittedProject_ = history_.Project();
-                if (Start(std::move(request), sceneCount, std::move(source)))
+                if (Start(std::move(request), sceneCount, std::move(source))) {
+                    sentFromComposer_ = plain;
                     plainReplay_ = std::move(replay);
-                else if (recoverable)
+                    if (plainReplay_)
+                        visiblePrompt_ = plainReplay_->prompt;
+                } else if (recoverable)
                     history_.FinishRecovery(AgentHistoryMessageState::Failed);
             }
 
@@ -3593,6 +3829,9 @@ namespace Horo::Editor {
                     response_ = std::move(result.messages.back().text);
                     modelUsage_ = result.finalUsage;
                     status_ = response_.empty() ? "empty_response" : nullptr;
+                    auto &draft = cloudMode_ ? cloudPrompt_ : prompt_;
+                    if (sentFromComposer_ && !response_.empty() && draft == visiblePrompt_)
+                        draft.clear();
                     if (!cloudMode_) {
                         CapturePatchReview();
                         ReviewCompleted(result);
@@ -3639,9 +3878,14 @@ namespace Horo::Editor {
             std::string model_;
             std::string prompt_;
             std::string response_;
+            std::string visiblePrompt_;
+            bool sentFromComposer_{};
             std::optional<ModelUsage> modelUsage_;
             std::map<std::string, ReviewButtonPresentation, std::less<>> buttonLabels_;
             std::shared_ptr<EditorCloudModelProfileStore> cloudProfiles_;
+            ImGuiID lastActionFocus_{};
+            bool modelOpen_{};
+            bool toolsOpen_{};
             bool cloudMode_{};
             bool cloudProfileBusy_{};
             bool cloudProfileRead_{};

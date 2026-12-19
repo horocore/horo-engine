@@ -58,11 +58,23 @@ namespace Horo::Application::Internal {
 
     /** @copydoc SimulatorPlayHost::Create */
     Result<std::shared_ptr<SimulatorPlayHost>> SimulatorPlayHost::Create(SimulatorPlayHostComposition composition) {
-        if (!composition.dispatch.IsValid() || composition.fixedStep.ToNanoseconds() <= 0 || !composition.trackingRoot.IsValid())
+        if (!composition.dispatch.IsValid() || composition.fixedStep.ToNanoseconds() <= 0 ||
+            composition.workspaceSelectable == composition.trackingRoot.IsValid())
             return Result<std::shared_ptr<SimulatorPlayHost>>::Failure(MakeError(XRErrors::OperationInvalid));
         auto impl = std::make_unique<Impl>(std::move(composition));
         return Result<std::shared_ptr<SimulatorPlayHost>>::Success(
             std::shared_ptr<SimulatorPlayHost>{new SimulatorPlayHost(std::move(impl))});
+    }
+
+    /** @copydoc SimulatorPlayHost::BindTrackingRoot */
+    Result<Editor::IEditorPlayXrHost *> SimulatorPlayHost::BindTrackingRoot(const Runtime::SceneObjectId root) {
+        using Binding = Result<Editor::IEditorPlayXrHost *>;
+        if (auto lane = impl_->Lane(); lane.HasError())
+            return Binding::Failure(lane.ErrorValue());
+        if (!impl_->composition.workspaceSelectable || !root.IsValid() || impl_->input || impl_->scene)
+            return Binding::Failure(MakeError(XRErrors::OperationIncompatible));
+        impl_->composition.trackingRoot = root;
+        return Binding::Success(this);
     }
 
     SimulatorPlayHost::~SimulatorPlayHost() {
@@ -76,7 +88,7 @@ namespace Horo::Application::Internal {
                                                 const Editor::EditorXrSceneSourcePort &geometry) {
         if (auto lane = impl_->Lane(); lane.HasError())
             return lane;
-        if (impl_->input)
+        if (impl_->input || !impl_->composition.trackingRoot.IsValid())
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
         impl_->input = input;
         impl_->source = geometry;
@@ -92,6 +104,8 @@ namespace Horo::Application::Internal {
             impl_->Retire(impl_->scene->identity);
         impl_->input.reset();
         impl_->source.reset();
+        if (impl_->composition.workspaceSelectable)
+            impl_->composition.trackingRoot = {};
         return Result<void>::Success();
     }
 
@@ -149,8 +163,12 @@ namespace Horo::Application::Internal {
 
     /** @copydoc Editor::IXRSimulatorControl::QuerySimulator */
     Editor::XRSimulatorView SimulatorPlayHost::QuerySimulator() const noexcept {
-        if (!impl_->Readable())
-            return {};
+        if (!impl_->Readable()) {
+            Editor::XRSimulatorView view;
+            if (std::this_thread::get_id() == impl_->lane && !impl_->busy && impl_->composition.workspaceSelectable)
+                view.binding = impl_->input ? Editor::XRSimulatorBinding::Bound : Editor::XRSimulatorBinding::Unbound;
+            return view;
+        }
         return {true, impl_->runtime->Snapshot(), impl_->runtime->Controls()};
     }
 

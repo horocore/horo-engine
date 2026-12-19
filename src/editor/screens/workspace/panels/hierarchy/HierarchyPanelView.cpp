@@ -22,8 +22,9 @@ namespace Horo::Editor {
 
     namespace {
         constexpr float kTabHeight = 36.0F;
-        constexpr float kToolbarHeight = 42.0F;
-        constexpr float kSearchRegionHeight = 30.0F;
+        constexpr float kToolbarHeight = 32.0F;
+        constexpr float kToolbarButtonSize = 24.0F;
+        constexpr float kSearchRegionHeight = 26.0F;
         constexpr float kOuterPadding = 6.0F;
         constexpr float kRowActionsWidth = 48.0F;
 
@@ -87,10 +88,11 @@ namespace Horo::Editor {
             ImGui::SetCursorScreenPos({minimum.x, minimum.y + tabHeight});
         }
 
-        /** @brief Draws one hierarchy toolbar glyph inside a fixed 30-pixel button. */
+        /** @brief Draws one hierarchy toolbar glyph centered in its button. */
         void DrawToolbarGlyph(ImDrawList &drawList, const ToolbarGlyph glyph, const ImVec2 minimum, const ImU32 color,
                               const float uiScale) {
-            const ImVec2 origin{minimum.x + 7.0F * uiScale, minimum.y + 7.0F * uiScale};
+            const float inset = (kToolbarButtonSize - 16.0F) * 0.5F * uiScale;
+            const ImVec2 origin{minimum.x + inset, minimum.y + inset};
             if (glyph == ToolbarGlyph::Create) {
                 drawList.AddLine({origin.x + 8.0F * uiScale, origin.y + 3.0F * uiScale},
                                  {origin.x + 8.0F * uiScale, origin.y + 13.0F * uiScale}, color, 1.6F * uiScale);
@@ -125,16 +127,15 @@ namespace Horo::Editor {
         }
 
         /** @brief Draws one hierarchy toolbar button and reports a primary-button activation. */
-        bool DrawToolbarButton(const char *id, const ToolbarGlyph glyph, const ImVec2 minimum, const bool primary, const char *tooltip,
+        bool DrawToolbarButton(const char *id, const ToolbarGlyph glyph, const ImVec2 minimum, const char *tooltip,
                                const float uiScale) {
-            const ImVec2 size{30.0F * uiScale, 30.0F * uiScale};
+            const ImVec2 size{kToolbarButtonSize * uiScale, kToolbarButtonSize * uiScale};
             ImGui::SetCursorScreenPos(minimum);
             ImGui::InvisibleButton(id, size);
             const bool hovered = ImGui::IsItemHovered();
             ImDrawList &drawList = *ImGui::GetWindowDrawList();
-            if (primary || hovered) {
+            if (hovered) {
                 drawList.AddRectFilled(minimum, {minimum.x + size.x, minimum.y + size.y}, Theme::U32(Theme::Bg2()), 4.0F * uiScale);
-                drawList.AddRect(minimum, {minimum.x + size.x, minimum.y + size.y}, Theme::U32(Theme::Border()), 4.0F * uiScale);
             }
             DrawToolbarGlyph(drawList, glyph, minimum, Theme::U32(hovered ? Theme::Text() : Theme::Muted()), uiScale);
             if (hovered)
@@ -146,7 +147,7 @@ namespace Horo::Editor {
         HierarchyToolbarResult DrawHierarchyToolbar(const float panelWidth, const EditorGuiContext &context, const float uiScale) {
             const ImVec2 minimum = ImGui::GetCursorScreenPos();
             const float toolbarHeight = kToolbarHeight * uiScale;
-            const float buttonSize = 30.0F * uiScale;
+            const float buttonSize = kToolbarButtonSize * uiScale;
             const float gap = 6.0F * uiScale;
             ImDrawList &drawList = *ImGui::GetWindowDrawList();
             drawList.AddRectFilled(minimum, {minimum.x + panelWidth, minimum.y + toolbarHeight}, Theme::U32(Theme::Bg1()));
@@ -156,17 +157,17 @@ namespace Horo::Editor {
             HierarchyToolbarResult result;
             const float y = minimum.y + 6.0F * uiScale;
             result.createPressed =
-                DrawToolbarButton("##HierarchyCreateButton", ToolbarGlyph::Create, {minimum.x + 8.0F * uiScale, y}, true,
+                DrawToolbarButton("##HierarchyCreateButton", ToolbarGlyph::Create, {minimum.x + 8.0F * uiScale, y},
                                   HierarchyPanelView::kTextScope.Text(context.localization, "hierarchy.toolbar.create").c_str(), uiScale);
             const float right = minimum.x + panelWidth - 8.0F * uiScale;
             static_cast<void>(
-                DrawToolbarButton("##HierarchyOptionsButton", ToolbarGlyph::More, {right - buttonSize, y}, false,
+                DrawToolbarButton("##HierarchyOptionsButton", ToolbarGlyph::More, {right - buttonSize, y},
                                   HierarchyPanelView::kTextScope.Text(context.localization, "hierarchy.toolbar.options").c_str(), uiScale));
-            static_cast<void>(DrawToolbarButton("##HierarchySortButton", ToolbarGlyph::Sort, {right - buttonSize * 2.0F - gap, y}, false,
+            static_cast<void>(DrawToolbarButton("##HierarchySortButton", ToolbarGlyph::Sort, {right - buttonSize * 2.0F - gap, y},
                                                 HierarchyPanelView::kTextScope.Text(context.localization, "hierarchy.toolbar.sort").c_str(),
                                                 uiScale));
             result.focusSearchPressed =
-                DrawToolbarButton("##HierarchyFilterButton", ToolbarGlyph::Filter, {right - buttonSize * 3.0F - gap * 2.0F, y}, false,
+                DrawToolbarButton("##HierarchyFilterButton", ToolbarGlyph::Filter, {right - buttonSize * 3.0F - gap * 2.0F, y},
                                   HierarchyPanelView::kTextScope.Text(context.localization, "hierarchy.toolbar.filter").c_str(), uiScale);
             ImGui::SetCursorScreenPos({minimum.x, minimum.y + toolbarHeight});
             ImGui::Dummy({panelWidth, 0.0F});
@@ -491,11 +492,11 @@ namespace Horo::Editor {
 
     /** @copydoc HierarchyPanelView::DrawIcon */
     void HierarchyPanelView::DrawIcon(ImDrawList *dl, const ImVec2 &pos, const ImVec2 &size, const ImU32 color) {
-        constexpr float iconSize = 16.0F;
+        constexpr float iconSize = 24.0F;
         const float x = pos.x + (size.x - iconSize) * 0.5F;
         const float y = pos.y + (size.y - iconSize) * 0.5F;
-        dl->AddRect(ImVec2(x + 2.0F, y + 3.0F), ImVec2(x + 14.0F, y + 13.0F), color, 1.0F, 0, 1.4F);
-        dl->AddLine(ImVec2(x + 6.0F, y + 3.0F), ImVec2(x + 6.0F, y + 13.0F), color, 1.4F);
+        dl->AddRect(ImVec2(x + 2.0F, y + 3.0F), ImVec2(x + 22.0F, y + 21.0F), color, 1.0F, 0, 1.4F);
+        dl->AddLine(ImVec2(x + 9.0F, y + 3.0F), ImVec2(x + 9.0F, y + 21.0F), color, 1.4F);
     }
 
     HierarchyPanelView::PanelInteractionState HierarchyPanelView::DrawSearch(const float panelWidth, const float uiScale,

@@ -162,6 +162,23 @@ namespace Horo::Editor::Ui {
         Step,
     };
 
+    /** @brief A transparent toolbar action with an optional visible label after the icon. */
+    struct InlineActionProps {
+        const char *id;
+        UiIcon icon;
+        ImVec2 size; /**< Available screen pixels, including padding. */
+        const char *label;
+        bool showLabel = true;
+        bool enabled = true;
+    };
+
+    /** @brief Draws a hover-only surface with keyboard navigation.
+     * @param props Identity, geometry and accessible localized label.
+     * @param fonts Active theme fonts.
+     * @return True on enabled activation.
+     */
+    [[nodiscard]] bool InlineAction(const InlineActionProps &props, const Theme::Fonts &fonts);
+
     /** @brief Input contract for a shared compact icon-only action. */
     struct IconButtonProps {
         const char *id = "";
@@ -458,6 +475,7 @@ namespace Horo::Editor::Ui {
         ComponentSize componentSize{ComponentSize::Small};
         ComboControlSurface surface{ComboControlSurface::Default};
         UiIcon leadingIcon{UiIcon::None}; /**< Optional semantic icon before the selected value. */
+        bool borderless{}; /**< Omit the idle frame on floating toolbars. */
     };
 
     /** @brief Renders the shared keyboard- and mouse-operable dropdown over borrowed labels.

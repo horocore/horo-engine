@@ -774,9 +774,10 @@ namespace Horo::Editor {
             if (!viewportScene.instanceObjects[index].IsValid())
                 continue;
             auto &instance = viewportScene.instances[index];
-            instance.presentation.tint = {0.12F, 0.72F, 1.0F};
-            instance.presentation.tintStrength =
-                std::ranges::find(selection.objects, viewportScene.instanceObjects[index]) != selection.objects.end() ? 0.65F : 0.0F;
+            instance.presentation = index < viewportScene.authoredTints.size() ? viewportScene.authoredTints[index].display
+                                                                               : Render::RenderInstancePresentation{};
+            if (std::ranges::find(selection.objects, viewportScene.instanceObjects[index]) != selection.objects.end())
+                instance.presentation = {{0.12F, 0.72F, 1.0F}, 0.65F};
             if (selection.primary == viewportScene.instanceObjects[index]) {
                 const Result<Math::Aabb> bounds = Math::TransformAabb(instance.localBounds, instance.localToWorld);
                 if (bounds.HasValue())
