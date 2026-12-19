@@ -13,6 +13,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <imgui_internal.h>
 using namespace Horo;
 using namespace Horo::Editor;
@@ -498,6 +499,15 @@ TEST_CASE("Preview chips submit only against the authorized live application sou
     harness.Click(pane, "preview.clear");
     CHECK(preview.submissions == 0);
     preview.status.enabled = true;
+    const auto position = harness.ChipPosition("preview.clear");
+    auto &io = ImGui::GetIO();
+    io.AddMousePosEvent(position.x, position.y);
+    io.AddMouseButtonEvent(0, true);
+    harness.Draw(pane);
+    preview.status.connection = Network::ConnectionHandle::Create(0, 2).Value();
+    io.AddMouseButtonEvent(0, false);
+    harness.Draw(pane);
+    CHECK(preview.submissions == 0);
     harness.Click(pane, "preview.clear");
     REQUIRE(preview.submissions == 1);
     CHECK(preview.revision == service.Query().snapshot.revision);
@@ -890,7 +900,9 @@ TEST_CASE("Capture overflow and clear follow owner publication and source replac
     REQUIRE(pane.Projection().snapshot.capture.size == 256);
     CHECK(pane.Projection().snapshot.capture.records.back().amount == 256);
     REQUIRE(harness.Toolbar());
-    ImGui::ActivateItemByID(ImHashStr("##chip", 0, harness.Toolbar()->GetID("NetworkClear")));
+    const auto scope = std::format("{}/{}/{}/{}", source.process, source.session, source.scene, source.sceneGeneration);
+    const auto clear = ImHashStr("NetworkClear", 0, harness.Toolbar()->GetID(scope.c_str()));
+    ImGui::ActivateItemByID(ImHashStr("##chip", 0, clear));
     harness.Draw(pane);
     CHECK(pane.Projection().snapshot.capture.size == 256);
     REQUIRE(service.Publish(source));
@@ -981,4 +993,41 @@ TEST_CASE("Connection details distinguish transport measurements from session ad
     CHECK(harness.visibleText.find(std::string{"Gameplay admitted: "} + admission + "\n") != std::string::npos);
     CHECK(harness.visibleText.find(std::string{"Bytes: "} + bytes) != std::string::npos);
     CHECK(harness.visibleText.find("not admitted") == std::string::npos);
+}
+
+TEST_CASE("A held capture button cannot cross a source or permission change", "[unit][editor][gui][network][net_ux]") {
+    Harness harness;
+    Application::NetworkDebuggerService service;
+    GlobalDockNetworkPane pane;
+    REQUIRE(service.Begin(55, 1, true));
+    REQUIRE(service.Publish(service.Producer().Source()));
+    pane.Attach(&service, &service);
+    bool replaced{};
+    bool granted{};
+    SECTION("same position on a new session") {
+        replaced = true;
+    }
+    SECTION("permission granted during a disabled press") {
+        pane.Attach(&service, nullptr);
+        granted = true;
+    }
+    SECTION("regular publications keep the current gesture") {}
+    harness.Draw(pane);
+    harness.Draw(pane);
+    auto &io = ImGui::GetIO();
+    const auto position = harness.ChipPosition("pause");
+    io.AddMousePosEvent(position.x, position.y);
+    io.AddMouseButtonEvent(0, true);
+    harness.Draw(pane);
+    if (replaced)
+        REQUIRE(service.Begin(55, 2, true));
+    if (granted)
+        pane.Attach(&service, &service);
+    const auto source = service.Producer().Source();
+    REQUIRE(service.Publish(source));
+    io.AddMouseButtonEvent(0, false);
+    harness.Draw(pane);
+    REQUIRE(service.Publish(source));
+    harness.Draw(pane);
+    CHECK(pane.Projection().snapshot.capturePaused == (!replaced && !granted));
 }

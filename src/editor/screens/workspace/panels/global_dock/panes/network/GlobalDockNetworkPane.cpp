@@ -231,6 +231,26 @@ namespace Horo::Editor {
             }
             return "—";
         }
+
+        /** @brief Bind pending gestures to the exact authorized link, including connection generation. */
+        void DrawPreviewActions(Application::INetworkPreviewControl &preview, const Application::NetworkDebuggerProjection &projection,
+                                const EditorGuiContext &context, const auto &chip) {
+            const auto status = preview.Status();
+            const auto &snapshot = projection.snapshot;
+            const bool unavailable = projection.state != Application::NetworkDebuggerState::Live ||
+                                     snapshot.provider != Network::NetworkDiagnosticProvider::Deterministic || !status.enabled ||
+                                     status.pending || status.source != snapshot.source || !status.connection.IsValid();
+            const auto link = std::format("{}/{}", status.connection.Slot(), status.connection.Generation());
+            ImGui::PushID(link.c_str());
+            ImGui::BeginDisabled(unavailable);
+            for (std::size_t index = 0; index < PreviewKeys.size(); ++index) {
+                const auto *key = PreviewKeys[index];
+                if (chip({.id = key, .label = GlobalDockNetworkPane::kTextScope.Text(context.localization, key), .disabled = unavailable}))
+                    (void)preview.Submit(snapshot.source, snapshot.revision, static_cast<Application::NetworkPreviewAction>(index));
+            }
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
     }  // namespace
 
     /** @copydoc GlobalDockNetworkPane::AttachSources */
@@ -423,21 +443,16 @@ namespace Horo::Editor {
                 rowsDirty_ = true;
             }
         }
-        if (preview) {
-            const auto status = preview->Status();
-            const auto &snapshot = projection_.snapshot;
-            const bool unavailable = projection_.state != Application::NetworkDebuggerState::Live ||
-                                     snapshot.provider != Network::NetworkDiagnosticProvider::Deterministic || !status.enabled ||
-                                     status.pending || status.source != snapshot.source || !status.connection.IsValid();
-            for (std::size_t index = 0; index < PreviewKeys.size(); ++index) {
-                const auto *key = PreviewKeys[index];
-                if (chip({.id = key, .label = kTextScope.Text(context.localization, key), .disabled = unavailable}))
-                    (void)preview->Submit(snapshot.source, snapshot.revision, static_cast<Application::NetworkPreviewAction>(index));
-            }
-        }
+        // A release belongs to the source that received the press. Ordinary publications keep focus.
+        const auto &source = projection_.snapshot.source;
+        const auto scope = std::format("{}/{}/{}/{}", source.process, source.session, source.scene, source.sceneGeneration);
+        ImGui::PushID(scope.c_str());
+        if (preview)
+            DrawPreviewActions(*preview, projection_, context, chip);
         const bool disabled = !control_ || projection_.state != Application::NetworkDebuggerState::Live;
+        ImGui::BeginDisabled(disabled);
         if (const bool paused = projection_.snapshot.capturePaused;
-            chip({.id = "NetworkPause",
+            chip({.id = paused ? "NetworkResume" : "NetworkPause",
                   .label = GlobalDockNetworkPane::kTextScope.Text(context.localization, paused ? "resume_capture" : "pause_capture"),
                   .disabled = disabled,
                   .icon = paused ? Ui::UiIcon::Play : Ui::UiIcon::Pause}))
@@ -447,6 +462,8 @@ namespace Horo::Editor {
                   .disabled = disabled,
                   .icon = Ui::UiIcon::ClearAll}))
             Request(Network::NetworkCaptureAction::Clear);
+        ImGui::EndDisabled();
+        ImGui::PopID();
         ImGui::SetCursorScreenPos({x, origin.y});
         ImGui::Dummy({1.0F, metrics.controlHeight});
         ImGui::EndChild();
