@@ -94,6 +94,29 @@ namespace Horo::Application {
                 return Result<Evidence>::Failure(candidate.ErrorValue());
             return Result<Evidence>::Success({candidate.Value(), found->canonicalJson});
         }
+
+        /** @brief Treat every unavailable or changed staging tree as invalid without leaking host errors. */
+        bool CurrentTree(const Release::VerifiedReleaseCandidate &verified, const ReleaseArtifactManifest &manifest) {
+            try {
+                return verified.RevalidateTree(manifest).HasValue();
+            } catch (const std::exception &) {
+                return false;
+            }
+        }
+
+        /** @brief Report only phase identifiers and observe cancellation before entering expensive work. */
+        bool BeginPhase(NetworkReleasePhase phase, const CancellationToken &stop, INetworkReleaseProgress *progress) {
+            if (stop.IsCancellationRequested())
+                return false;
+            if (progress)
+                progress->Started(phase);
+            return !stop.IsCancellationRequested();
+        }
+
+        /** @brief Copy only receipt identities safe to pass across automation surfaces. */
+        NetworkArtifactIdentity Identity(const NetworkReleaseArtifact &artifact) {
+            return {artifact.verified.Candidate(), artifact.verified.ManifestDigest()};
+        }
     }  // namespace
 
     /** @copydoc NetworkSchemaReleaseMetadata */
@@ -132,6 +155,39 @@ namespace Horo::Application {
         }
     }
 
+    /** @copydoc CheckNetworkReleasePair */
+    NetworkReleaseReport CheckNetworkReleasePair(const NetworkReleaseArtifact &first, const NetworkReleaseArtifact &second,
+                                                 CancellationToken cancellation, INetworkReleaseProgress *progress) {
+        using enum NetworkReleasePhase;
+        using enum NetworkReleaseOutcome;
+        using enum Network::NetworkProjectRole;
+        if (!BeginPhase(ResolveRoles, cancellation, progress))
+            return {Cancelled, ResolveRoles};
+        const bool clientFirst = first.input.selection.role == Client;
+        const auto &client = clientFirst ? first : second;
+        const auto &server = clientFirst ? second : first;
+        const auto role = server.input.selection.role;
+        if (client.input.selection.role != Client || (role != ListenServer && role != DedicatedServer))
+            return {InvalidEvidence, ResolveRoles};
+
+        if (!BeginPhase(CompareSchemas, cancellation, progress))
+            return {Cancelled, CompareSchemas};
+        const auto comparison = CompareNetworkSchemaReleases(client.input, client.manifest, server.input, server.manifest);
+        if (comparison.HasError())
+            return {InvalidEvidence, CompareSchemas};
+
+        if (!BeginPhase(VerifyTrees, cancellation, progress))
+            return {Cancelled, VerifyTrees};
+        for (const auto *artifact : {&client, &server}) {
+            if (!CurrentTree(artifact->verified, artifact->manifest))
+                return {InvalidEvidence, VerifyTrees};
+            if (cancellation.IsCancellationRequested())
+                return {Cancelled, VerifyTrees};
+        }
+        const auto result = comparison.Value().kind == Network::NetworkSchemaMismatch::None ? Compatible : Incompatible;
+        return {result, VerifyTrees, Identity(client), Identity(server), comparison.Value()};
+    }
+
     /** @copydoc NetworkReleaseCompatibilityProbe::NetworkReleaseCompatibilityProbe */
     NetworkReleaseCompatibilityProbe::NetworkReleaseCompatibilityProbe(NetworkSchemaReleaseInput candidate, NetworkSchemaReleaseInput peer,
                                                                        ReleaseArtifactManifest manifest,
@@ -146,12 +202,8 @@ namespace Horo::Application {
     /** @copydoc NetworkReleaseCompatibilityProbe::Check */
     Result<void> NetworkReleaseCompatibilityProbe::Check(const std::filesystem::path &, const ReleaseArtifactManifest &manifest) {
         // A peer receipt binds the previous check, not the current contents of its staging directory.
-        try {
-            if (verified_.RevalidateTree(manifest_).HasError())
-                return Invalid<void>();
-        } catch (const std::exception &) {
+        if (!CurrentTree(verified_, manifest_))
             return Invalid<void>();
-        }
         const auto comparison = candidate_.selection.role == Network::NetworkProjectRole::Client
                                     ? CompareNetworkSchemaReleases(candidate_, manifest, peer_, manifest_)
                                     : CompareNetworkSchemaReleases(peer_, manifest_, candidate_, manifest);

@@ -30,3 +30,31 @@ test('unrelated application work stays out and incomplete comparisons still qual
   assert.equal(await selected(undefined), true);
   assert.equal(await selected([{}]), true);
 });
+
+test('network checks follow preview, console, product smoke and CI evidence in both rename directions', async () => {
+  for (const filename of [
+    'apps/shared/console/NetworkConsoleInspection.cpp', 'include/Horo/Application/PlayPreviewSession.h',
+    'include/Horo/Application/PlayTopology.h', 'src/application/project/NetworkSettingsTargets.cmake',
+    'tests/unit/application/PlayPreviewNativeTests.cpp', 'tests/unit/application/PlayTopologyTests.cpp',
+    'tests/unit/runtime/console/NetworkConsoleInspectionTests.cpp', 'tests/integration/network_product_interrupt.sh',
+    'tests/support/NetworkTransportLinkProbe.cpp', 'tests/support/AssertNetworkTransportLinkage.cmake',
+    'tests/javascript/network-changes.test.js',
+  ]) {
+    assert.equal(await selected([{ filename }]), true, filename);
+    assert.equal(await selected([{ filename: 'other.cpp', previous_filename: filename }]), true, filename);
+  }
+  assert.equal(await selected([{ filename: 'tests/unit/application/PlaybackTests.cpp' }]), false);
+});
+
+test('missing comparison inputs and incomplete renames select network checks without exposing diagnostics', async () => {
+  assert.equal(await selected([{ filename: 'other.cpp', status: 'renamed' }]), true);
+  assert.equal(await selected([{ filename: 'other.cpp', status: 'renamed', previous_filename: 7 }]), true);
+  const warnings = [];
+  const context = { eventName: 'push', payload: { before: 'a' }, sha: 'b' };
+  const github = { request: async () => { throw new Error('private upstream detail'); } };
+  const core = { warning: message => warnings.push(message) };
+  assert.equal(await networkChanged({ context, github, core }), true);
+  assert.deepEqual(warnings, ['Change comparison unavailable; running network checks.']);
+  assert.equal(await networkChanged({ context: { ...context, sha: undefined }, github, core }), true);
+  assert.equal(warnings.length, 1);
+});

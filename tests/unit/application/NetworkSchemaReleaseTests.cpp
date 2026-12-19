@@ -367,6 +367,101 @@ namespace Horo::Application {
             CHECK(result.Value().Artifacts().size() == 4);
         }
 
+        TEST_CASE("Offline automation checks both verified trees in canonical role order", "[network][schema][release][automation]") {
+            using enum NetworkReleasePhase;
+            using enum NetworkReleaseOutcome;
+
+            struct Progress final : INetworkReleaseProgress {
+                CancellationSource cancellation;
+                std::array<NetworkReleasePhase, 3> phases{};
+                std::size_t count{};
+                std::optional<NetworkReleasePhase> stop;
+
+                void Started(NetworkReleasePhase phase) noexcept override {
+                    if (count < phases.size())
+                        phases[count] = phase;
+                    ++count;
+                    if (phase == stop)
+                        cancellation.RequestCancellation();
+                }
+            } progress;
+
+            Package client(NetworkProjectRole::Client);
+            Package server(NetworkProjectRole::DedicatedServer);
+            StagedPackage left(client);
+            StagedPackage right(server);
+            ArchiveCheck archive;
+            const auto checkedClient = left.Verify(archive);
+            const auto checkedServer = right.Verify(archive);
+            REQUIRE(checkedClient.HasValue());
+            REQUIRE(checkedServer.HasValue());
+            const NetworkReleaseArtifact first{client.Input(), left.manifest, checkedClient.Value()};
+            const NetworkReleaseArtifact second{server.Input(), right.manifest, checkedServer.Value()};
+            const auto verify = [&] {
+                return CheckNetworkReleasePair(first, second, progress.cancellation.Token(), &progress);
+            };
+
+            SECTION("entry point order and observation do not change terminal identity") {
+                const auto report = verify();
+                CHECK(report.outcome == Compatible);
+                CHECK(report.difference.kind == NetworkSchemaMismatch::None);
+                CHECK(report.client == NetworkArtifactIdentity{left.manifest.Data().candidate, left.manifest.Digest()});
+                CHECK(report.server == NetworkArtifactIdentity{right.manifest.Data().candidate, right.manifest.Digest()});
+                CHECK(report == CheckNetworkReleasePair(second, first));
+                REQUIRE(progress.count == 3);
+                CHECK(progress.phases == std::array{ResolveRoles, CompareSchemas, VerifyTrees});
+            }
+            SECTION("closed role set requires one client and one server") {
+                CHECK(CheckNetworkReleasePair(first, first) == NetworkReleaseReport{InvalidEvidence, ResolveRoles});
+                CHECK(CheckNetworkReleasePair(second, second) == NetworkReleaseReport{InvalidEvidence, ResolveRoles});
+            }
+            SECTION("pre-cancelled check does not publish progress") {
+                progress.cancellation.RequestCancellation();
+                CHECK(verify() == NetworkReleaseReport{Cancelled, ResolveRoles});
+                CHECK(progress.count == 0);
+            }
+            SECTION("cancellation at every phase suppresses remaining work and receipt identities") {
+                constexpr std::array phases{ResolveRoles, CompareSchemas, VerifyTrees};
+                for (std::size_t index = 0; index < phases.size(); ++index) {
+                    Progress step;
+                    step.stop = phases[index];
+                    const auto report = CheckNetworkReleasePair(second, first, step.cancellation.Token(), &step);
+                    CHECK(report == NetworkReleaseReport{Cancelled, phases[index]});
+                    CHECK(step.count == index + 1);
+                }
+            }
+            SECTION("stale host selection fails before tree admission") {
+                auto stale = first;
+                stale.input.selection.expectedBuild = second.input.selection.expectedBuild;
+                CHECK(CheckNetworkReleasePair(stale, second) == NetworkReleaseReport{InvalidEvidence, CompareSchemas});
+            }
+            SECTION("a stale receipt for either artifact suppresses promotion") {
+                SECTION("server archive changed") {
+                    StagedPackage::Write(right.root / "assets.horo", "changed");
+                }
+                SECTION("client executable changed") {
+                    StagedPackage::Write(left.root / "bin/game", "changed");
+                }
+                CHECK(verify() == NetworkReleaseReport{InvalidEvidence, VerifyTrees});
+            }
+            SECTION("foreign receipt with valid declarations cannot be relabelled") {
+                NetworkReleaseArtifact wrong{server.Input(), right.manifest, checkedClient.Value()};
+                CHECK(CheckNetworkReleasePair(first, wrong) == NetworkReleaseReport{InvalidEvidence, VerifyTrees});
+            }
+            SECTION("listen server and client preserve exact incompatible member without leaking metadata") {
+                Package other(NetworkProjectRole::ListenServer, ReplicationCondition::OwnerOnly);
+                StagedPackage tree(other);
+                const auto receipt = tree.Verify(archive);
+                REQUIRE(receipt.HasValue());
+                const NetworkReleaseArtifact listen{other.Input(), tree.manifest, receipt.Value()};
+                const auto report = CheckNetworkReleasePair(listen, first);
+                CHECK(report.outcome == Incompatible);
+                CHECK(report.difference == NetworkSchemaDifference{NetworkSchemaMismatch::Field, 10, 1});
+                CHECK(report.server.manifest == tree.manifest.Digest());
+                CHECK(report == CheckNetworkReleasePair(first, listen));
+            }
+        }
+
         TEST_CASE("Network compatibility smoke pins both artifact trees across verification order", "[network][schema][release][pair]") {
             Package client(NetworkProjectRole::Client);
             Package server(NetworkProjectRole::DedicatedServer);

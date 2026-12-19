@@ -5,6 +5,7 @@
  * @brief Opt-in binding of network compatibility evidence to game release artifacts.
  */
 
+#include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Network/NetworkSchemaManifest.h"
 #include "Horo/Release/ReleaseCandidateVerification.h"
 
@@ -43,6 +44,66 @@ namespace Horo::Application {
     [[nodiscard]] Result<Network::NetworkSchemaDifference> CompareNetworkSchemaReleases(
         const NetworkSchemaReleaseInput &client, const Release::ReleaseArtifactManifest &clientManifest,
         const NetworkSchemaReleaseInput &server, const Release::ReleaseArtifactManifest &serverManifest);
+
+    /** @brief One frozen release input paired with the host's independently verified staging receipt. */
+    struct NetworkReleaseArtifact final {
+        NetworkSchemaReleaseInput input;
+        const Release::ReleaseArtifactManifest &manifest;
+        const Release::VerifiedReleaseCandidate &verified;
+    };
+
+    /** @brief Ordered progress points for an offline check of two existing artifacts. */
+    enum class NetworkReleasePhase : std::uint8_t {
+        ResolveRoles,
+        CompareSchemas,
+        VerifyTrees
+    };
+
+    /** @brief Only Compatible admits the pair through this additional network check. */
+    enum class NetworkReleaseOutcome : std::uint8_t {
+        InvalidEvidence,
+        Cancelled,
+        Incompatible,
+        Compatible
+    };
+
+    /** @brief Redacted release provenance, independent of local staging paths and input order. */
+    struct NetworkArtifactIdentity final {
+        Release::ReleaseCandidateId candidate;
+        Sha256Digest manifest;
+        bool operator==(const NetworkArtifactIdentity &) const noexcept = default;
+    };
+
+    /** @brief One terminal report. Candidate identities are populated only after both trees have passed verification. */
+    struct NetworkReleaseReport final {
+        NetworkReleaseOutcome outcome{NetworkReleaseOutcome::InvalidEvidence};
+        NetworkReleasePhase phase{NetworkReleasePhase::ResolveRoles};
+        NetworkArtifactIdentity client{};
+        NetworkArtifactIdentity server{};
+        Network::NetworkSchemaDifference difference{};
+        bool operator==(const NetworkReleaseReport &) const noexcept = default;
+    };
+
+    /** @brief Optional synchronous host notification. Implementations must leave the borrowed inputs and trees unchanged. */
+    class INetworkReleaseProgress {
+    public:
+        virtual ~INetworkReleaseProgress() = default;
+        /** @brief Report a phase before starting work. @param phase Current operation phase. */
+        virtual void Started(NetworkReleasePhase phase) noexcept = 0;
+    };
+
+    /**
+     * @brief Compare two independently verified release candidates in deterministic client/server order without rebuilding them.
+     * @param first One frozen product and its release receipt.
+     * @param second Opposite role, either client or listen/dedicated server.
+     * @param cancellation Host stop token checked at phase boundaries and between tree checks.
+     * @param progress Optional progress observer on the calling thread.
+     * @return Path-free result retaining exact manifest identities and any stable mismatch.
+     * @pre Keep both trees quiescent and inputs alive for this call. Signing and promotion remain with the release host.
+     */
+    [[nodiscard]] NetworkReleaseReport CheckNetworkReleasePair(const NetworkReleaseArtifact &first, const NetworkReleaseArtifact &second,
+                                                               CancellationToken cancellation = {},
+                                                               INetworkReleaseProgress *progress = nullptr);
 
     /**
      * @brief Adapts the shared schema comparison to the release pipeline's Compatibility smoke slot.

@@ -1919,6 +1919,9 @@ Only the fingerprint helper has an explicit forwarding header for focused tests.
 `Horo/Application/NetworkServerRelease.h`. It links NetworkApi and
 ReleaseVerification. Neither dependency imports the other. The staged
 `HoroNetworkSchemaReleasePublicHeaderConsumer` covers the new contract.
+The additive NET-009.11 pair check in `NetworkSchemaRelease.h` shares this
+boundary. Its progress and terminal reports carry no filesystem paths.
+The release host retains the borrowed manifests and verification receipts.
 
 ## NET-006.5 Full update scheduling
 

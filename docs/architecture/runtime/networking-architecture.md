@@ -1859,6 +1859,28 @@ with `HandshakeIncompatible`. Use the pure comparison for component details.
 The existing release host owns signing requirements, progress, cancellation
 and publication. This check starts no processes and opens no network links.
 
+### Offline release-pair operation (NET-009.11)
+
+After the release host independently verifies both staged products, pass their
+immutable declarations, manifests and receipts to `CheckNetworkReleasePair`.
+Either input order produces the same client and server identities. The caller
+must keep both inputs and directories unchanged through the operation.
+
+The optional synchronous observer receives only role resolution, schema
+comparison and tree verification phases. A host cancellation token stops the
+operation between phases and tree checks. The current file check completes
+before the next cancellation boundary. Invalid or cancelled results carry
+no receipt identities. Incompatible pairs report the stable declaration and
+member IDs with both verified manifest digests. Only `Compatible` passes the
+network check. The release host still owns signing policy, launch smoke tests,
+the executable-mode check for dedicated servers and final promotion.
+
+The operation reads no command line, emits no paths and starts no processes.
+It is an application API for hosts with existing release receipts. No new
+GUI, CLI or MCP command is registered. Network CI also selects qualification
+for preview and console bindings, process smoke scripts and test support.
+An incomplete rename or comparison keeps qualification enabled.
+
 ### Optional transport adapter package (NET-009.7)
 
 A product can inject `NetworkTransportPackageHost` as the sole BackendCapability
