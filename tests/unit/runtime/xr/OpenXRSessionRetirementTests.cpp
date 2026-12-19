@@ -69,6 +69,34 @@ namespace Horo::Tests::OpenXR {
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
+    TEST_CASE("Repeated retirement failures preserve one parent and permit a clean restart after recovery",
+              "[xr][native][retirement][recovery]") {
+        Fixture fixture;
+        REQUIRE(fixture.owner.Create(fixture.Request()).HasValue());
+        const auto original = fixture.owner.Borrow(fixture.Request().candidate);
+        REQUIRE(original.HasValue());
+        fixture.script.failRetirement = true;
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            REQUIRE(fixture.owner.RetireSession().HasError());
+            CHECK(fixture.owner.Borrow(fixture.Request().candidate).HasError());
+            CHECK(fixture.script.liveSessions == 1);
+            CHECK(fixture.script.liveInstances == 1);
+            CHECK(std::ranges::count(fixture.script.calls, "release-graphics") == 0);
+        }
+        fixture.script.failRetirement = false;
+        REQUIRE(fixture.owner.RetireSession().HasValue());
+        REQUIRE(fixture.owner.PrepareSession({fixture.preflight, fixture.preflight.Attempt()}).HasValue());
+        REQUIRE(fixture.owner.Activate(fixture.Request(2)).HasValue());
+        const auto replacement = fixture.owner.Borrow(fixture.Request(2).candidate);
+        REQUIRE(replacement.HasValue());
+        CHECK(replacement.Value().incarnation == original.Value().incarnation + 1);
+        CHECK(fixture.owner.Borrow(fixture.Request().candidate).HasError());
+        REQUIRE(fixture.owner.Close().HasValue());
+        CHECK(fixture.script.liveSessions == 0);
+        CHECK(fixture.script.liveInstances == 0);
+        CHECK(std::ranges::count(fixture.script.calls, "release-graphics") == 2);
+    }
+
     TEST_CASE("OpenXR session retirement rejects reentrant and foreign-lane destruction without losing native parents",
               "[xr][native][retirement]") {
         Fixture fixture;
