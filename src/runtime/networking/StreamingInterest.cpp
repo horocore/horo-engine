@@ -97,7 +97,7 @@ namespace Horo::Network {
                 return {InterestStatus::Cancelled};
             const auto &route = baseline.routes[i];
             const auto &location = view.locations[i];
-            if (location.object.Slot() <= previous || !Mapped(mapping, route.authority, location))
+            if (route.cut != view.cut || location.object.Slot() <= previous || !Mapped(mapping, route.authority, location))
                 return {InterestStatus::Stale};
             previous = location.object.Slot();
             if (location.source) {

@@ -54,7 +54,8 @@ namespace Horo::Network {
                                   ReplicationExecutionRole::AuthorityServer,
                                   {},
                                   {}},
-                                 InterestReason::Always};
+                                 InterestReason::Always,
+                                 cut};
                 }
                 pin = Capture();
             }
@@ -155,6 +156,16 @@ namespace Horo::Network {
         CHECK(Filter().routes.size() == 2);
     }
 
+    TEST_CASE_METHOD(StreamingFixture, "Streaming rejects baseline routes borrowed from another recipient", "[network][streaming]") {
+        Intent(1, 0);
+        Ready(1, 0);
+        REQUIRE(Filter().routes.size() == 2);
+        routes.back().cut.recipient = Id<NetworkPeerId>(8);
+        const auto result = Filter();
+        CHECK(result.status == InterestStatus::Stale);
+        CHECK(result.routes.empty());
+    }
+
     TEST_CASE_METHOD(StreamingFixture, "Streaming cannot mutate the pinned baseline or release a truncated route prefix",
                      "[network][streaming]") {
         Intent(1, 0);
@@ -215,6 +226,9 @@ namespace Horo::Network {
         candidates[output[0].sourceIndex].eligibleSince = cut.tick;
         REQUIRE(Filter().status == InterestStatus::Stale);
         pin = Capture();
+        REQUIRE(Filter().status == InterestStatus::Stale);
+        for (auto &route : routes)
+            route.cut = cut;
         REQUIRE(Filter().routes.size() == 2);
         REQUIRE(scheduler.Schedule(cut, candidates, output).Value().selected == 1);
         CHECK(output[0].object != first);

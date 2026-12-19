@@ -111,7 +111,7 @@ namespace Horo::Network {
                 continue;
             if (count == profile.maxRelevantObjectsPerConnection.value)
                 return {InterestStatus::CandidateLimit};
-            scratch[count++] = {authority, *reason};
+            scratch[count++] = {authority, *reason, current};
         }
         if (cancel.stop_requested())
             return {InterestStatus::Cancelled};
@@ -132,12 +132,15 @@ namespace Horo::Network {
             return Result<bool>::Failure(MakeError(NetworkErrors::ReplicationRoleContextInvalid));
         if (current != cut || authority.session != cut.session || authority.object.Epoch() != cut.authority)
             return Result<bool>::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
+        // A shorter selection may have overwritten the prefix, invalidating the sorted range.
+        if (!routes.empty() && routes.front().cut != cut)
+            return Result<bool>::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
         const auto route = std::ranges::lower_bound(routes, authority.object.Slot(), {}, [](const InterestRoute &entry) {
             return entry.authority.object.Slot();
         });
         if (route == routes.end() || route->authority.object.Slot() != authority.object.Slot())
             return Result<bool>::Success(false);
-        if (route->authority != authority)
+        if (route->cut != cut || route->authority != authority)
             return Result<bool>::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
         const auto recipient = authority.ProjectRecipient(cut.recipient);
         if (recipient.HasError())

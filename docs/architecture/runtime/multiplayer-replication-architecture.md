@@ -966,6 +966,10 @@ A spatial subtree with identical coordinates can be rejected in one visit beyond
 the active radius. With previous membership, pruning uses the exit radius.
 In-range points still incur individual visit costs and membership checks.
 
+Each route carries its query cut. Field and streaming filters verify that
+identity before using borrowed route storage. Consume the view before reusing
+its scratch space, even within the same cut.
+
 ### World reservations
 
 For a multi-peer authority, activate one `ReplicationWorldBudget` alongside

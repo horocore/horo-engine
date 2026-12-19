@@ -200,6 +200,52 @@ namespace Horo::Network {
         CHECK(fixture.Apply(spatial).status == InterestStatus::Stale);
     }
 
+    TEST_CASE("Reusing route storage cannot restore denied owner fields from a different cut", "[network][interest][policy]") {
+        PolicyFixture fixture;
+        const auto original = fixture.cut;
+        fixture.facts[0].access = InterestAccess::Included;
+        fixture.facts[1].access = InterestAccess::Denied;
+        fixture.roles[1].autonomousOwner = original.recipient;
+        const auto selected = fixture.Apply(fixture.Query());
+        REQUIRE(selected.routes.size() == 1);
+        auto field = TestSupport::Field();
+        field.condition = ReplicationCondition::OwnerOnly;
+        const auto &owner = fixture.roles[1];
+        REQUIRE_FALSE(selected.AllowsField(original, owner, field, ReplicationRecordKind::Update).Value());
+
+        SECTION("another peer in the same session") {
+            fixture.cut.recipient = NetworkPeerId::Create(8).Value();
+        }
+        SECTION("another world generation") {
+            ++fixture.cut.generation;
+        }
+        SECTION("the following tick") {
+            ++fixture.cut.tick;
+        }
+        fixture.policy.cut = fixture.cut;
+        fixture.facts[0].access = InterestAccess::Denied;
+        fixture.facts[1].groups = fixture.policy.subscriptions;
+        fixture.facts[1].access = InterestAccess::Eligible;
+        InterestProviders next;
+        REQUIRE(next.Register(1, fixture.cut, fixture) == InterestStatus::Complete);
+        const auto replacement = fixture.Apply(next.Query(fixture.cut, {8}, {8}, fixture.scratch));
+        REQUIRE(replacement.routes.size() == 1);
+        REQUIRE(replacement.routes.front().authority == owner);
+        CHECK(replacement.AllowsField(fixture.cut, owner, field, ReplicationRecordKind::Update).Value() ==
+              (owner.autonomousOwner == fixture.cut.recipient));
+        CHECK(selected.AllowsField(original, owner, field, ReplicationRecordKind::Update).HasError());
+    }
+
+    TEST_CASE("A valid first route cannot mask another recipient's route later in the selection", "[network][interest][policy]") {
+        PolicyFixture fixture;
+        fixture.facts[0].alwaysRelevant = true;
+        fixture.facts[1].alwaysRelevant = true;
+        const auto selected = fixture.Apply(fixture.Query());
+        REQUIRE(selected.routes.size() == 2);
+        fixture.routes[1].cut.recipient = NetworkPeerId::Create(8).Value();
+        CHECK(selected.AllowsField(fixture.cut, fixture.roles[1], TestSupport::Field(), ReplicationRecordKind::Update).HasError());
+    }
+
     TEST_CASE("Policy rejects partial, malformed or cancelled cuts before publication", "[network][interest][policy]") {
         PolicyFixture fixture;
         const std::array visible{fixture.Object(1), fixture.Object(6)};
