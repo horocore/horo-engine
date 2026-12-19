@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <limits>
+#include <numbers>
 
 namespace Horo::Network {
     namespace {
@@ -103,6 +104,28 @@ namespace Horo::Network {
         pose.scale.x = displayed.scale.x;
         CHECK(view.Correct(scope, {2, 2, displayed, pose}) == LocalCorrectionResult::Snapped);
         CHECK(view.Present(scope, 3, 0, valid) == valid);
+    }
+
+    TEST_CASE_METHOD(LocalFixture, "Invalid committed scale cancels the blend until a fresh repair", "[network][smoothing]") {
+        REQUIRE(view.Correct(scope, {1, 20, displayed, pose}) == LocalCorrectionResult::Blending);
+        auto invalid = pose;
+        invalid.scale.x = std::numeric_limits<float>::infinity();
+        CHECK(view.Present(scope, 21, 0, invalid) == invalid);
+        CHECK(view.Present(scope, 22, 0, pose) == pose);
+        CHECK(view.Correct(scope, {1, 20, displayed, pose}) == LocalCorrectionResult::Stale);
+        REQUIRE(view.Correct(scope, {2, 22, displayed, pose}) == LocalCorrectionResult::Blending);
+        CHECK(view.Present(scope, 22, 0, pose) == displayed);
+    }
+
+    TEST_CASE_METHOD(LocalFixture, "Equivalent exact half turns follow the same visual arc", "[network][smoothing]") {
+        auto halfTurn = LocalCorrectionPresentation::Create(scope, {4, 2.0F, std::numbers::pi_v<float>}).Value();
+        displayed.rotation = {0, 1, 0, 0};
+        REQUIRE(halfTurn.Correct(scope, {1, 20, displayed, pose}) == LocalCorrectionResult::Blending);
+        const auto first = halfTurn.Present(scope, 22, 0, pose).rotation.Rotate({1, 0, 0});
+        displayed.rotation = {0, -1, 0, 0};
+        REQUIRE(halfTurn.Correct(scope, {2, 24, displayed, pose}) == LocalCorrectionResult::Blending);
+        const auto second = halfTurn.Present(scope, 26, 0, pose).rotation.Rotate({1, 0, 0});
+        CHECK(Math::NearlyEqual(first, second));
     }
 
     TEST_CASE_METHOD(LocalFixture, "A zero angular threshold still admits translation across equivalent rotations",

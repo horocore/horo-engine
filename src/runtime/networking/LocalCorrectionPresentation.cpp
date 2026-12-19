@@ -1,5 +1,7 @@
 #include "Horo/Network/LocalCorrectionPresentation.h"
 
+#include "NetworkPresentationInternal.h"
+
 #include <cmath>
 #include <numbers>
 
@@ -9,7 +11,7 @@ namespace Horo::Network {
         [[nodiscard]] Math::Quaternion VisualDelta(const Math::Quaternion before, const Math::Quaternion after) noexcept {
             if (before == after || before == Math::Quaternion{-after.x, -after.y, -after.z, -after.w})
                 return Math::Quaternion::Identity();
-            return before * after.Inverse();
+            return Detail::CanonicalForBlend(before * after.Inverse());
         }
     }  // namespace
 
@@ -74,7 +76,7 @@ namespace Horo::Network {
                                                          const float fraction, Math::Transform committed) {
         if (!Active(current) || !blending_)
             return committed;
-        if (tick < start_ || tick - start_ >= policy_.decayTicks || !(fraction >= 0 && fraction < 1)) {
+        if (tick < start_ || tick - start_ >= policy_.decayTicks || !(fraction >= 0 && fraction < 1) || !Math::IsFinite(committed.scale)) {
             blending_ = false;
             return committed;
         }

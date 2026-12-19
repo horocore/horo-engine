@@ -915,6 +915,11 @@ ties. Replacing a sample with an equivalent rotation preserves the visual arc.
 The extrapolation limit includes the horizon itself. Even the smallest positive
 fraction beyond it reports a hold at the capped position.
 
+Local visual offsets use the same half-turn convention. A non-finite scale
+during extraction cancels the pending blend without moving the correction
+sequence backwards. A fresh correction may start a new blend. Extraction
+always operates on a copy of the committed transform.
+
 ## Interest Management
 
 `ReplicationScheduler` is the sole interest/priority/budget authority for an
