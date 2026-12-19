@@ -98,7 +98,7 @@ namespace Horo::Editor {
          * @param selectedObjects Ordered selected object identities.
          * @param primary Primary selected identity, when one exists.
          * @param revision Current document revision.
-         * @param opening Physics document owner and replacement epoch for Character drafts. Detached editors may omit it.
+         * @param opening Scene document owner and replacement epoch for all drafts. Detached editors may omit it.
          * @return A preview-cancellation action when the previous edit session owned one.
          */
         [[nodiscard]] InspectorEditAction BeginSelection(std::span<const SceneObject> objects,
@@ -176,8 +176,8 @@ namespace Horo::Editor {
         [[nodiscard]] static SceneSource::SceneObjectId ResolvePrimaryId(std::span<const ObjectTransformBaseline> baselines,
                                                                          std::optional<SceneSource::SceneObjectId> primary) noexcept;
 
-        void SynchronizeDraft(std::span<const SceneObject> objects, std::span<const SceneSource::SceneObjectId> selectedObjects,
-                              std::optional<SceneSource::SceneObjectId> primary, DocumentRevision revision);
+        void RebuildDraft(std::span<const SceneObject> objects, std::span<const SceneSource::SceneObjectId> selectedObjects,
+                          std::optional<SceneSource::SceneObjectId> primary, DocumentRevision revision);
         void ResetTransformDraft();
         void ResetLightDraft(const SceneObject &object);
         void ResetAudioSourceDraft(const SceneObject &object);
@@ -191,6 +191,7 @@ namespace Horo::Editor {
         [[nodiscard]] std::optional<std::vector<SceneObjectTransformUpdate>> BuildTransformUpdates() const;
 
         InspectorObjectDraft m_draft;
+        SceneTransactionSession m_opening{};                       /**< Scene opening shared by every selected transform baseline. */
         std::optional<SceneTransactionSession> m_characterOpening; /**< Present only for one resolved Character edit target. */
         std::vector<ObjectTransformBaseline> m_baselines;
         InspectorTransformAxisMask m_editedAxes;
