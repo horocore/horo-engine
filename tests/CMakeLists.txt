@@ -3364,7 +3364,8 @@ if(Python3_Interpreter_FOUND AND HORO_TEST_OPENSSL_EXECUTABLE)
     target_link_libraries(HoroNpcDialogueHttpsClient PRIVATE HoroNpcDialogueHttpsHostInternal HoroNpcDialogueScenePresentationInternal)
     add_test(NAME HoroNpcDialogueHttpsIntegration COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/integration/npc_dialogue_https_server.py" "$<TARGET_FILE:HoroNpcDialogueHttpsClient>")
-    set_tests_properties(HoroNpcDialogueHttpsIntegration PROPERTIES LABELS "ai;integration" TIMEOUT 30)
+    # The fixture launches 37 isolated clients, each with its own eight-second deadline.
+    set_tests_properties(HoroNpcDialogueHttpsIntegration PROPERTIES LABELS "ai;integration" TIMEOUT 120)
 
     add_executable(HoroUpdateHttpsClient integration/UpdateHttpsClient.cpp)
     target_compile_features(HoroUpdateHttpsClient PRIVATE cxx_std_20)
