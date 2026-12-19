@@ -45,6 +45,50 @@ namespace Horo::Audio {
             profile.maximumSampleOperations = limits.sampleOperations;
             return profile;
         }
+
+        /** @brief Resolve policy errors before querying any backend or local endpoint. */
+        AudioProjectStatus CheckPolicy(const AudioProjectSettings &settings, const AudioProjectQuality &quality,
+                                       const AudioDeviceFormatRequest &request) {
+            using enum AudioProjectStatus;
+            if (!IsAudioLatencyProfile(quality.latency))
+                return InvalidLatency;
+            if (quality.hrtf > HrtfQuality::Full128)
+                return InvalidHrtfQuality;
+            if (settings.device > AudioDefaultDeviceRole::Communications)
+                return InvalidDeviceRole;
+            if (!ValidateAudioDeviceFormatRequest(request)) {
+                if (!ValidateAudioProcessingFormat(request.preferred))
+                    return InvalidSampleRate;
+                return settings.nativeRate > AudioDeviceRatePolicy::AllowPreparedResampler ? InvalidRatePolicy : InvalidPeriod;
+            }
+            return Accepted;
+        }
+
+        /** @brief Preserve the negotiated evidence even if the selected endpoint or its epoch is rejected. */
+        AudioProjectStatus CheckDevice(const AudioProjectSettings &settings, const AudioProjectCandidate &candidate,
+                                       const AudioDeviceFormatRequest &request, AudioProjectAdmission &report) {
+            using enum AudioProjectStatus;
+            if (!ValidateAudioBackendProbe(candidate.probe))
+                return InvalidProbe;
+            if (settings.backend != candidate.probe.backend || settings.backend != candidate.discovery.backend)
+                return BackendMismatch;
+            if (candidate.probe.availability != AudioBackendAvailability::Available)
+                return BackendUnavailable;
+            report.exclusiveMode = QueryAudioBackendCapability(candidate.probe, AudioBackendCapability::ExclusiveMode);
+            if (settings.requireExclusiveMode && report.exclusiveMode != AudioCapabilitySupport::Available)
+                return ExclusiveModeUnavailable;
+
+            report.negotiation = ValidateAudioDeviceNegotiation(request, candidate.discovery, candidate.format);
+            if (report.negotiation.status != AudioDeviceNegotiationStatus::Accepted)
+                return DeviceRejected;
+            if (settings.requireExclusiveMode && candidate.endpointExclusive != AudioCapabilitySupport::Available)
+                return EndpointExclusiveUnavailable;
+            const auto &epoch = candidate.epoch;
+            if (epoch.device != candidate.format.device || epoch.formatRevision != candidate.format.formatRevision ||
+                !MatchesAudioDeviceEpoch(epoch, candidate.spatial.epoch) || !candidate.clockDiscontinuityRevision)
+                return StaleEpoch;
+            return Accepted;
+        }
     }  // namespace
 
     /** @copydoc ResolveAudioProjectQuality */
@@ -76,36 +120,11 @@ namespace Horo::Audio {
         AudioProjectAdmission report;
         report.quality = ResolveAudioProjectQuality(settings.quality, overrides);
         const auto request = MakeAudioProjectRequest(settings, report.quality, candidate.localDevice);
-        if (!IsAudioLatencyProfile(report.quality.latency))
-            return Reject(report, InvalidLatency);
-        if (report.quality.hrtf > HrtfQuality::Full128)
-            return Reject(report, InvalidHrtfQuality);
-        if (settings.device > AudioDefaultDeviceRole::Communications)
-            return Reject(report, InvalidDeviceRole);
-        if (!ValidateAudioDeviceFormatRequest(request)) {
-            if (!ValidateAudioProcessingFormat(request.preferred))
-                return Reject(report, InvalidSampleRate);
-            return Reject(report, settings.nativeRate > AudioDeviceRatePolicy::AllowPreparedResampler ? InvalidRatePolicy : InvalidPeriod);
-        }
-        if (!ValidateAudioBackendProbe(candidate.probe))
-            return Reject(report, InvalidProbe);
-        if (settings.backend != candidate.probe.backend || settings.backend != candidate.discovery.backend)
-            return Reject(report, BackendMismatch);
-        if (candidate.probe.availability != AudioBackendAvailability::Available)
-            return Reject(report, BackendUnavailable);
-        report.exclusiveMode = QueryAudioBackendCapability(candidate.probe, AudioBackendCapability::ExclusiveMode);
-        if (settings.requireExclusiveMode && report.exclusiveMode != AudioCapabilitySupport::Available)
-            return Reject(report, ExclusiveModeUnavailable);
-
-        report.negotiation = ValidateAudioDeviceNegotiation(request, candidate.discovery, candidate.format);
-        if (report.negotiation.status != AudioDeviceNegotiationStatus::Accepted)
-            return Reject(report, DeviceRejected);
-        if (settings.requireExclusiveMode && candidate.endpointExclusive != AudioCapabilitySupport::Available)
-            return Reject(report, EndpointExclusiveUnavailable);
+        if (const auto status = CheckPolicy(settings, report.quality, request); status != Accepted)
+            return Reject(report, status);
+        if (const auto status = CheckDevice(settings, candidate, request, report); status != Accepted)
+            return Reject(report, status);
         const auto &epoch = candidate.epoch;
-        if (epoch.device != candidate.format.device || epoch.formatRevision != candidate.format.formatRevision ||
-            !MatchesAudioDeviceEpoch(epoch, candidate.spatial.epoch) || !candidate.clockDiscontinuityRevision)
-            return Reject(report, StaleEpoch);
         const auto focus = AudioFocusController::Create(candidate.mode, settings.focus, epoch, candidate.clockDiscontinuityRevision);
         if (focus.HasError())
             return Reject(report, InvalidFocus, focus.ErrorValue());
