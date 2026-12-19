@@ -1,6 +1,7 @@
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Editor/GuiLiveReload.h"
+#include "Horo/Foundation/ErrorCode.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <memory>
@@ -61,6 +62,8 @@ namespace {
 
     struct ModalStats {
         EditorModalContext *context = nullptr;
+        ModalStats *childOnOpen = nullptr;
+        bool failOpen = false;
         int openCalls = 0;
         int updateCalls = 0;
         int drawCalls = 0;
@@ -91,6 +94,14 @@ namespace {
         Result<void> OnOpen(EditorModalContext &context) override {
             m_stats.context = &context;
             ++m_stats.openCalls;
+            if (m_stats.childOnOpen)
+                REQUIRE(
+                    context.modals.PushChild(m_id, std::make_unique<RecordingModal>(m_id.Value() + 1, *m_stats.childOnOpen)).HasValue());
+            if (m_stats.failOpen) {
+                const ErrorCodeDescriptor failure{ErrorDomainId{"test.modal"}, ErrorCode{"test.modal.open_failed"}, ErrorSeverity::Error,
+                                                  "Injected open failure.", "Retry the fixture."};
+                return Result<void>::Failure(MakeError(failure));
+            }
             return Result<void>::Success();
         }
 
@@ -162,6 +173,55 @@ namespace {
         input.Collector().SetKey(Input::Key::A, false);
         static_cast<void>(input.CommitFrame());
         REQUIRE(input.Router().IsContextActive(workspace));
+    }
+
+    TEST_CASE("Failed root opening discards its scheduled child and restores workspace input next frame", "[unit][editor][input]") {
+        Input::InputService input;
+        input.BeginFrame(1);
+        static_cast<void>(input.CommitFrame());
+        auto workspace = input.Router().PushContext(Input::InputContextId{"workspace"}, Input::InputContextKind::EditorWorkspace);
+        EditorDataBus events;
+        ModalStats root{.failOpen = true}, child;
+        EditorModalHost host(events, input.Router());
+        REQUIRE(host.OpenRoot(std::make_unique<RecordingModal>(1, root)).HasValue());
+        REQUIRE(host.PushChild(ModalId{1}, std::make_unique<RecordingModal>(2, child)).HasValue());
+        host.OnUpdate(0.0F);
+        host.Draw();
+        CHECK(root.closeCalls == 1);
+        CHECK(root.closeReason == ModalCloseReason::Cancelled);
+        CHECK(child.openCalls == 0);
+        CHECK(child.closeCalls == 0);
+        CHECK_FALSE(host.HasOpenModal());
+        CHECK(host.InteractionScope().kind == EditorInteractionScopeKind::Workspace);
+        CHECK_FALSE(input.Router().IsContextActive(workspace));
+        input.BeginFrame(2);
+        input.Collector().SetKey(Input::Key::W, true);
+        static_cast<void>(input.CommitFrame());
+        CHECK(input.Router().ConsumeKey(workspace, Input::Key::W));
+    }
+
+    TEST_CASE("A failed child cannot transfer its pending modal to an active ancestor", "[unit][editor][input]") {
+        EditorDataBus events;
+        Input::InputRouter input;
+        ModalStats root, descendant;
+        ModalStats child{.childOnOpen = &descendant, .failOpen = true};
+        EditorModalHost host(events, input);
+        REQUIRE(host.OpenRoot(std::make_unique<RecordingModal>(1, root)).HasValue());
+        host.OnUpdate(0.0F);
+        REQUIRE(host.PushChild(ModalId{1}, std::make_unique<RecordingModal>(2, child)).HasValue());
+        host.OnUpdate(0.0F);
+        host.Draw();
+        CHECK(child.closeCalls == 1);
+        CHECK(child.closeReason == ModalCloseReason::Cancelled);
+        CHECK(descendant.openCalls == 0);
+        CHECK(descendant.closeCalls == 0);
+        CHECK(host.TopModalId() == ModalId{1});
+        CHECK(root.openCalls == 1);
+        CHECK(root.closeCalls == 0);
+        CHECK(root.drawCalls == 1);
+        REQUIRE(host.RequestClose(ModalId{1}, ModalCloseReason::Completed).HasValue());
+        host.Draw();
+        CHECK_FALSE(host.HasOpenModal());
     }
 
     TEST_CASE("Accepted Root Gates Interaction Before Its First Open Boundary", "[unit][editor]") {
