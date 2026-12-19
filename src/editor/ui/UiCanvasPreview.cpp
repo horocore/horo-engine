@@ -265,6 +265,9 @@ namespace Horo::Editor {
                         problemElement = element->id;
                         return Result<void>::Failure(MakeError(UiErrors::StyleReferenceInvalid));
                     }
+                // Capture retains the selected theme while its registry is pending or stale.
+                if (resources && resources->theme.IsValid())
+                    return Result<void>::Failure(MakeError(UiErrors::StyleLifecycleUnavailable));
             }
             return Result<void>::Success();
         }

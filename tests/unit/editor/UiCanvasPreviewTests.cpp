@@ -701,6 +701,42 @@ TEST_CASE("Canvas high contrast composes with authored availability without chan
     CHECK(SerializeUiDocument(source).Value() == before);
 }
 
+TEST_CASE("High contrast preview withholds hit geometry while the selected theme is unavailable", "[ui_canvas][preview][styles]") {
+    const auto source = Document();
+    const auto instance = Instance();
+    UiCanvasPreviewState state;
+    state.highContrast = true;
+    UiStyleAssetDocument style{UiStyleContentRevision::Create(1).Value(), {.id = Id<RuntimeStyleAssetId>(8)}, {}, {}};
+    const auto width = CoreUiStylePropertyId(UiCoreStyleProperty::Width);
+    style.style.states.push_back({UiVisualStateMask{UiVisualState::HighContrast},
+                                  {},
+                                  UiStateLayer::Availability,
+                                  {{width, UiStyleValueSource::Literal(UiStyleDimension{72 * 64}), false}}});
+    const auto ready = Resources(style);
+    const auto initial = BuildUiCanvasPreview(source, state, instance, &ready);
+    REQUIRE(initial.HasValue());
+    const auto target = initial.Value().boxes.back().hitTest;
+    REQUIRE(target.extent.width == 72 * 64);
+
+    const UiInspectorResourceSnapshot unavailable{.theme = ready.theme, .pending = GENERATE(true, false)};
+    std::optional<UiDiagnosticRecord> problem;
+    const auto result = BuildUiCanvasPreview(source, state, instance, &unavailable, &problem);
+    REQUIRE(result.HasError());
+    CHECK(result.ErrorValue().code.Value() == UiErrors::StyleLifecycleUnavailable.code.Value());
+    REQUIRE(problem);
+    CHECK(problem->category == UiDiagnosticCategory::Render);
+    CHECK(problem->correlationCount == 2);
+
+    const auto restored = BuildUiCanvasPreview(source, state, instance, &ready, &problem);
+    REQUIRE(restored.HasValue());
+    CHECK_FALSE(problem);
+    CHECK(restored.Value().boxes.back().hitTest == target);
+    const UiInspectorResourceSnapshot unthemed{};
+    const auto plain = BuildUiCanvasPreview(source, state, instance, &unthemed);
+    REQUIRE(plain.HasValue());
+    CHECK(plain.Value().boxes.back().hitTest.extent.width == 100 * 64);
+}
+
 TEST_CASE("Canvas focus target advisories use the initial hit box including padding", "[ui_canvas][preview][focus]") {
     const auto root = Id<UiElementId>(3);
     const auto narrow = Id<UiElementId>(4);
