@@ -65,8 +65,8 @@ namespace Horo::Runtime::Ui {
             return Result<void>::Success();
         }
 
-        /** @brief Separators, controls and formatting alone cannot supply an accessible name. */
-        [[nodiscard]] bool HasNameContent(std::string_view text) noexcept {
+        /** @brief Separators, controls and formatting alone cannot supply an accessible name or error. */
+        [[nodiscard]] bool HasReadableContent(std::string_view text) noexcept {
             while (!text.empty()) {
                 utf8proc_int32_t scalar{};
                 const auto length = utf8proc_iterate(reinterpret_cast<const utf8proc_uint8_t *>(text.data()),
@@ -84,8 +84,8 @@ namespace Horo::Runtime::Ui {
         }
 
         [[nodiscard]] Result<void> ValidateText(const UiAccessibilityTextInput &text, const bool allowEmpty = true) {
-            if (!IsKnownTextSource(text.source) || (!allowEmpty && text.text.empty()) ||
-                text.text.size() > MaximumUiAccessibilityTextBytes || !IsValidUtf8ScalarSequence(text.text))
+            if (!IsKnownTextSource(text.source) || text.text.size() > MaximumUiAccessibilityTextBytes ||
+                !IsValidUtf8ScalarSequence(text.text) || (!allowEmpty && !HasReadableContent(text.text)))
                 return Failure<void>(UiErrors::AccessibilityTextInvalid);
             return Result<void>::Success();
         }
@@ -301,7 +301,7 @@ namespace Horo::Runtime::Ui {
             if (visit.state != RelationVisit::State::Unvisited)
                 return visit.state != RelationVisit::State::Visiting;
             visit.state = RelationVisit::State::Visiting;
-            if (HasNameContent(nodes[nodeIndex].name.text))
+            if (HasReadableContent(nodes[nodeIndex].name.text))
                 visit.nameProvider = static_cast<std::uint32_t>(nodeIndex);
             for (const auto &relation : nodes[nodeIndex].relations) {
                 const auto target = FindProjectionIndex(lookup, relation.target);
@@ -595,7 +595,7 @@ namespace Horo::Runtime::Ui {
         if (const auto valid = ValidateNode(node); valid.HasError())
             return valid;
         // A standalone node can declare a label reference. The full projection resolves its target.
-        if (RequiresName(node.role) && !HasNameContent(node.name.text) &&
+        if (RequiresName(node.role) && !HasReadableContent(node.name.text) &&
             std::ranges::none_of(node.relations, [](const UiAccessibilityRelationInput &relation) {
             return relation.kind == UiAccessibilityRelationKind::LabelledBy;
         }))
