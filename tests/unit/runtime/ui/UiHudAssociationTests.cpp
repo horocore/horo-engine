@@ -310,6 +310,28 @@ namespace Horo::Runtime::Ui::ReloadTests {
             CHECK(rig.hud.InputEligible(rig.publisher));
         }
 
+        TEST_CASE("A replacement HUD cannot adopt a pending frame from before another association's suppression",
+                  "[runtime_ui][hud][suppression][presentation]") {
+            Rig rig;
+            const auto pending = rig.Frame();
+            const auto suppression = Take(rig.hud.BeginSuppression(rig.publisher));
+            SECTION("the original association remains suppressed") {}
+            SECTION("the original association shuts down during suppression") {
+                REQUIRE(rig.hud.Shutdown(rig.publisher).HasValue());
+            }
+            auto replacement = Take(UiHudAssociation::Create(Binding(), rig.publisher));
+            CHECK(replacement.EndSuppression(rig.publisher, suppression).HasError());
+            const auto stale = replacement.ApplyPresentation(rig.publisher, pending, rig.Receipt(pending));
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == UiErrors::HandleStale.code.Value());
+            CHECK_FALSE(replacement.InputEligible(rig.publisher));
+            const auto fresh = Take(replacement.PrepareFrame(rig.publisher, Revision<UiRenderSnapshotRevision>(2)));
+            REQUIRE(replacement.ApplyPresentation(rig.publisher, fresh, rig.Receipt(fresh)).HasValue());
+            CHECK(replacement.InputEligible(rig.publisher));
+            REQUIRE(replacement.Shutdown(rig.publisher).HasValue());
+            REQUIRE(rig.hud.Shutdown(rig.publisher).HasValue());
+        }
+
         TEST_CASE("HUD suppression receipts are bounded and survive only the owning association", "[runtime_ui][hud][suppression]") {
             Rig rig;
             Rig foreign;

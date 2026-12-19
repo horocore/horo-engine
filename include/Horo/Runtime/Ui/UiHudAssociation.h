@@ -95,8 +95,8 @@ namespace Horo::Runtime::Ui {
     private:
         friend class UiHudAssociation;
         UiHudFrame(UiHudAssociationDescriptor association, const UiResolvedScreenCanvas &metrics, UiLayoutSnapshot layout,
-                   UiLayoutClipSnapshot clipping, UiReloadLease generation, UiRenderSnapshotRevision snapshot,
-                   std::uint64_t revision) noexcept;
+                   UiLayoutClipSnapshot clipping, UiReloadLease generation, UiRenderSnapshotRevision snapshot, std::uint64_t revision,
+                   std::weak_ptr<const UiHudSuppressionIssuer> issuer) noexcept;
         UiHudAssociationDescriptor association_;
         UiResolvedScreenCanvas metrics_;
         UiLayoutSnapshot layout_;
@@ -104,6 +104,7 @@ namespace Horo::Runtime::Ui {
         UiReloadLease generation_;
         UiRenderSnapshotRevision snapshot_;
         std::uint64_t revision_{};
+        std::weak_ptr<const UiHudSuppressionIssuer> issuer_; /**< Association lifetime, independent of reusable host IDs. */
     };
 
     /**
