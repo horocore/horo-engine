@@ -375,16 +375,24 @@ namespace Horo::Network {
         return !terminal_ && previewConnection_.IsValid() && grant.scope == descriptor_.scope && grant.connection == previewConnection_;
     }
 
-    /** @brief Reserve both journal entries before changing latency. No preset, lifecycle or checkpoint can be overwritten. */
-    Result<void> NetworkChaosScenario::ScheduleLagSpike(const NetworkPreviewConditionCommand &command) {
+    /** @brief Reserve both journal entries before changing delivery. Never displace a planned action or unpause an authored stall. */
+    Result<void> NetworkChaosScenario::ScheduleTemporaryChange(const NetworkPreviewConditionCommand &command) {
         constexpr std::uint64_t duration = 3;
-        constexpr std::uint32_t delay = 4;
         if (command.preset != NetworkConditionPreset{} || descriptor_.timeline.size() != nextAction_ ||
-            descriptor_.durationTicks - command.tick <= duration)
+            descriptor_.durationTicks - command.tick <= duration || command.pauseTraffic == command.lagSpike)
             return Fail<void>(NetworkChaosErrors::Invalid);
-        const auto &current = transport_.Descriptor().scenario;
         if (timeline_.size() - nextAction_ < 2)
             return Fail<void>(NetworkErrors::TransportBudgetCapacityExceeded);
+        if (command.pauseTraffic) {
+            if (stalled_)
+                return Fail<void>(NetworkChaosErrors::Invalid);
+            timeline_[nextAction_] = {command.tick, NetworkChaosActionKind::Stall};
+            timeline_[nextAction_ + 1] = {command.tick + duration, NetworkChaosActionKind::Resume};
+            descriptor_.timeline = std::span{timeline_}.first(nextAction_ + 2);
+            return Result<void>::Success();
+        }
+        constexpr std::uint32_t delay = 4;
+        const auto &current = transport_.Descriptor().scenario;
         if (current.revision > std::numeric_limits<std::uint64_t>::max() - 2)
             return Fail<void>(NetworkErrors::TransportGenerationExhausted);
         if (current.latencyTicks > std::numeric_limits<std::uint32_t>::max() - delay)
@@ -416,32 +424,29 @@ namespace Horo::Network {
             output.size() < descriptor_.maximumEventsPerTick || nextCheckpoint_ != descriptor_.checkpoints.size())
             return Fail<std::size_t>(NetworkChaosErrors::Invalid);
 
-        const auto &current = transport_.Descriptor().scenario;
-        constexpr auto lastRevision = std::numeric_limits<std::uint64_t>::max();
-        const auto size = descriptor_.timeline.size();
+        if (descriptor_.timeline.size() == timeline_.size() || descriptor_.revision == std::numeric_limits<std::uint64_t>::max())
+            return Fail<std::size_t>(NetworkErrors::TransportBudgetCapacityExceeded);
+        const auto planned = command.lagSpike || command.pauseTraffic ? ScheduleTemporaryChange(command) : SchedulePreset(command);
+        if (planned.HasError())
+            return Result<std::size_t>::Failure(planned.ErrorValue());
+        ++descriptor_.revision;
+        return Advance(command.scope, command.tick, output);
+    }
+
+    /** @brief Insert an authorized preset without displacing any future policy or crossing a generation boundary. */
+    Result<void> NetworkChaosScenario::SchedulePreset(const NetworkPreviewConditionCommand &command) {
         const auto pending = descriptor_.timeline.subspan(nextAction_);
         if (!pending.empty() && (!descriptor_.allowPreviewOverrides || !HasRestorePoint(pending, command.tick)))
-            return Fail<std::size_t>(NetworkChaosErrors::Invalid);
-        if (size == timeline_.size() || descriptor_.revision == lastRevision)
-            return Fail<std::size_t>(NetworkErrors::TransportBudgetCapacityExceeded);
-
-        if (command.lagSpike) {
-            const auto planned = ScheduleLagSpike(command);
-            if (planned.HasError())
-                return Result<std::size_t>::Failure(planned.ErrorValue());
-            ++descriptor_.revision;
-            return Advance(command.scope, command.tick, output);
-        }
-
-        const auto next = command.preset.Replacement(current);
+            return Fail<void>(NetworkChaosErrors::Invalid);
+        const auto next = command.preset.Replacement(transport_.Descriptor().scenario);
         if (next.HasError())
-            return Result<std::size_t>::Failure(next.ErrorValue());
+            return Result<void>::Failure(next.ErrorValue());
 
         const auto shift = RevisionShift(pending, next.Value().revision);
         if (shift.HasError())
-            return Result<std::size_t>::Failure(shift.ErrorValue());
+            return Result<void>::Failure(shift.ErrorValue());
 
-        auto journal = std::span{timeline_}.first(size + 1);
+        auto journal = std::span{timeline_}.first(descriptor_.timeline.size() + 1);
         auto tail = journal.subspan(nextAction_);
         std::ranges::move_backward(tail.first(pending.size()), tail.end());
         for (auto &action : tail.subspan(1, shift.Value()))
@@ -449,8 +454,7 @@ namespace Horo::Network {
                 ++action.impairment.revision;
         tail.front() = {command.tick, NetworkChaosActionKind::Impairment, {}, next.Value()};
         descriptor_.timeline = journal;
-        ++descriptor_.revision;
-        return Advance(command.scope, command.tick, output);
+        return Result<void>::Success();
     }
 
     /** @copydoc NetworkChaosScenario::RestartedConnection */

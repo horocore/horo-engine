@@ -269,6 +269,7 @@ TEST_CASE("Network preview console enforces audit and preserves the submitted ac
     struct Preview final : INetworkPreviewControl {
         NetworkPreviewStatus status;
         std::size_t attempts{}, accepted{};
+        NetworkPreviewAction last{NetworkPreviewAction::Count};
 
         NetworkPreviewStatus Status() const override {
             return status;
@@ -277,8 +278,10 @@ TEST_CASE("Network preview console enforces audit and preserves the submitted ac
         bool Submit(Network::NetworkDiagnosticSource source, std::uint64_t revision, NetworkPreviewAction action) override {
             ++attempts;
             if (source != status.source || revision != 5 ||
-                (action != NetworkPreviewAction::Congested && action != NetworkPreviewAction::LagSpike))
+                (action != NetworkPreviewAction::Congested && action != NetworkPreviewAction::LagSpike &&
+                 action != NetworkPreviewAction::PauseTraffic))
                 return false;
+            last = action;
             ++accepted;
             return true;
         }
@@ -329,4 +332,12 @@ TEST_CASE("Network preview console enforces audit and preserves the submitted ac
     REQUIRE(executor->DrainOwner(1).HasValue());
     CHECK(preview->accepted == 2);
     CHECK(audit->records == 4);
+    constexpr auto pause = "net.preview_link 1 3 3 4 5 pause_traffic";
+    CHECK(executor->Submit(pause, {}).HasError());
+    REQUIRE(executor->Submit(pause, {3}).HasValue());
+    CHECK(preview->attempts == 3);
+    REQUIRE(executor->DrainOwner(1).HasValue());
+    CHECK(preview->accepted == 3);
+    CHECK(preview->last == NetworkPreviewAction::PauseTraffic);
+    CHECK(audit->records == 5);
 }

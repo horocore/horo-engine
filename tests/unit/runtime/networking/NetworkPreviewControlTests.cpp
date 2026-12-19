@@ -365,11 +365,145 @@ namespace Horo::Application::Internal {
         auto scenario = NetworkChaosScenario::Create(descriptor).Value();
         NetworkPreviewControl control{service, scenario, grant};
         REQUIRE_FALSE(control.Status().enabled);
-        for (unsigned i = 0; i < 32; ++i)
+        CHECK_FALSE(control.Submit(source, service.Query().snapshot.revision, NetworkPreviewAction::PauseTraffic));
+        for (unsigned i = 0; i < 31; ++i)
             CHECK_FALSE(control.Submit(source, service.Query().snapshot.revision, NetworkPreviewAction::Blackout));
         CHECK(control.Status().audit.size == 16);
         CHECK(control.Status().audit.dropped == 16);
         CHECK(scenario.Descriptor().timeline.empty());
+    }
+
+    TEST_CASE_METHOD(PreviewFixture, "Preview pause retains queued traffic and replays bounded delivery on the exact resume tick",
+                     "[network][preview][pause]") {
+        descriptor.maximumEventsPerTick = 1;
+        auto scenario = NetworkChaosScenario::Create(descriptor).Value();
+        NetworkPreviewControl control{service, scenario, grant};
+        const auto send = [&](NetworkChaosScenario &link, std::byte value) {
+            const std::array payload{value};
+            const auto sent = link.Send(grant.scope, grant.connection, ChannelId{}, TransportTrafficClass::Reliable, 0, payload);
+            REQUIRE(sent.HasValue());
+            REQUIRE(sent.Value().copyCount == 1);
+        };
+        const auto start = [&](NetworkChaosScenario &link) {
+            REQUIRE(link.Advance(grant.scope, 1, events).Value() == 0);
+            send(link, std::byte{1});
+        };
+        start(scenario);
+        const auto revision = service.Query().snapshot.revision;
+        REQUIRE(control.Submit(source, revision, NetworkPreviewAction::PauseTraffic));
+        CHECK(scenario.Descriptor().timeline.empty());
+        const auto applied = control.ApplyPending(grant, 2, events);
+        REQUIRE(applied.HasValue());
+        REQUIRE(applied.Value() == 0);
+        const auto status = control.Status();
+        REQUIRE(status.audit.size == 2);
+        CHECK(status.audit.records[0].outcome == NetworkPreviewOutcome::Queued);
+        CHECK(status.audit.records[1].outcome == NetworkPreviewOutcome::Applied);
+        CHECK(status.audit.records[1].action == NetworkPreviewAction::PauseTraffic);
+        CHECK(status.audit.records[1].tick == 2);
+        CHECK_FALSE(control.Submit(source, revision, NetworkPreviewAction::PauseTraffic));
+
+        const auto journal = scenario.Descriptor();
+        CHECK(journal.revision == 2);
+        REQUIRE(journal.timeline.size() == 2);
+        CHECK(journal.timeline[0].kind == NetworkChaosActionKind::Stall);
+        CHECK(journal.timeline[0].tick == 2);
+        CHECK(journal.timeline[1].kind == NetworkChaosActionKind::Resume);
+        CHECK(journal.timeline[1].tick == 5);
+        auto replay = NetworkChaosScenario::Create(journal).Value();
+        start(replay);
+        REQUIRE(replay.Advance(grant.scope, 2, events).Value() == 0);
+        for (auto *link : {&scenario, &replay}) {
+            send(*link, std::byte{2});
+            for (std::uint64_t tick = 3; tick <= 7; ++tick) {
+                CAPTURE(tick);
+                const auto delivered = link->Advance(grant.scope, tick, events);
+                REQUIRE(delivered.HasValue());
+                if (tick == 5 || tick == 6) {
+                    REQUIRE(delivered.Value() == 1);
+                    REQUIRE(events.front().connection == grant.connection);
+                    REQUIRE(events.front().payload.size() == 1);
+                    CHECK(events.front().payload.front() == (tick == 5 ? std::byte{1} : std::byte{2}));
+                } else
+                    CHECK(delivered.Value() == 0);
+            }
+        }
+        CHECK(scenario.Evidence() == replay.Evidence());
+        CHECK(scenario.Evidence().packets == 2);
+        CHECK(scenario.Evidence().actions == 2);
+    }
+
+    TEST_CASE_METHOD(PreviewFixture, "Preview pause rejects incomplete recovery and preserves authored work", "[network][preview][pause]") {
+        std::array<NetworkChaosAction, 127> actions{};
+        const std::array checkpoints{NetworkChaosCheckpoint{3}};
+        SECTION("resume cannot occur at shutdown") {
+            descriptor.durationTicks = 5;
+        }
+        SECTION("pending checkpoint") {
+            descriptor.checkpoints = checkpoints;
+        }
+        SECTION("temporary overrides may not displace a planned condition") {
+            descriptor.allowPreviewOverrides = true;
+            actions[0] = {4,
+                          NetworkChaosActionKind::Impairment,
+                          {},
+                          NetworkConditionPresets::Clear.Replacement(descriptor.transport.scenario).Value()};
+            descriptor.timeline = std::span{actions}.first(1);
+        }
+        SECTION("cannot unpause an existing authored stall") {
+            actions[0] = {1, NetworkChaosActionKind::Stall};
+            descriptor.timeline = std::span{actions}.first(1);
+        }
+        SECTION("one journal slot cannot hold both transitions") {
+            auto current = descriptor.transport.scenario;
+            for (auto &step : actions) {
+                ++current.revision;
+                step = {1, NetworkChaosActionKind::Impairment, {}, current};
+            }
+            descriptor.timeline = actions;
+        }
+        auto scenario = NetworkChaosScenario::Create(descriptor).Value();
+        REQUIRE(scenario.Advance(grant.scope, 1, events).HasValue());
+        NetworkPreviewControl control{service, scenario, grant};
+        REQUIRE(control.Submit(source, service.Query().snapshot.revision, NetworkPreviewAction::PauseTraffic));
+        const auto before = scenario.Evidence();
+        REQUIRE(control.ApplyPending(grant, 2, events).HasError());
+        CHECK(scenario.Evidence() == before);
+        CHECK(scenario.Descriptor().revision == descriptor.revision);
+        CHECK(scenario.Descriptor().timeline.size() == descriptor.timeline.size());
+        const auto status = control.Status();
+        REQUIRE(status.audit.size == 2);
+        CHECK(status.audit.records[1].outcome == NetworkPreviewOutcome::Failed);
+        REQUIRE(scenario.Advance(grant.scope, 2, events).HasValue());
+    }
+
+    TEST_CASE_METHOD(PreviewFixture, "Preview pause is exclusive and cannot cross a link replacement", "[network][preview][pause]") {
+        auto scenario = NetworkChaosScenario::Create(descriptor).Value();
+        NetworkPreviewConditionCommand command{.scope = grant.scope,
+                                               .connection = grant.connection,
+                                               .expectedRevision = 1,
+                                               .tick = 1,
+                                               .pauseTraffic = true};
+        SECTION("lag spike and pause are mutually exclusive") {
+            command.lagSpike = true;
+        }
+        SECTION("pause cannot silently ignore a preset") {
+            command.preset = NetworkConditionPresets::Congested;
+        }
+        SECTION("only the exact live link retains the grant") {
+            NetworkPreviewControl control{service, scenario, grant};
+            REQUIRE(control.Submit(source, service.Query().snapshot.revision, NetworkPreviewAction::PauseTraffic));
+            const NetworkPreviewConditionGrant other{grant.scope, grant.connection.NextGeneration().Value()};
+            REQUIRE(control.ApplyPending(other, 1, events).HasError());
+            const auto audit = control.Status().audit;
+            REQUIRE(audit.size == 2);
+            CHECK(audit.records[1].outcome == NetworkPreviewOutcome::Denied);
+            command.connection = other.connection;
+        }
+        REQUIRE(scenario.AdvancePreview(grant, command, events).HasError());
+        CHECK(scenario.Descriptor().timeline.empty());
+        CHECK(scenario.Evidence().tick == 0);
+        CHECK(scenario.Descriptor().revision == descriptor.revision);
     }
 
     TEST_CASE_METHOD(PreviewFixture, "Lag spike applies only with two reserved transitions on the authorized link", "[network][preview]") {

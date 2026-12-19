@@ -77,8 +77,9 @@ namespace {
             const auto *toolbar = Toolbar();
             REQUIRE(toolbar);
             float x = toolbar->DC.CursorStartPos.x;
-            for (const auto *key : {"trace", "connections", "replication", "rpc", "prediction", "interest", "divergence", "budget",
-                                    "rpc_log", "objects", "preview.clear", "preview.congested", "preview.blackout", "preview.lag_spike"}) {
+            for (const auto *key :
+                 {"trace", "connections", "replication", "rpc", "prediction", "interest", "divergence", "budget", "rpc_log", "objects",
+                  "preview.clear", "preview.congested", "preview.blackout", "preview.lag_spike", "preview.pause_traffic"}) {
                 if (target == "next_source" || target == key ||
                     (std::string_view{key}.starts_with("preview.") && !target.starts_with("preview.")))
                     break;
@@ -475,7 +476,10 @@ TEST_CASE("Preview chips submit only against the authorized live application sou
 
         bool Submit(Network::NetworkDiagnosticSource source, std::uint64_t stamp, Application::NetworkPreviewAction action) override {
             CHECK(source == status.source);
-            CHECK(action == (submissions == 0 ? Application::NetworkPreviewAction::Clear : Application::NetworkPreviewAction::LagSpike));
+            using enum Application::NetworkPreviewAction;
+            constexpr std::array expected{Clear, LagSpike, PauseTraffic};
+            REQUIRE(submissions < expected.size());
+            CHECK(action == expected[submissions]);
             status.pending = true;
             status.audit.records[0] = {stamp, action, Application::NetworkPreviewOutcome::Queued};
             status.audit.size = 1;
@@ -526,12 +530,16 @@ TEST_CASE("Preview chips submit only against the authorized live application sou
     harness.Click(pane, "preview.lag_spike");
     REQUIRE(preview.submissions == 2);
     preview.status.pending = false;
+    CHECK(harness.localization.Get("editor", "workspace.global_dock.network.preview.pause_traffic") == "Teslimatı 3 adım duraklat");
+    harness.Click(pane, "preview.pause_traffic");
+    REQUIRE(preview.submissions == 3);
+    preview.status.pending = false;
     REQUIRE(service.Begin(7, 9, true, Network::NetworkDiagnosticProvider::Deterministic));
     REQUIRE(service.Publish(service.Producer().Source()));
     harness.Draw(pane);
     harness.Draw(pane);
     harness.Click(pane, "preview.lag_spike");
-    CHECK(preview.submissions == 2);
+    CHECK(preview.submissions == 3);
     pane.Detach();
 }
 

@@ -1423,11 +1423,18 @@ default catalog or product launch path opts in.
 
 Use `net.debug_status` to obtain the exact process, session, scene, generation
 and revision. The command accepts those five positive Int64 arguments in that
-order, followed by `clear`, `congested`, `blackout` or `lag_spike`. For example,
+order, followed by `clear`, `congested`, `blackout`, `lag_spike` or `pause_traffic`. For example,
 `net.preview_link 7 3 12 4 91 congested` requests congestion for that publication
 alone. Only Editor and Development registries with developer permission and
 audit admission accept it. Successful submission means queued. The owner
 revalidates the grant and the publication before applying the preset.
+
+The **Pause delivery for 3 ticks** button and `pause_traffic` command stall
+delivery on the authorized preview link for three network ticks. Existing
+queue and impairment limits still apply to sends. At tick T+3 delivery resumes.
+The owner requires a running link, no pending schedule or checkpoints,
+two journal slots and enough time to resume before the end of the run.
+Replay uses the same stall and resume records.
 
 The **Trigger lag spike** button and `lag_spike` command add four latency
 ticks for sends during three consecutive network ticks. The owner journals

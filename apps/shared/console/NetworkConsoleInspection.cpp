@@ -116,7 +116,7 @@ namespace Horo::Application::Internal {
             std::thread::id owner_;
         };
 
-        constexpr std::array<std::string_view, 4> Actions{"clear", "congested", "blackout", "lag_spike"};
+        constexpr std::array<std::string_view, 5> Actions{"clear", "congested", "blackout", "lag_spike", "pause_traffic"};
         static_assert(Actions.size() == static_cast<std::size_t>(NetworkPreviewAction::Count));
 
         /** @brief Reject substituted owner, availability, audit or argument policies before binding any mutation. */

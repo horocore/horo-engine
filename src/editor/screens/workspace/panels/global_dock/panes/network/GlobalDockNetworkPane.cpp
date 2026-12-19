@@ -16,7 +16,8 @@
 
 namespace Horo::Editor {
     namespace {
-        constexpr std::array PreviewKeys{"preview.clear", "preview.congested", "preview.blackout", "preview.lag_spike"};
+        constexpr std::array PreviewKeys{"preview.clear", "preview.congested", "preview.blackout", "preview.lag_spike",
+                                         "preview.pause_traffic"};
         static_assert(PreviewKeys.size() == static_cast<std::size_t>(Application::NetworkPreviewAction::Count));
         constexpr std::array ViewKeys{"connections", "replication", "rpc",    "prediction", "interest",
                                       "trace",       "divergence",  "budget", "rpc_log",    "objects"};
