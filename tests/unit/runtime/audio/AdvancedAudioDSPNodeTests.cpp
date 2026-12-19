@@ -109,6 +109,35 @@ namespace Horo::Audio {
             }));
         }
 
+        TEST_CASE("A second channel cannot extend the first channel's delay tail", "[audio][dsp][advanced]") {
+            EffectFixture effect(FeedbackDelaySettings{3, -0.5F, 0.75F});
+            effect.input[0] = 1.0F;
+            effect.input[Frames + 60] = 1.0F;
+            REQUIRE(effect.Run(61) == 60);
+            REQUIRE(effect.output[60] == 0.75F * std::pow(-0.5F, 19));
+            effect.input.fill(0.0F);
+            REQUIRE(effect.Run(3) == 57);
+            REQUIRE(effect.output[Frames + 2] == 0.75F);
+            REQUIRE(effect.output[2] == 0.0F);
+        }
+
+        TEST_CASE("Filter history expires independently while the other channel remains excited", "[audio][dsp][advanced]") {
+            const std::array<AdvancedAudioDSPSettings, 2> settings{ParametricEQSettings{1'000, 1, 12}, PhaserSettings{1'000, 1'000}};
+            for (const auto &filter : settings) {
+                EffectFixture effect(filter);
+                const auto deadline = effect.node.Descriptor().tailFrames;
+                effect.input[0] = 1.0F;
+                std::fill_n(effect.input.data() + Frames, Frames, 1.0F);
+                REQUIRE(effect.Run(1) == deadline);
+                effect.input[0] = 0.0F;
+                for (std::uint32_t elapsed = 0; elapsed < deadline; elapsed += Frames)
+                    REQUIRE(effect.Run(std::min(Frames, deadline - elapsed)) == deadline);
+                REQUIRE(effect.Run(1) == deadline);
+                CHECK(effect.output[0] == 0.0F);
+                CHECK(effect.output[Frames] != 0.0F);
+            }
+        }
+
         TEST_CASE("Distortion soft clips extreme samples without state or latency", "[audio][dsp][advanced]") {
             EffectFixture effect(DistortionSettings{0.0F, 1.0F});
             REQUIRE(effect.node.Descriptor().memory.stateBytes == 0);
@@ -131,7 +160,7 @@ namespace Horo::Audio {
                 const bool chorus = kind == ModulatedDelayKind::Chorus;
                 const auto deadline = chorus ? 1'248U : 180U;
                 REQUIRE(effect.node.Descriptor().tailFrames == deadline);
-                REQUIRE(effect.node.Descriptor().memory.stateBytes == 2 * deadline * sizeof(double));
+                REQUIRE(effect.node.Descriptor().memory.stateBytes == 2 * (deadline * sizeof(double) + 2 * sizeof(std::uint32_t)));
                 const auto signal = [](double position) {
                     return position < 0.0 ? 0.0 : std::cos(position * 0.0625);
                 };

@@ -6,6 +6,7 @@
 
 #include "Horo/Audio/AudioDSPNode.h"
 
+#include <span>
 #include <variant>
 
 namespace Horo::Audio {
@@ -69,7 +70,7 @@ namespace Horo::Audio {
      * @brief Optional first-party effects preserving every admitted layout, with zero latency and scratch.
      *
      * Only the expander links channels, using the absolute frame peak. Tails count silent frames
-     * after the most recent nonzero input. EQ and phaser use nominal 120 dB decay per stage
+     * after the most recent nonzero input on each channel. EQ and phaser use nominal 120 dB decay per stage
      * at the slowest pole. Delay bounds repeats by the longest tap and 120 dB feedback decay.
      * Expander and distortion cannot emit tails. Modulation starts at zero sine phase, advances
      * through silence and restarts on explicit reset. Distortion operates at the input sample rate.
@@ -133,6 +134,11 @@ namespace Horo::Audio {
             double lower{}, upper{}, mix{}, coefficient{};
         };
 
+        struct ChannelTail final {
+            std::uint32_t remaining{};
+            std::uint32_t written{}; /**< Valid ring frames since reset or expiration. */
+        };
+
         /** @brief Normalize the peaking biquad and derive its pole decay bound. */
         bool Configure(ParametricEQSettings settings) noexcept;
         /** @brief Prepare the linked detector threshold and smoothing poles. */
@@ -147,26 +153,26 @@ namespace Horo::Audio {
         bool Configure(PhaserSettings settings) noexcept;
         /** @brief Admit the longest tap and its feedback lifetime. */
         bool ConfigureDelay(Delay delay) noexcept;
-        /** @brief Discard retained samples without restarting the oscillator. */
-        void ClearHistory() noexcept;
+
+        /** @brief Discard one channel's history in constant time regardless of delay length. */
+        void ClearHistory(std::size_t channel) noexcept;
         /** @brief Evaluate linked modulation once per frame. */
         void Modulate() noexcept;
         /** @brief Update linked dynamics once before processing any channel. */
         void UpdateGain(double peak) noexcept;
         /** @brief Interpolate one delay tap, suppressing unwritten history after reset. */
-        double ReadTap(const double *ring, std::uint32_t length, double frames) const noexcept;
+        double ReadTap(const double *ring, std::uint32_t length, std::uint32_t written, double frames) const noexcept;
         /** @brief Process one canonical sample using the prepared effect. */
         double Apply(double sample, std::size_t channel) noexcept;
-        /** @brief Update delay cursors and consume the silent-frame budget. */
-        void Advance(bool excited) noexcept;
+        /** @brief Consume the silent-frame budget independently for each channel. */
+        void Advance(std::size_t channel, bool excited) noexcept;
 
         AudioDSPNodeDescriptor m_Descriptor;
         std::variant<Biquad, Expander, Delay, Distortion, Phaser> m_Effect{Biquad{}};
         double *m_Storage{};
         std::uint32_t m_MaximumFrames{};
-        std::uint32_t m_Remaining{};
+        std::span<ChannelTail> m_Tails;
         std::uint32_t m_Cursor{};
-        bool m_Primed{};
         double m_Phase{};
         double m_PhaseStep{};
     };
