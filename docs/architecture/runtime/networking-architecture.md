@@ -1910,6 +1910,9 @@ files. The signing selection must match the frozen plan. Only the release
 verifier can authenticate a signature. After `VerifyReleaseCandidate`, pass
 its receipt and the same approved inputs to `VerifyNetworkServerArtifact`
 before promotion. It rechecks exact tree membership and content, including
-the verified envelope when present. This offline check requires no display,
+the verified envelope when present. Linux and macOS staging hosts also check
+that a Linux or macOS entry point is a regular file with at least one execute
+bit. Windows staging requires a separate target-mode check for POSIX packages.
+This offline check requires no display,
 project source or running server. It cannot establish process readiness,
 headless launch support or runtime dependency closure on the target OS.

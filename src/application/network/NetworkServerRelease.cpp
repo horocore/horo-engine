@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <exception>
+#include <filesystem>
 #include <nlohmann/json.hpp>
+#include <system_error>
 #include <utility>
 
 namespace Horo::Application {
@@ -16,6 +18,20 @@ namespace Horo::Application {
         template <typename T> Result<T> RejectServer() {
             return Result<T>::Failure(MakeError(Network::NetworkErrors::NetworkTargetManifestInvalid));
         }
+
+#if defined(__linux__) || defined(__APPLE__)
+        /** @brief The release digest covers file bytes. POSIX targets also require executable mode on the staged entry point. */
+        bool HasLauncherMode(DistributionPlatform platform, const std::filesystem::path &path) {
+            if (platform != DistributionPlatform::Linux && platform != DistributionPlatform::MacOS)
+                return true;
+            using std::filesystem::perms;
+            constexpr auto executable = perms::owner_exec | perms::group_exec | perms::others_exec;
+            std::error_code error;
+            const auto status = std::filesystem::symlink_status(path, error);
+            return !error && std::filesystem::is_regular_file(status) && status.permissions() != perms::unknown &&
+                   (status.permissions() & executable) != perms::none;
+        }
+#endif
 
         /** @brief Match the dedicated product to the preflight-selected artifacts and provider role. */
         bool ServerProfile(const NetworkServerReleaseInput &input) noexcept {
@@ -130,6 +146,10 @@ namespace Horo::Application {
         try {
             if (verified.RevalidateTree(expected.Value()).HasError())
                 return RejectServer<void>();
+#if defined(__linux__) || defined(__APPLE__)
+            if (!HasLauncherMode(expected.Value().Data().platform, verified.Root() / input.executable.path))
+                return RejectServer<void>();
+#endif
         } catch (const std::exception &) {
             return RejectServer<void>();
         }

@@ -250,10 +250,22 @@ namespace Horo::Application {
             REQUIRE(std::filesystem::create_directory(tree.root / "notices"));
             tree.Write(tree.root / "notices/runtime.txt", "note");
             tree.Write(tree.root / ReleaseManifestFilename, tree.manifest.CanonicalJson());
+#if defined(__linux__) || defined(__APPLE__)
+            const auto launcher = tree.root / input.executable.path;
+            using std::filesystem::perms;
+            std::filesystem::permissions(launcher, perms::owner_exec, std::filesystem::perm_options::add);
+#endif
             ArchiveCheck archive;
             const auto verified = tree.Verify(archive);
             REQUIRE(verified.HasValue());
             REQUIRE(VerifyNetworkServerArtifact(input, verified.Value()).HasValue());
+#if defined(__linux__) || defined(__APPLE__)
+            SECTION("launcher lost its executable mode after verification") {
+                std::filesystem::permissions(launcher, perms::owner_exec | perms::group_exec | perms::others_exec,
+                                             std::filesystem::perm_options::remove);
+                REQUIRE(verified.Value().RevalidateTree(tree.manifest).HasValue());
+            }
+#endif
             SECTION("scene declaration changed") {
                 input.scene.canonicalJson = R"({"entry":72})";
             }
