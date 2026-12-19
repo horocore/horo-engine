@@ -286,6 +286,20 @@ namespace Horo::XR {
             }
         }
 
+        TEST_CASE("XR projection views require a view source even for valid presentation poses", "[unit][xr][views]") {
+            PlanFixture fixture;
+            auto &pose = fixture.views[1].pose;
+            for (const auto kind : {XRSpaceKind::Action, XRSpaceKind::Stage, XRSpaceKind::World, XRSpaceKind::Local}) {
+                pose.source = Space(fixture.session, kind, 22);
+                REQUIRE(XRPoseSample::Create(pose, fixture.session, fixture.origin).HasValue());
+                RequireFailureIdentity(fixture.TryCreate(), XRErrors::CoordinateSpaceIncompatible);
+            }
+            pose.source = Space(fixture.session, XRSpaceKind::View, 22);
+            for (auto &view : std::span{fixture.views}.first(fixture.viewCount))
+                view.pose.target = Space(fixture.session, XRSpaceKind::Stage, 23);
+            REQUIRE(fixture.TryCreate().HasValue());
+        }
+
         TEST_CASE("XR external targets preserve typed format usage extent and color depth roles", "[unit][xr][targets]") {
             PlanFixture fixture;
             fixture.targets[2] = {.view = fixture.views[0].id,

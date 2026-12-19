@@ -99,6 +99,8 @@ namespace Horo::XR {
                 if (view.pose.purpose != XRPosePurpose::PresentationPrediction || view.pose.time.simulation.has_value() ||
                     view.pose.time.renderPrediction != descriptor.predictedDisplayTime)
                     return Reject<void>(XRErrors::TimeDomainIncompatible);
+                if (view.pose.source.kind != XRSpaceKind::View)
+                    return Reject<void>(XRErrors::CoordinateSpaceIncompatible);
             }
             return Result<void>::Success();
         }
