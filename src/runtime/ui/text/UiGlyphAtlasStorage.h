@@ -9,6 +9,7 @@
 #include "Horo/Runtime/Ui/UiGlyphAtlas.h"
 
 #include <algorithm>
+#include <bitset>
 #include <functional>
 #include <limits>
 #include <new>
@@ -50,9 +51,8 @@ namespace Horo::Runtime::Ui {
             UiGlyphAtlasGlyphKey key;
             UiGlyphAtlasPlacement placement;
             std::optional<UiFontFace> sourceFace;
-            UiGlyphAtlasFrameId lastPinnedFrame;
+            std::bitset<MaximumUiGlyphAtlasFramesInFlight> pinnedFrames;
             EntryState state{EntryState::Free};
-            std::uint32_t pinCount{};
             std::uint32_t uploadSlot{};
             std::uint64_t lastUsed{};
             std::uint32_t generation{};
@@ -199,7 +199,8 @@ namespace Horo::Runtime::Ui {
             std::optional<std::size_t> selected;
             for (std::size_t index = 0; index < entries.size(); ++index) {
                 const auto &entry = entries[index];
-                if ((entry.state != EntryState::Resident && entry.state != EntryState::Failed) || entry.fallback || entry.pinCount != 0)
+                if ((entry.state != EntryState::Resident && entry.state != EntryState::Failed) || entry.fallback ||
+                    entry.pinnedFrames.any())
                     continue;
                 if (!selected.has_value() || entry.lastUsed < entries[*selected].lastUsed ||
                     (entry.lastUsed == entries[*selected].lastUsed && index < *selected))
@@ -222,9 +223,8 @@ namespace Horo::Runtime::Ui {
             entry.key = {};
             entry.placement = {};
             entry.sourceFace.reset();
-            entry.lastPinnedFrame = {};
+            entry.pinnedFrames.reset();
             entry.state = EntryState::Free;
-            entry.pinCount = 0;
             entry.uploadSlot = 0;
             entry.lastUsed = 0;
             entry.fallback = false;
@@ -384,13 +384,12 @@ namespace Horo::Runtime::Ui {
         [[nodiscard]] Result<void> Pin(const std::size_t frameIndex, const std::size_t entryIndex) {
             auto &frame = frames[frameIndex];
             auto &entry = entries[entryIndex];
-            if (entry.lastPinnedFrame == frame.id)
+            if (entry.pinnedFrames[frameIndex])
                 return Result<void>::Success();
             if (frame.entries.size() >= descriptor.limits.maximumUsesPerFrame)
                 return UiGlyphAtlasStorageDetail::Failure(UiErrors::GlyphAtlasFrameCapacityExceeded);
             frame.entries.push_back(static_cast<std::uint32_t>(entryIndex));
-            entry.lastPinnedFrame = frame.id;
-            ++entry.pinCount;
+            entry.pinnedFrames[frameIndex] = true;
             entry.lastUsed = Touch();
             return Result<void>::Success();
         }
@@ -402,7 +401,7 @@ namespace Horo::Runtime::Ui {
                 return;
             auto &frame = frames[index.Value()];
             for (const auto entryIndex : frame.entries)
-                --entries[entryIndex].pinCount;
+                entries[entryIndex].pinnedFrames[index.Value()] = false;
             frame.entries.clear();
             frame.active = false;
             frame.sealed = false;

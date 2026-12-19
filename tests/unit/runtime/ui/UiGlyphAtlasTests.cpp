@@ -157,6 +157,35 @@ namespace Horo::Runtime::Ui {
             RequireError(atlas.State(failed.Value()), UiErrors::GlyphAtlasUploadStale);
         }
 
+        TEST_CASE("Interleaved frame lookups preserve pin capacity for a second glyph scale", "[runtime_ui][glyph_atlas][eviction]") {
+            auto atlas = MakeAtlas();
+            std::array<std::byte, 16> bytes{};
+            const auto glyph = Key(1);
+            auto scaled = glyph;
+            scaled.variant.scale = UiTextScale::Create(2 * UiTextLayoutScaleUnit).Value();
+            static_cast<void>(CompleteUpload(atlas, glyph, bytes, 1));
+            static_cast<void>(CompleteUpload(atlas, scaled, bytes, 2));
+
+            const auto first = atlas.BeginFrame().Value();
+            const auto second = atlas.BeginFrame().Value();
+            REQUIRE(atlas.Resolve(first, glyph).HasValue());
+            REQUIRE(atlas.Resolve(second, glyph).HasValue());
+            REQUIRE(atlas.Resolve(first, glyph).HasValue());
+            REQUIRE(atlas.Resolve(first, scaled).HasValue());
+            CHECK(atlas.Snapshot().pinnedEntries == 2);
+            REQUIRE(atlas.RetireFrame(first, UiGlyphAtlasFrameOutcome::Presented).HasValue());
+            CHECK(atlas.Evict({2}).Value().evictedEntries == 1);
+
+            const auto reused = atlas.BeginFrame().Value();
+            REQUIRE(reused.slot == first.slot);
+            REQUIRE(reused != first);
+            REQUIRE(atlas.Resolve(reused, glyph).HasValue());
+            REQUIRE(atlas.RetireFrame(second, UiGlyphAtlasFrameOutcome::Skipped).HasValue());
+            CHECK(atlas.Evict({1}).Value().evictedEntries == 0);
+            REQUIRE(atlas.RetireFrame(reused, UiGlyphAtlasFrameOutcome::Presented).HasValue());
+            CHECK(atlas.Evict({1}).Value().evictedEntries == 1);
+        }
+
         TEST_CASE("Recycling a failed glyph rejects stale discard after atlas entry reuse", "[runtime_ui][glyph_atlas][retry]") {
             auto atlas = MakeAtlas();
             std::array<std::byte, 16> bytes{};

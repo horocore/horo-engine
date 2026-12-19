@@ -337,7 +337,7 @@ namespace Horo::Runtime::Ui {
         for (const auto &entry : storage_->entries) {
             if (entry.state == Storage::EntryState::Resident)
                 ++report.residentEntries;
-            if (entry.pinCount != 0)
+            if (entry.pinnedFrames.any())
                 ++report.pinnedEntries;
         }
         return Result<UiGlyphAtlasEvictionReport>::Success(report);
@@ -366,7 +366,7 @@ namespace Horo::Runtime::Ui {
                 ++snapshot.residentEntries;
             else if (entry.state == Storage::EntryState::Pending)
                 ++snapshot.pendingEntries;
-            if (entry.pinCount != 0)
+            if (entry.pinnedFrames.any())
                 ++snapshot.pinnedEntries;
         }
         for (const auto &frame : storage_->frames)
