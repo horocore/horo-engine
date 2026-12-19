@@ -67,6 +67,45 @@ namespace Horo::Network {
         CHECK(first.pose.translation.x == 2.0F);
     }
 
+    TEST_CASE("Remote half-turn interpolation preserves the path across equivalent quaternion corrections", "[network][remote]") {
+        const auto scope = Scope();
+        for (const float sign : {1.0F, -1.0F}) {
+            auto buffer = RemotePresentationBuffer::Create(scope, Policy).Value();
+            auto first = Sample(100, 2);
+            first.pose.rotation = {0, 0, 0, sign};
+            REQUIRE(buffer.Observe(scope, first) == Admission::Accepted);
+            auto next = Sample(104, 10);
+            next.pose.rotation = {0, 0, 1, 0};
+            REQUIRE(buffer.Observe(scope, next) == Admission::Accepted);
+            const auto before = buffer.Present(scope, Clock(104));
+            REQUIRE(before.mode == Mode::Interpolated);
+            const auto direction = before.pose.value().rotation.Rotate({1, 0, 0});
+            CHECK(Math::NearlyEqual(direction, {0, 1, 0}));
+
+            ++next.publicationRevision;
+            next.pose.rotation = {0, 0, -1, 0};
+            REQUIRE(buffer.Observe(scope, next) == Admission::Corrected);
+            const auto corrected = buffer.Present(scope, Clock(104));
+            REQUIRE(corrected.mode == Mode::Interpolated);
+            CHECK(Math::NearlyEqual(corrected.pose.value().rotation.Rotate({1, 0, 0}), direction));
+            CHECK(buffer.Present(scope, Clock(102)).pose.value().rotation.w == sign);
+            CHECK(buffer.Present(scope, Clock(106)).pose.value().rotation.z == -1.0F);
+        }
+    }
+
+    TEST_CASE("Remote loss reports hold immediately after the exact extrapolation horizon", "[network][remote]") {
+        const auto scope = Scope();
+        auto buffer = RemotePresentationBuffer::Create(scope, Policy).Value();
+        REQUIRE(buffer.Observe(scope, Sample(10, 1)) == Admission::Accepted);
+        REQUIRE(buffer.Observe(scope, Sample(12, 5)) == Admission::Accepted);
+        const auto boundary = buffer.Present(scope, Clock(16));
+        CHECK(boundary.mode == Mode::Extrapolated);
+        CHECK(boundary.pose.value().translation.x == 9.0F);
+        const auto past = buffer.Present(scope, Clock(16), 0x1p-53F);
+        CHECK(past.mode == Mode::Held);
+        CHECK(past.pose.value().translation.x == boundary.pose.value().translation.x);
+    }
+
     TEST_CASE("Remote loss freezes at the extrapolation horizon and never bridges a large gap", "[network][remote]") {
         const auto scope = Scope();
         auto buffer = RemotePresentationBuffer::Create(scope, Policy).Value();

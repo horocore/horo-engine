@@ -1,8 +1,8 @@
 #include "Horo/Network/RemotePresentationBuffer.h"
 
 #include "Horo/Network/NetworkErrors.h"
+#include "NetworkPresentationInternal.h"
 
-#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -38,7 +38,8 @@ namespace Horo::Network {
             const auto position = Position(from.pose.translation, to.pose.translation, alpha);
             if (!position)
                 return {Mode::Held, from.pose};
-            const auto orientation = Math::Slerp(from.pose.rotation, to.pose.rotation, static_cast<float>(alpha));
+            const auto orientation = Math::Slerp(Detail::CanonicalForBlend(from.pose.rotation), Detail::CanonicalForBlend(to.pose.rotation),
+                                                 static_cast<float>(alpha));
             return {Mode::Interpolated, RemotePose{*position, orientation}};
         }
     }  // namespace
@@ -111,13 +112,16 @@ namespace Horo::Network {
         if (interval > policy_.maximumGapTicks)
             return {Mode::Held, last.pose};
 
-        const double age = static_cast<double>(tick - last.simulationTick) + fraction;
-        const double horizon = policy_.maximumExtrapolationTicks;
-        const double alpha = 1.0 + std::min(age, horizon) / static_cast<double>(interval);
+        const auto wholeTicks = tick - last.simulationTick;
+        const auto horizon = policy_.maximumExtrapolationTicks;
+        // A positive sub-tick fraction may round away when added to a whole-tick age.
+        const bool held = wholeTicks > horizon || (wholeTicks == horizon && fraction > 0.0F);
+        const double age = held ? horizon : static_cast<double>(wholeTicks) + fraction;
+        const double alpha = 1.0 + age / static_cast<double>(interval);
         const auto position = Position(previous.pose.translation, last.pose.translation, alpha);
         if (!position)
             return {Mode::Held, last.pose};
-        return {age > horizon ? Mode::Held : Mode::Extrapolated, RemotePose{*position, last.pose.rotation}};
+        return {held ? Mode::Held : Mode::Extrapolated, RemotePose{*position, last.pose.rotation}};
     }
 
     /** @copydoc RemotePresentationBuffer::Present */

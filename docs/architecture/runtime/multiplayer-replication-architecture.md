@@ -907,6 +907,14 @@ validation and uses an injected server-only progression commit capability. Predi
 and rollback of the same stable occurrence cannot emit a second logical mutation, and
 the listen-server client world gains no authority from process locality.
 
+### Presentation after replication
+
+The remote presentation buffer interpolates two committed poses on the delayed
+server timeline. Only the blend picks a consistent quaternion sign for half-turn
+ties. Replacing a sample with an equivalent rotation preserves the visual arc.
+The extrapolation limit includes the horizon itself. Even the smallest positive
+fraction beyond it reports a hold at the capped position.
+
 ## Interest Management
 
 `ReplicationScheduler` is the sole interest/priority/budget authority for an
