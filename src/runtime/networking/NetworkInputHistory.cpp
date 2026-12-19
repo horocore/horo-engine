@@ -396,6 +396,8 @@ namespace Horo::Network {
         position.retired = retired_;
         position.produced = produced_;
         position.ring_ = frames_;
+        position.role_ = *role_;
+        position.binding_ = grant_.binding;
         return Position::Success(std::move(position));
     }
 

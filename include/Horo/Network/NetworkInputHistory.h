@@ -88,15 +88,21 @@ namespace Horo::Network {
 
         /** @brief Compare live ring identities without exposing or retaining command storage.
          * @param other Another checked cursor.
-         * @return True only while both cursors refer to the same active allocation.
+         * @return True only on the owning thread while the same ring and its original role publication are live.
          */
         [[nodiscard]] bool SameActivation(const NetworkPredictionPosition &other) const noexcept {
-            return !ring_.expired() && !ring_.owner_before(other.ring_) && !other.ring_.owner_before(ring_);
+            if (ring_.expired() || ring_.owner_before(other.ring_) || other.ring_.owner_before(ring_))
+                return false;
+            // Each bound ring has one immutable role binding, even before its next operation observes revocation.
+            const auto role = role_.lock();
+            return role && role->IsCurrent(binding_);
         }
 
     private:
         friend class NetworkInputHistory;
         std::weak_ptr<Input::GameplayInputFrame[]> ring_;
+        std::weak_ptr<const ReplicationRoleState> role_;
+        ReplicationRoleBinding binding_;
     };
 
     /**

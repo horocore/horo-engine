@@ -38,6 +38,12 @@ ring. Staged and cancelled transfers leave it usable. This local guard
 does not send a new grant to remote peers. The host must still deliver
 the new projection and revoke old admissions on disconnect.
 
+Compare cached prediction positions on the role owner thread.
+`SameActivation` checks both the ring identity and the live role binding,
+including the interval between a committed transfer and the next ledger
+operation. Positions retain neither owner. Rebuild consumers embedding
+`NetworkPredictionPosition` after this layout change.
+
 Payloads travel inside the host's authenticated, schema-registered message lane.
 The host owns caller admission, direction, rate and byte budgets, scheduling and
 transport. A packet cannot establish a grant. Gameplay still validates the
