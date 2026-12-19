@@ -40,6 +40,7 @@ set_tests_properties(HoroReplicationDeclarationPublicHeaderConsumer PROPERTIES L
 add_executable(HoroNetworkTransportNullTests
         support/AllocationProbe.cpp
         unit/runtime/networking/NetworkTraceTests.cpp
+        unit/runtime/networking/NetworkLifetimeStressTests.cpp
         unit/runtime/networking/DeterministicTransportTests.cpp
         unit/runtime/networking/DeterministicTransportQualificationTests.cpp
 )
