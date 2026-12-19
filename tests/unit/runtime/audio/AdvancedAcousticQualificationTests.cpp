@@ -258,6 +258,32 @@ namespace {
         REQUIRE(lease.expired());
     }
 
+    /** @brief Let one query expire, verify the fade to dry audio and return its rejected late reply. */
+    AudioAcousticPathResult CheckTimeout(Doorway &scene, Playback &playback, AcousticReflectionRenderer &renderer,
+                                         AmbisonicDecoder &decoder, const std::weak_ptr<const void> &lease) {
+        const auto lost = scene.report.control.queries[0].query;
+        scene.Advance(false);
+        scene.Capture();
+        REQUIRE(scene.debug.deadlineMisses == 1);
+        REQUIRE(scene.debug.fallbackCount == 1);
+        REQUIRE(scene.report.control.timedOut[0] == lost.id);
+        REQUIRE(scene.geometry.Retire(scene.stamp));
+        REQUIRE(lease.expired());
+        playback.Ramp(scene.report.control.fallbacks[0].target, false);
+        for (unsigned block = 0; block < 3; ++block)
+            playback.Render(renderer, decoder);
+        renderer.Reset();
+        playback.Render(renderer, decoder);
+        REQUIRE(playback.previousLeft == Signal);
+        REQUIRE(playback.previousRight == Signal);
+        const auto delayed = scene.Response(lost, scene.lobby);
+        scene.Advance(false, {&delayed, 1});
+        REQUIRE(scene.report.results[0].status == Status::QueryStale);
+        REQUIRE(scene.report.results[0].arrivals.count == 0);
+        REQUIRE(scene.report.control.fallbackCount == 0);
+        return delayed;
+    }
+
     TEST_CASE("An admitted diffraction response fades to neutral and recovers after provider replacement",
               "[audio][acoustic][qualification]") {
         for (const auto quality : {AcousticReflectionQuality::Broadband, AcousticReflectionQuality::ThreeBand}) {
@@ -298,26 +324,7 @@ namespace {
             CHECK(playback.previousLeft == Catch::Approx(Signal * 0.25F + reflected * 0.75F));
             CHECK(playback.previousRight == Catch::Approx(Signal * 0.25F + reflected * 0.25F));
 
-            const auto lost = scene.report.control.queries[0].query;
-            scene.Advance(false);
-            scene.Capture();
-            REQUIRE(scene.debug.deadlineMisses == 1);
-            REQUIRE(scene.debug.fallbackCount == 1);
-            REQUIRE(scene.report.control.timedOut[0] == lost.id);
-            REQUIRE(scene.geometry.Retire(scene.stamp));
-            REQUIRE(lease.expired());
-            playback.Ramp(scene.report.control.fallbacks[0].target, false);
-            for (unsigned block = 0; block < 3; ++block)
-                playback.Render(renderer, decoder);
-            renderer.Reset();
-            playback.Render(renderer, decoder);
-            REQUIRE(playback.previousLeft == Signal);
-            REQUIRE(playback.previousRight == Signal);
-            const auto delayed = scene.Response(lost, scene.lobby);
-            scene.Advance(false, {&delayed, 1});
-            REQUIRE(scene.report.results[0].status == Status::QueryStale);
-            REQUIRE(scene.report.results[0].arrivals.count == 0);
-            REQUIRE(scene.report.control.fallbackCount == 0);
+            const auto delayed = CheckTimeout(scene, playback, renderer, decoder, lease);
             CheckRecovery(scene, playback, decoder, delayed, profile, renderer.Cost());
             MF::ShutDown(*playback.mixer, playback.output);
         }
