@@ -3,15 +3,22 @@
 #include <algorithm>
 
 namespace Horo::Network {
-    /** @copydoc InterestWriter::Visit */
-    bool InterestWriter::Visit() noexcept {
+    /** @copydoc InterestWriter::Active */
+    bool InterestWriter::Active() noexcept {
         if (status_ != InterestStatus::Complete)
             return false;
         if (cancel_.stop_requested())
             status_ = InterestStatus::Cancelled;
         else if (revoked_.stop_requested())
             status_ = InterestStatus::Revoked;
-        else if (remaining_ == 0)
+        return status_ == InterestStatus::Complete;
+    }
+
+    /** @copydoc InterestWriter::Visit */
+    bool InterestWriter::Visit() noexcept {
+        if (!Active())
+            return false;
+        if (remaining_ == 0)
             status_ = InterestStatus::WorkLimit;
         else {
             --remaining_;
@@ -24,7 +31,7 @@ namespace Horo::Network {
 
     /** @copydoc InterestWriter::Emit */
     bool InterestWriter::Emit(const NetworkObjectId object) noexcept {
-        if (status_ != InterestStatus::Complete)
+        if (!Active())
             return false;
         if (!visited_ || !object.IsValid() || object.Epoch() != authority_)
             status_ = InterestStatus::Invalid;
@@ -44,6 +51,8 @@ namespace Horo::Network {
                                                std::stop_token revoked) noexcept {
         if (sealed_ || !id || !cut.session.IsValid() || !cut.authority.IsValid() || !cut.recipient.IsValid() || !cut.generation)
             return InterestStatus::Invalid;
+        if (size_ && entries_.front().cut != cut)
+            return InterestStatus::Stale;
         if (revoked.stop_requested())
             return InterestStatus::Revoked;
         if (size_ == Capacity)
@@ -66,23 +75,26 @@ namespace Horo::Network {
             return {InterestStatus::Invalid, {}, {}};
         sealed_ = true;
         const auto entries = std::span(entries_).first(size_);
-        for (const auto &entry : entries) {
-            if (entry.cut != cut)
-                return {InterestStatus::Stale, {}, {}};
-            if (entry.revoked.stop_requested())
-                return {InterestStatus::Revoked, {}, {}};
-        }
-        if (cancel.stop_requested())
-            return {InterestStatus::Cancelled, {}, {}};
+        if (entries.front().cut != cut)
+            return {InterestStatus::Stale, {}, {}};
+        // A callback can revoke any registration, including one already visited.
+        const auto interrupted = [&] {
+            if (cancel.stop_requested())
+                return InterestStatus::Cancelled;
+            for (const auto &entry : entries)
+                if (entry.revoked.stop_requested())
+                    return InterestStatus::Revoked;
+            return InterestStatus::Complete;
+        };
         InterestWriter writer(cut.authority, cancel, scratch.first(candidates.value), visits.value);
         collecting_ = true;
         std::size_t attempted = 0;
         // Rotate the first charge so a saturated reservation does not always exclude the same provider.
         const auto first = cut.tick % size_;
         for (std::size_t offset = 0; offset < size_; ++offset) {
-            const auto &entry = entries[(first + offset) % size_];
-            if (entry.revoked.stop_requested())
+            if (interrupted() != InterestStatus::Complete)
                 break;
+            const auto &entry = entries[(first + offset) % size_];
             auto &cost = costs_[attempted++];
             cost = {entry.id};
             writer.cost_ = &cost;
@@ -95,24 +107,18 @@ namespace Horo::Network {
                 writer.status_ = InterestStatus::Failed;
                 break;
             }
-            if (cancel.stop_requested())
-                break;
         }
         collecting_ = false;
         const auto costs = std::span(costs_).first(attempted);
-        auto objects = scratch.first(writer.count_);
-        if (writer.status_ == InterestStatus::Complete && !cancel.stop_requested()) {
-            std::ranges::sort(objects);
-            objects = objects.first(std::ranges::unique(objects).begin() - objects.begin());
-        }
-        if (cancel.stop_requested())
-            return {InterestStatus::Cancelled, {}, costs};
-        // A later callback may have revoked an earlier registration.
-        for (const auto &entry : entries)
-            if (entry.revoked.stop_requested())
-                return {InterestStatus::Revoked, {}, costs};
+        if (const auto status = interrupted(); status != InterestStatus::Complete)
+            return {status, {}, costs};
         if (writer.status_ != InterestStatus::Complete)
             return {writer.status_, {}, costs};
+        auto objects = scratch.first(writer.count_);
+        std::ranges::sort(objects);
+        objects = objects.first(std::ranges::unique(objects).begin() - objects.begin());
+        if (const auto status = interrupted(); status != InterestStatus::Complete)
+            return {status, {}, costs};
         return {InterestStatus::Complete, objects, costs, cut};
     }
 }  // namespace Horo::Network

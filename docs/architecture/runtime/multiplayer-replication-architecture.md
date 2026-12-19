@@ -957,6 +957,11 @@ Interest is a read-only routing input. It cannot grant authority, mutate Scene,
 mark values dirty or change schema compatibility. Despawn and permission revocation
 use the reserved lifecycle class rather than ordinary relevance deferral.
 
+Register all providers against one immutable query cut. Cancellation between a
+visit and emission stops the write. Revoking any contributor invalidates the
+whole union, including completed contributions. The next provider is skipped and
+actual work remains charged.
+
 ### World reservations
 
 For a multi-peer authority, activate one `ReplicationWorldBudget` alongside

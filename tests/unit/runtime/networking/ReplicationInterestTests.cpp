@@ -25,6 +25,7 @@ namespace Horo::Network {
         class Projection final : public IInterestProjection {
         public:
             std::array<NetworkObjectId, 3> objects{};
+            std::stop_source *beforeEmit{};
             std::stop_source *cancel{};
             bool fail{};
 
@@ -34,6 +35,8 @@ namespace Horo::Network {
                         break;
                     if (!writer.Visit())
                         return false;
+                    if (beforeEmit)
+                        beforeEmit->request_stop();
                     if (object.Slot() <= query.tick && !writer.Emit(object))
                         return false;
                 }
@@ -93,6 +96,61 @@ namespace Horo::Network {
             CHECK(Run().status == InterestStatus::Stale);
         }
         CHECK(Run().objects.empty());
+    }
+
+    TEST_CASE_METHOD(InterestFixture, "A stale registration cannot invalidate the pinned provider cut", "[network][interest]") {
+        Projection projection;
+        projection.objects = {Object(1)};
+        REQUIRE(providers.Register(2, query, projection) == InterestStatus::Complete);
+        auto foreign = query;
+        ++foreign.tick;
+        CHECK(providers.Register(1, foreign, projection) == InterestStatus::Stale);
+        const auto result = Run();
+        REQUIRE(result.status == InterestStatus::Complete);
+        REQUIRE(result.costs.size() == 1);
+        CHECK(result.costs.front().provider == 2);
+        REQUIRE(result.objects.size() == 1);
+        CHECK(result.objects.front() == Object(1));
+    }
+
+    TEST_CASE_METHOD(InterestFixture, "Stopping between visit and emission charges only the visit", "[network][interest]") {
+        Projection projection;
+        projection.objects = {Object(1)};
+        std::stop_source lifetime;
+        REQUIRE(providers.Register(1, query, projection, lifetime.get_token()) == InterestStatus::Complete);
+        SECTION("owner cancellation") {
+            projection.beforeEmit = &cancellation;
+        }
+        SECTION("provider revocation") {
+            projection.beforeEmit = &lifetime;
+        }
+        const auto result = Run();
+        CHECK(result.status == (cancellation.stop_requested() ? InterestStatus::Cancelled : InterestStatus::Revoked));
+        CHECK(result.objects.empty());
+        REQUIRE(result.costs.size() == 1);
+        CHECK(result.costs.front().visits == 1);
+        CHECK(result.costs.front().candidates == 0);
+    }
+
+    TEST_CASE_METHOD(InterestFixture, "Revocation ends collection before the next provider is attempted", "[network][interest]") {
+        query.tick = 12;
+        Projection first, second, third;
+        first.objects = {Object(1)};
+        second.objects = {Object(2)};
+        std::stop_source lifetime;
+        std::stop_source unexpectedCall;
+        second.cancel = &lifetime;
+        third.cancel = &unexpectedCall;
+        REQUIRE(providers.Register(1, query, first, lifetime.get_token()) == InterestStatus::Complete);
+        REQUIRE(providers.Register(2, query, second) == InterestStatus::Complete);
+        REQUIRE(providers.Register(3, query, third) == InterestStatus::Complete);
+        const auto result = Run();
+        CHECK(result.status == InterestStatus::Revoked);
+        CHECK(result.objects.empty());
+        CHECK_FALSE(unexpectedCall.stop_requested());
+        REQUIRE(result.costs.size() == 2);
+        CHECK(result.costs[0].candidates == 1);
+        CHECK(result.costs[1].candidates == 1);
     }
 
     TEST_CASE_METHOD(InterestFixture, "A moving boundary uses the pinned tick and rotates saturated work", "[network][interest]") {
