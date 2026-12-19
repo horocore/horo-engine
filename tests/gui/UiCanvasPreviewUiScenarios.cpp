@@ -197,11 +197,8 @@ namespace {
         CancelOnResize(ui, fixture);
         if (ui.IsError())
             return;
-        if (!RevealToolbar(ui, fixture))
+        if (!ClickToolbar(ui, "//**/" + fixture.localization.Get("editor", "workspace.documents.save")))
             return;
-        const auto &save = fixture.localization.Get("editor", "workspace.documents.save");
-        ui.ItemClick(("//**/" + save).c_str());
-        ui.Yield(2);
         IM_CHECK(!fixture.Source().dirty);
         const auto bytes = fixture.SavedBytes();
         Click(ui, fixture, "reload");
