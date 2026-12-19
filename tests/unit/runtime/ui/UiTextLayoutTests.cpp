@@ -185,6 +185,31 @@ namespace Horo::Runtime::Ui {
             RequireError(engine.Layout(request), UiErrors::TextLayoutEllipsisInvalid);
         }
 
+        TEST_CASE("A narrow ellipsis never emits part of a shaped cluster", "[runtime_ui][text_layout][overflow]") {
+            ShapedText text;
+            TwoClusterText marks;
+            const std::array<UiTextShapedCluster, 1> combined{{{0, 2, 0, 2, {128, 0}, UiTextBreakOpportunity::None}}};
+            auto ellipsis = marks.View();
+            ellipsis.clusters = combined;
+            auto engine = MakeEngine();
+            auto request = Request(text, 64);
+            request.options.wrap = UiTextWrapMode::NoWrap;
+            request.options.overflow = UiTextOverflowMode::Ellipsis;
+            request.ellipsis = ellipsis;
+            const auto narrow = engine.Layout(request);
+            REQUIRE(narrow.HasValue());
+            CHECK(narrow.Value().Overflow().truncated);
+            CHECK(narrow.Value().Glyphs().empty());
+            CHECK_FALSE(narrow.Value().Lines().front().ellipsis);
+            request.assignedContent.extent.width = 128;
+            request.constraints = {{0, 0}, {128, 256}};
+            const auto exact = engine.Layout(request);
+            REQUIRE(exact.HasValue());
+            REQUIRE(exact.Value().Glyphs().size() == 2);
+            CHECK(exact.Value().Lines().front().ellipsis);
+            CHECK(exact.Value().Glyphs().back().glyph == 22);
+        }
+
         TEST_CASE("RTL ellipsis occupies the visual trailing edge with explicit flow alignment", "[runtime_ui][text_layout][overflow]") {
             ShapedText text;
             EllipsisText ellipsis;

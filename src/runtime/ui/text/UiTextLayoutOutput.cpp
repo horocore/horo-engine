@@ -203,20 +203,18 @@ namespace Horo::Runtime::Ui {
     Result<std::uint32_t> UiTextLayoutEngine::Storage::CountEllipsisGlyphs(const UiTextLayoutRequest &request, const std::int64_t available,
                                                                            std::int64_t &usedWidth) const {
         const auto &ellipsis = *request.ellipsis;
-        std::uint32_t clusterGlyphs{};
-        for (const auto &cluster : ellipsis.clusters)
-            clusterGlyphs += cluster.glyphCount;
-
+        // Treat each shaped ellipsis cluster atomically, including attached marks.
         std::uint32_t glyphCount{};
-        for (std::uint32_t glyph = 0; glyph < ellipsis.glyphs.size() && glyph < clusterGlyphs; ++glyph) {
-            const auto advance = UiTextLayoutInternal::ScaleValue(ellipsis.glyphs[glyph].advance.x, request.options.scale);
+        for (const auto &cluster : ellipsis.clusters) {
+            if (cluster.glyphCount == 0)
+                continue;
+            const auto advance = UiTextLayoutInternal::ScaleValue(cluster.advance.x, request.options.scale);
             if (advance.HasError())
                 return Result<std::uint32_t>::Failure(advance.ErrorValue());
-            const bool fits = usedWidth == 0 ? advance.Value() <= available : usedWidth + advance.Value() <= available;
-            if (!fits)
+            if (usedWidth + advance.Value() > available)
                 break;
             usedWidth += advance.Value();
-            ++glyphCount;
+            glyphCount += cluster.glyphCount;
         }
         return Result<std::uint32_t>::Success(glyphCount);
     }
@@ -224,21 +222,33 @@ namespace Horo::Runtime::Ui {
     Result<void> UiTextLayoutEngine::Storage::AppendEllipsisGlyphs(const UiTextLayoutRequest &request, UiTextLayoutResult::Storage &slot,
                                                                    const std::uint32_t glyphCount, const std::uint32_t lineIndex,
                                                                    const UiLogicalPoint lineOrigin, std::int64_t &cursor) {
-        for (std::uint32_t glyphOffset = 0; glyphOffset < glyphCount; ++glyphOffset) {
-            const auto &glyph = request.ellipsis->glyphs[glyphOffset];
-            const auto geometry = UiTextLayoutInternal::PrepareGlyphGeometry(glyph, request.options.scale, lineOrigin, cursor);
-            if (geometry.HasError())
-                return Result<void>::Failure(geometry.ErrorValue());
-            const UiTextLayoutInternal::GlyphAppend placement{ellipsisFaces[glyphOffset],
-                                                              glyph.glyph,
-                                                              NoUiTextLayoutCluster,
-                                                              geometry.Value().origin,
-                                                              geometry.Value().advance,
-                                                              lineIndex,
-                                                              true};
-            if (const auto appended = AppendGlyph(slot, placement); appended.HasError())
-                return appended;
-            cursor += geometry.Value().advance.x;
+        for (const auto &cluster : request.ellipsis->clusters) {
+            if (cluster.glyphCount == 0)
+                continue;
+            if (cluster.firstGlyph >= glyphCount)
+                break;
+            const auto advance = UiTextLayoutInternal::ScaleValue(cluster.advance.x, request.options.scale);
+            if (advance.HasError())
+                return Result<void>::Failure(advance.ErrorValue());
+            auto glyphCursor = cursor;
+            for (std::uint32_t index = 0; index < cluster.glyphCount; ++index) {
+                const auto glyphOffset = cluster.firstGlyph + index;
+                const auto &glyph = request.ellipsis->glyphs[glyphOffset];
+                const auto geometry = UiTextLayoutInternal::PrepareGlyphGeometry(glyph, request.options.scale, lineOrigin, glyphCursor);
+                if (geometry.HasError())
+                    return Result<void>::Failure(geometry.ErrorValue());
+                const UiTextLayoutInternal::GlyphAppend placement{ellipsisFaces[glyphOffset],
+                                                                  glyph.glyph,
+                                                                  NoUiTextLayoutCluster,
+                                                                  geometry.Value().origin,
+                                                                  geometry.Value().advance,
+                                                                  lineIndex,
+                                                                  true};
+                if (const auto appended = AppendGlyph(slot, placement); appended.HasError())
+                    return appended;
+                glyphCursor += geometry.Value().advance.x;
+            }
+            cursor += advance.Value();
         }
         return Result<void>::Success();
     }
@@ -264,7 +274,7 @@ namespace Horo::Runtime::Ui {
              placement.baseline,
              static_cast<std::int32_t>(std::min<std::int64_t>(placement.lineAdvance, std::numeric_limits<std::int32_t>::max())),
              linePlans[context.lineIndex].hardBreak,
-             window.ellipsis});
+             window.ellipsisGlyphCount != 0});
         return Result<void>::Success();
     }
 
