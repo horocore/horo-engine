@@ -279,3 +279,37 @@ TEST_CASE("Skipped acoustic ticks cannot deepen a stale ramp or leak pending env
     REQUIRE(fresh.Seal() == Automation::Ok);
     CHECK(fresh.ApplyBatch(retained) == Automation::StaleClock);
 }
+
+TEST_CASE("Occlusion recovers during the release ramp without replaying the old material hit", "[audio][environment][qualification]") {
+    Scene scene;
+    scene.Enter();
+    const auto expired = scene.report.queries.front().query.id;
+    scene.doorway.available = false;
+    REQUIRE(scene.rays.QueryPhysics(scene.doorway) == Acoustic::ProviderUnavailable);
+    scene.Tick(3);
+    REQUIRE(scene.report.timedOutCount == 1);
+    CHECK(scene.report.timedOut.front() == expired);
+    const auto releasing = scene.rays.Current(source, listener);
+    REQUIRE(releasing);
+    CHECK_FALSE(releasing->hit.material);
+    CHECK(releasing->remainingUpdates == 1);
+    scene.Stage(3, 0);
+    scene.Render();
+    scene.Check(0.20F, 15862.5F, 0.875F);
+
+    scene.doorway.available = true;
+    REQUIRE(scene.rays.QueryPhysics(scene.doorway) == Acoustic::Ok);
+    REQUIRE(scene.doorway.last != expired);
+    scene.Tick(4, false);
+    const auto restored = scene.rays.Current(source, listener);
+    REQUIRE(restored);
+    CHECK(restored->reason == Acoustic::Ok);
+    CHECK(restored->hit.query == scene.doorway.last);
+    CHECK(restored->hit.material == wall);
+    CHECK(restored->gain == 0.6875F);
+    scene.Stage(4, 2);
+    scene.Render();
+    scene.Check(0.35F, 12656.25F, 0.78125F);
+    scene.Render();
+    scene.Check(0.5F, 9450, 0.6875F);
+}
