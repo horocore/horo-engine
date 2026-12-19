@@ -593,6 +593,28 @@ namespace Horo::Runtime::Ui {
             CHECK(fixture.observer.defaults == (interrupted == UiGestureKind::Press ? 0 : 1));
         }
 
+        TEST_CASE("Screen double taps require the same modality and button", "[runtime_ui][pointer][terminal]") {
+            PointerFixture fixture;
+            const auto click = [&](UiPointerModality modality, UiPointerButton button, std::uint64_t time) {
+                const auto pointer = UiPointerId::Create(1).Value();
+                const std::array samples{UiPointerSample{pointer, UiPointerEdge::Press, modality, button, 10, 10},
+                                         UiPointerSample{pointer, UiPointerEdge::Release, modality, button, 10, 10}};
+                REQUIRE(fixture.interaction
+                            ->Pump({fixture.tree, fixture.hit, fixture.presented, fixture.captures, fixture.dispatcher, fixture.observer},
+                                   fixture.canvas, samples, time, fixture.sequence)
+                            .HasValue());
+            };
+            const auto modality = GENERATE(UiPointerModality::Mouse, UiPointerModality::Pen, UiPointerModality::Touch);
+            const auto button = modality == UiPointerModality::Mouse ? UiPointerButton::Secondary : UiPointerButton::Primary;
+            click(UiPointerModality::Mouse, UiPointerButton::Primary, 1);
+            click(modality, button, 2);
+            CHECK(fixture.observer.Count(UiGestureKind::Tap) == 2);
+            CHECK(fixture.observer.Count(UiGestureKind::DoubleTap) == 0);
+            click(modality, button, 3);
+            CHECK(fixture.observer.Count(UiGestureKind::DoubleTap) == 1);
+            CHECK(fixture.captures.IsDrained());
+        }
+
         TEST_CASE("Prevented taps do not seed a double tap and release is not cancellation", "[runtime_ui][pointer][terminal]") {
             PointerFixture fixture;
             fixture.observer.prevented = UiGestureKind::Tap;
