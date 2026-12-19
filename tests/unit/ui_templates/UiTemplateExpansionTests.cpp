@@ -116,6 +116,21 @@ namespace Horo::UiTemplates {
         CHECK(second.Value().elements[3].references.front().element == second.Value().elements[2].id);
     }
 
+    TEST_CASE("Composition admits core controls but cannot invent reserved runtime kinds", "[runtime_ui][template][headless]") {
+        auto schemas = Schemas();
+        auto source = Source();
+        const auto button = Assets::AssetTypeId::Parse("horo.ui.button").Value();
+        schemas.elementTypes.push_back(button);
+        source.elements.back().type = button;
+        REQUIRE(UiTemplateCatalog::Create({source}, schemas, {}).HasValue());
+        const auto custom = Assets::AssetTypeId::Parse("horo.ui.native_button").Value();
+        schemas.elementTypes.push_back(custom);
+        source.elements.back().type = custom;
+        const auto rejected = UiTemplateCatalog::Create({source}, schemas, {});
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == UiErrors::TemplateGraphInvalid.code.Value());
+    }
+
     TEST_CASE("Template slot admission checks all declared root kinds even when empty", "[runtime_ui][template][headless]") {
         auto source = Source();
         source.slots.push_back(Slot());

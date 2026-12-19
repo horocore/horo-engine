@@ -1,5 +1,6 @@
 #include "Horo/UiTemplates/UiTemplateCatalog.h"
 
+#include "Horo/Runtime/Ui/UiElementCatalog.h"
 #include "Horo/UiTemplates/UiTemplateErrors.h"
 #include "UiTemplateBudget.h"
 #include "UiTemplateParameterValidation.h"
@@ -66,6 +67,8 @@ namespace Horo::UiTemplates {
             for (const auto &type : schemas.elementTypes) {
                 if (type.Value().empty())
                     return Invalid("Template element schema identities are invalid or duplicated.");
+                if (type.Value().starts_with("horo.ui.") && !Runtime::Ui::UiElementCatalog::Find(type.Value()))
+                    return Invalid("Template schema cannot extend the reserved core element namespace.");
                 if (!types.insert(type).second)
                     return Invalid("Template element schema identities are invalid or duplicated.");
             }
