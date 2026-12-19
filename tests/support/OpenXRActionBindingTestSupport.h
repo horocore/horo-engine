@@ -28,6 +28,7 @@ namespace Horo::Tests::OpenXRAction {
         unsigned liveSets{};
         unsigned liveActions{};
         unsigned suggestions{};
+        std::string_view firstScalarLabel{"Select"};
         std::optional<std::string_view> secondScalarLabel;
         unsigned attaches{};
         unsigned syncs{};
@@ -172,7 +173,7 @@ namespace Horo::Tests::OpenXRAction {
             } else if (!gaze) {
                 REQUIRE(info->actionType == active->sample.expectedType);
                 const bool second = std::string_view{info->actionName} == "horo_action_1";
-                const auto expected = second ? active->secondScalarLabel.value_or("Select") : "Select";
+                const auto expected = second ? active->secondScalarLabel.value_or("Select") : active->firstScalarLabel;
                 REQUIRE(std::string_view{info->localizedActionName} == expected);
             }
             active->actionNames.emplace_back(info->actionName);

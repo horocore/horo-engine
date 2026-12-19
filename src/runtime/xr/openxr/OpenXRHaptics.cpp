@@ -43,8 +43,7 @@ namespace Horo::XR::OpenXRInternal {
         for (std::size_t index = 0; index < request.hapticPaths.size(); ++index) {
             const auto &path = request.hapticPaths[index];
             const auto hand = HapticHand(path.role);
-            if (!hand || path.path != HapticPaths[*hand] || path.label.empty() || path.label.size() >= XR_MAX_LOCALIZED_ACTION_NAME_SIZE ||
-                path.label.find('\0') != std::string_view::npos ||
+            if (!hand || path.path != HapticPaths[*hand] || !ValidNativeActionLabel(path.label, XR_MAX_LOCALIZED_ACTION_NAME_SIZE) ||
                 std::ranges::find(request.profiles, path.profile, &NativeInteractionProfilePath::profile) == request.profiles.end() ||
                 std::ranges::find(request.schema.actions, path.set, &XRActionDeclaration::set) == request.schema.actions.end())
                 return Count::Failure(MakeError(XRErrors::OperationInvalid, "Invalid registered OpenXR vibration route."));

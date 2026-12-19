@@ -1,5 +1,7 @@
 #include "host/OpenXRActionBindings.h"
 
+#include "Horo/Foundation/Utf8.h"
+
 #include <algorithm>
 #include <bit>
 #include <format>
@@ -13,6 +15,11 @@ namespace Horo::XR::OpenXRInternal {
                                                         .remediationHint = {},
                                                         .retryable = true,
                                                         .deprecatedBy = std::nullopt};
+
+    /** @copydoc ValidNativeActionLabel */
+    bool ValidNativeActionLabel(const std::string_view label, const std::size_t capacity) noexcept {
+        return !label.empty() && label.size() < capacity && label.find('\0') == std::string_view::npos && IsValidUtf8ScalarSequence(label);
+    }
 
     namespace {
         /** @brief Preserves phase and native evidence while translating to Horo-owned error categories. */
@@ -60,8 +67,7 @@ namespace Horo::XR::OpenXRInternal {
                     MakeError(XRErrors::OperationInvalid, "Provide one localized native label for every action and set."));
             for (std::size_t index = 0; index < labels.sets.size(); ++index) {
                 const auto &label = labels.sets[index];
-                if (label.label.empty() || label.label.size() >= XR_MAX_LOCALIZED_ACTION_SET_NAME_SIZE ||
-                    label.label.find('\0') != std::string_view::npos ||
+                if (!ValidNativeActionLabel(label.label, XR_MAX_LOCALIZED_ACTION_SET_NAME_SIZE) ||
                     std::ranges::find(schema.actions, label.set, &XRActionDeclaration::set) == schema.actions.end() ||
                     std::ranges::any_of(labels.sets.first(index), [&](const auto &previous) {
                     return previous.set == label.set || previous.label == label.label;
@@ -72,8 +78,7 @@ namespace Horo::XR::OpenXRInternal {
             for (std::size_t index = 0; index < labels.actions.size(); ++index) {
                 const auto &label = labels.actions[index];
                 const auto action = std::ranges::find(schema.actions, label.action, &XRActionDeclaration::action);
-                if (action == schema.actions.end() || label.label.empty() || label.label.size() >= XR_MAX_LOCALIZED_ACTION_NAME_SIZE ||
-                    label.label.find('\0') != std::string_view::npos ||
+                if (action == schema.actions.end() || !ValidNativeActionLabel(label.label, XR_MAX_LOCALIZED_ACTION_NAME_SIZE) ||
                     std::ranges::find(labels.sets, action->set, &NativeActionSetLabel::set) == labels.sets.end())
                     return Result<void>::Failure(
                         MakeError(XRErrors::OperationInvalid,

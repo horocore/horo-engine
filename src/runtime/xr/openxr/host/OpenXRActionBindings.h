@@ -32,6 +32,9 @@ namespace Horo::XR::OpenXRInternal {
         std::string_view path;
     };
 
+    /** @brief Checks localized UTF-8 against a native field's byte capacity, including its terminating NUL. */
+    [[nodiscard]] bool ValidNativeActionLabel(std::string_view label, std::size_t capacity) noexcept;
+
     /** @brief Host-localized native binding-editor label, separate from canonical action identity. */
     struct NativeActionLabel final {
         Input::ActionId action;
