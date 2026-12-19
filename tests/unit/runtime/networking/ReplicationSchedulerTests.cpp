@@ -329,6 +329,50 @@ namespace Horo::Network {
         CHECK(window.Select(project, cut, limits, items).HasError());
     }
 
+    TEST_CASE_METHOD(SchedulingFixture, "Repeated reservations cannot conceal an overdue local handoff", "[network][schedule][window]") {
+        input.profile.maxEligibleStarvationTicks.value = 2;
+        const auto project = NetworkProjectSettings::Create(input).Value();
+        ReplicationUpdateWindow window;
+        std::array items{Item(1), Item(2)};
+        const auto role = ReplicationRoleRevision::Create(1).Value();
+        std::array watches{ReplicationUpdateActivity{items[0].object, role, 1, 1, {2}},
+                           ReplicationUpdateActivity{items[1].object, role, 1, 1, {2}}};
+        std::span<ReplicationUpdateActivity> activity;
+        SECTION("per-tick updates") {}
+        SECTION("watched revisions") {
+            activity = watches;
+        }
+        const auto select = [&](std::uint64_t tick) {
+            cut.tick = tick;
+            for (auto &watch : activity) {
+                watch.committedTick = tick;
+                watch.publicationRevision = tick;
+            }
+            return window.Select(project, cut, limits, items, {}, activity);
+        };
+        for (auto tick = 1u; tick <= 3; ++tick) {
+            REQUIRE(select(tick).Value().size() == 2);
+            CHECK(window.LastReport().overdueHandoffs == 0);
+            CHECK(window.LastReport().Recovery() == ReplicationRecovery::None);
+            if (tick == 1)
+                REQUIRE(window.Confirm(tick, items.front().object));
+        }
+        REQUIRE(select(4).Value().size() == 2);
+        CHECK(window.LastReport().schedule.missedDeadlines == 0);
+        CHECK(window.LastReport().overdueHandoffs == 1);
+        CHECK(window.LastReport().oldestUnconfirmed == items.back().object);
+        CHECK(window.LastReport().Recovery() == ReplicationRecovery::Resync);
+        REQUIRE(select(5).Value().size() == 2);
+        CHECK(window.LastReport().overdueHandoffs == 2);
+        CHECK(window.LastReport().oldestUnconfirmed == items.back().object);
+        REQUIRE(window.Confirm(5, items.front().object));
+        window.Revoke(items.back().object);
+        REQUIRE(select(6).Value().size() == 2);
+        CHECK(window.LastReport().overdueHandoffs == 0);
+        CHECK_FALSE(window.LastReport().oldestUnconfirmed.IsValid());
+        CHECK(window.LastReport().Recovery() == ReplicationRecovery::None);
+    }
+
     TEST_CASE_METHOD(SchedulingFixture, "A partially published update preserves unsent age and ignores stale handoffs",
                      "[network][schedule][window]") {
         const auto project = NetworkProjectSettings::Create(input).Value();

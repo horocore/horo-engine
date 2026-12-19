@@ -344,6 +344,19 @@ namespace Horo::Network {
             pending_.erase(row);
     }
 
+    /** @copydoc ReplicationUpdateWindow::Pending::ObserveHandoff */
+    void ReplicationUpdateWindow::Pending::ObserveHandoff(ReplicationUpdateReport &report, std::uint32_t deadline,
+                                                          std::uint64_t &oldestSince) const noexcept {
+        // A selection on the deadline can still succeed. The next cut closes its confirmation window.
+        if (!selected || report.cut.tick - since <= deadline)
+            return;
+        ++report.overdueHandoffs;
+        if (!oldestSince || since < oldestSince) {
+            oldestSince = since;
+            report.oldestUnconfirmed = object;
+        }
+    }
+
     /** @copydoc ReplicationUpdateWindow::Pending::Advance */
     bool ReplicationUpdateWindow::Pending::Advance(const ReplicationUpdateActivity &activity, ReplicationUpdateReport &report) noexcept {
         selected = false;
@@ -402,12 +415,14 @@ namespace Horo::Network {
                 next.reserve(eligible.size());
             std::vector<ReplicationCandidate> rows;
             std::vector<std::size_t> selected;
+            std::uint64_t oldestSince{};
             auto prior = pending_.begin();
             for (std::size_t i{}; i < eligible.size(); ++i) {
                 const auto &row = eligible[i];
                 while (prior != pending_.end() && prior->object < row.object)
                     ++prior;
                 auto pending = prior != pending_.end() && prior->object == row.object ? *prior : Pending{row.object};
+                pending.ObserveHandoff(report, settings.Profile().maxEligibleStarvationTicks.value, oldestSince);
                 if (!activity.empty()) {
                     if (!pending.Advance(activity[i], report))
                         return Selection::Failure(MakeError(NetworkErrors::ReplicationWorldStale));

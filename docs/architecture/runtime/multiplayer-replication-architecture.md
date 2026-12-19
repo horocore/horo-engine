@@ -1109,6 +1109,16 @@ oldest deferred occurrence per cut enters the debugger's 32-entry schedule
 history, even when no object fits the current token balance. An obsolete
 debugger source cannot redirect observations to a replacement session.
 
+A reservation can also expire without a local handoff. On the next
+accepted cut, `overdueHandoffs` counts continuing objects whose previous
+selection remains unconfirmed past the starvation limit. The report
+identifies the oldest such occurrence, breaking ties by canonical slot.
+Read `ReplicationUpdateReport::Recovery()` for the combined response.
+It requests resynchronization even if every new reservation fits. The
+scheduler's own counters continue to describe only the current budget.
+The host owns recovery and must confirm accepted sends before advancing
+the cut. A local handoff makes no claim about delivery to the peer.
+
 For replaceable full updates, the current authority may return one
 `ReplicationUpdateActivity` per object on each resolution. Each row pins
 the current role, exact committed tick and a positive semantic revision.

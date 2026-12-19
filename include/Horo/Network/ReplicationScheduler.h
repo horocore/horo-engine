@@ -176,10 +176,19 @@ namespace Horo::Network {
     struct ReplicationUpdateReport final {
         InterestQuery cut;
         ReplicationSchedule schedule;
-        std::uint32_t quiet{};           /**< Unchanged records omitted from this scheduling cut. */
-        std::uint32_t woken{};           /**< Newly eligible dirty records after a prior handoff. */
-        std::uint32_t refreshes{};       /**< Unchanged records becoming eligible again without remote confirmation. */
-        std::uint32_t intervalChanges{}; /**< Changes to the refresh interval on a continuous watch. */
+        std::uint32_t quiet{};               /**< Unchanged records omitted from this scheduling cut. */
+        std::uint32_t woken{};               /**< Newly eligible dirty records after a prior handoff. */
+        std::uint32_t refreshes{};           /**< Unchanged records becoming eligible again without remote confirmation. */
+        std::uint32_t intervalChanges{};     /**< Changes to the refresh interval on a continuous watch. */
+        std::uint32_t overdueHandoffs{};     /**< Still eligible past the deadline without confirmation of the preceding selection. */
+        NetworkObjectId oldestUnconfirmed{}; /**< Oldest such occurrence, or invalid when all handoffs are current. */
+
+        /** @brief Include overdue local handoffs in the recovery policy. @return Required response for the full-state lane. */
+        [[nodiscard]] ReplicationRecovery Recovery() const noexcept {
+            if (overdueHandoffs && schedule.recovery < ReplicationRecovery::Resync)
+                return ReplicationRecovery::Resync;
+            return schedule.recovery;
+        }
     };
 
     /** @brief Optional owner-thread observation of one oldest deferral per admitted cut. */
@@ -208,7 +217,8 @@ namespace Horo::Network {
                                                               const ReplicationUpdateProbe &probe = {},
                                                               std::span<const ReplicationUpdateActivity> activity = {});
 
-        /** @brief Scheduling reservations only. @return Last accepted cut or a zero tick before first admission. */
+        /** @brief Scheduling reservations and outstanding local handoffs. @return Last accepted cut or a zero tick before first admission.
+         */
         [[nodiscard]] ReplicationUpdateReport LastReport() const noexcept {
             return report_;
         }
@@ -237,6 +247,9 @@ namespace Horo::Network {
             std::uint64_t revision{};
             NetworkTickCount interval{};
             bool selected{};
+
+            /** @brief Count prior reservations still awaiting local acceptance beyond the service deadline. */
+            void ObserveHandoff(ReplicationUpdateReport &report, std::uint32_t deadline, std::uint64_t &oldestSince) const noexcept;
 
             /** @brief Prepare a detached row for the next cut. A zero age origin excludes a quiet record. */
             [[nodiscard]] bool Advance(const ReplicationUpdateActivity &activity, ReplicationUpdateReport &report) noexcept;
