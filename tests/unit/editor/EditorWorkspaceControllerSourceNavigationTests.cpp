@@ -14,6 +14,7 @@
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
+#include "editor/language/LanguageResult.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceScreen.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
@@ -118,6 +119,46 @@ namespace {
 
         std::error_code cleanupError;
         std::filesystem::remove_all(projectRoot, cleanupError);
+    }
+
+    TEST_CASE("Diagnostic source navigation focuses the selected point in the current embedded tab",
+              "[unit][editor][diagnostics][source]") {
+        const Horo::Tests::OwnedTestDirectory project{"diagnostic-source-focus"};
+        const auto path = project.Path() / "code.cpp";
+        std::ofstream(path, std::ios::binary) << "one\r\n日本x";
+        bool accept = true;
+        TestWorkspaceController controller{project.Path(), [&accept](const DiagnosticSourceRequest &) {
+            return accept;
+        }};
+        const auto navigate = [&](std::uint32_t line, std::uint32_t column) {
+            EditorWorkspaceViewCommandData command;
+            command.command = EditorWorkspaceViewCommand::OpenDiagnosticSource;
+            command.diagnosticSource = DiagnosticSourceRequest{.absolutePath = path, .line = line, .column = column};
+            controller.ProcessCommand(command);
+        };
+
+        navigate(2, 3);
+        const auto &model = controller.ViewModel();
+        const auto first = model.Source().focus;
+        REQUIRE(first);
+        CHECK(first->source.Identity().instance == model.ActiveDocument());
+        CHECK(first->selection == Language::LanguageByteSpan{11, 11});
+
+        accept = false;
+        navigate(1, 1);
+        CHECK(model.contentBrowserOperationError == "workspace.source_open.unavailable");
+        CHECK(model.Source().focus == first);
+
+        accept = true;
+        const auto edited = controller.SourceDocuments().Edit(first->source.Identity().instance, {first->source.Revision(), 0, 0, "new "});
+        REQUIRE(edited.HasValue());
+        navigate(2, 0);
+        REQUIRE(model.Source().focus);
+        CHECK(model.Source().focus->source.SharesStateWith(edited.Value()));
+        CHECK(model.Source().focus->selection == Language::LanguageByteSpan{9, 9});
+        navigate(0, 0);
+        CHECK_FALSE(model.Source().focus);
+        CHECK(model.DocumentTabs().size() == 1);
     }
 
     /** @brief Removes the test project after controller and snapshot owners have been destroyed. */

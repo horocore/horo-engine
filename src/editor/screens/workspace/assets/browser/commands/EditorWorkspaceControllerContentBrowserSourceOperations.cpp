@@ -2,11 +2,13 @@
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/SourceEditingPlan.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/UiCanvasDocument.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Foundation/PathUtils.h"
 #include "Horo/Foundation/Utf8.h"
+#include "editor/language/LanguageResult.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
@@ -16,14 +18,29 @@
 #include "editor/screens/workspace/docking/BuildDiagnosticNavigation.h"
 #include "editor/screens/workspace/prefab/assets/PrefabAssetMutation.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 #include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <memory>
 #include <system_error>
 #include <utility>
 
 namespace Horo::Editor {
+
+    namespace {
+        /** @brief Resolves a diagnostic point against the exact embedded buffer, including unsaved edits. */
+        std::shared_ptr<const Language::LanguageSourceFocus> DiagnosticFocus(const SourceDocumentSnapshot &source, std::uint32_t line,
+                                                                             std::uint32_t column) {
+            const auto view = NavigateSourceLine(source, line, column == 0 ? 1 : column);
+            if (!view)
+                return {};
+            return std::make_shared<const Language::LanguageSourceFocus>(
+                Language::LanguageSourceFocus{source, {view->anchor, view->caret}});
+        }
+    }  // namespace
 
     /** @copydoc EditorWorkspaceController::OpenEmbeddedUiCanvasSource */
     void EditorWorkspaceController::OpenEmbeddedUiCanvasSource(const SourceOpenResult &result) {
@@ -124,6 +141,8 @@ namespace Horo::Editor {
         }
         if (navigated && result.route == SourceOpenRoute::EmbeddedWorkspace && result.sourceSnapshot) {
             navigated = m_workspacePanelHost->OpenDocument(result.document->identity.key).HasValue();
+            if (navigated && result.origin == SourceOpenOrigin::DiagnosticNavigation && result.sourceSnapshot->IsCurrent())
+                m_viewModel->Source().focus = DiagnosticFocus(*result.sourceSnapshot, result.line, result.column);
         }
         if (!navigated) {
             // SourceFileOpenService opens an identity before dispatching the validated
