@@ -1877,6 +1877,10 @@ select a factory, modify project settings or supply vendor options. This
 contract supports host-linked adapters and does not load a vendor library
 from an archive.
 
+Construct and operate the adapter on the package owner thread. Cross-thread
+activation, startup and fact queries return InvalidLifecycle. Off-thread status
+queries return an empty snapshot without reading registration state.
+
 Enabling publishes only a registration. Read `Facts()` for the current host
 revision and pass that exact revision with the selected target to `Start`.
 Both the packaged inventory and the project requirements must admit the

@@ -6,7 +6,9 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <functional>
+#include <future>
 #include <memory>
+#include <tuple>
 #include <utility>
 
 namespace Horo::Application {
@@ -172,6 +174,40 @@ namespace Horo::Application {
             RequireError(package.Start(), NetworkErrors::TransportBackendUnavailable);
             CHECK_FALSE(package.host->Status().selected);
             package.Withdraw();
+            package.RequireReleased();
+        }
+
+        TEST_CASE("Only the package owner lane can inspect or start a transport across removal", "[network][packages]") {
+            Package package;
+            package.Install();
+            REQUIRE(package.Enable().HasValue());
+            const auto &lock = package.base.service->Active()->install->Graph()->packages.front().lock;
+            const std::array departing{LockedPackageReference{lock.package, lock.version}};
+            package.target.selection.expectedHostRevision = package.host->Facts().Value().revision;
+
+            const auto probe = [&] {
+                const auto [facts, started, status] = std::async(std::launch::async, [&] {
+                    return std::tuple{package.host->Facts(), package.Start(), package.host->Status()};
+                }).get();
+                CHECK_FALSE(status.installed);
+                CHECK_FALSE(status.selected);
+                CHECK_FALSE(status.active);
+                RequireError(facts, PackageLifecycleErrors::InvalidLifecycle);
+                RequireError(started, PackageLifecycleErrors::InvalidLifecycle);
+            };
+            probe();
+            CHECK(package.calls.created == 0);
+            CHECK_FALSE(package.host->Status().selected);
+            REQUIRE(package.Start().HasValue());
+            probe();
+            CHECK(package.host->Status().active);
+            REQUIRE(package.base.service->ReserveRemoval(departing).HasError());
+            package.Withdraw();
+            package.RequireReleased();
+            const auto removal = package.base.service->ReserveRemoval(departing);
+            REQUIRE(removal.HasValue());
+            package.RequireUnavailable();
+            probe();
             package.RequireReleased();
         }
 
