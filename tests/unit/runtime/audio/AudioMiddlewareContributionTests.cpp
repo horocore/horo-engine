@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <memory>
 
 namespace Horo::Audio::Internal {
     namespace {
@@ -215,17 +216,31 @@ namespace Horo::Audio::Internal {
             REQUIRE(CheckMiddlewareContribution(locked, cook.source) == Status::Ready);
             REQUIRE(LoadMiddlewareContribution(target, locked, cook.source) == MiddlewareBankStatus::Loaded);
             CHECK(adapter.checks == 1);
+            const std::weak_ptr<const void> active = leases.front().resident;
             ++registry.contentGeneration;
-            for (auto &lease : leases)
+            for (auto &lease : leases) {
                 ++lease.contentGeneration;
+                lease.resident = std::make_shared<int>(2);
+            }
             auto damaged = locked;
             ++damaged.bytes[4];
             CHECK(LoadMiddlewareContribution(target, damaged, cook.source) == MiddlewareBankStatus::Incompatible);
+            auto wrongFingerprint = locked;
+            ++wrongFingerprint.fingerprint.bytes[0];
+            CHECK(CheckMiddlewareContribution(wrongFingerprint, cook.source) == Status::Incompatible);
+            CHECK(LoadMiddlewareContribution(target, wrongFingerprint, cook.source) == MiddlewareBankStatus::Incompatible);
+            cook.source.model = AudioMiddlewareModel::BackendReplacement;
+            const auto replacement = cook.Build();
+            REQUIRE(CheckMiddlewareContribution(replacement, cook.source) == Status::Ready);
+            CHECK(LoadMiddlewareContribution(target, replacement, cook.source) == MiddlewareBankStatus::Incompatible);
+            cook.source.model = AudioMiddlewareModel::EventBridge;
             ++cook.source.cook.version;
             CHECK(LoadMiddlewareContribution(target, locked, cook.source) == MiddlewareBankStatus::Incompatible);
             CHECK(adapter.checks == 1);
             CHECK(target.ResidentBytes() == 256);
+            CHECK_FALSE(active.expired());
             CHECK(target.Unload(3) == MiddlewareBankStatus::Unloaded);
+            CHECK(active.expired());
         }
     }  // namespace
 }  // namespace Horo::Audio::Internal
