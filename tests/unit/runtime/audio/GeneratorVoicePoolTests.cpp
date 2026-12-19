@@ -271,13 +271,20 @@ TEST_CASE("Generator rejection identifies the first unaffordable node and clears
     REQUIRE(failure.dimension == GeneratorBudget::None);
     auto limits = Limits();
     limits.maximumBlockOperations = 2 * plan.Costs().operationsPerBlock - 1;
-    REQUIRE(GeneratorVoicePool::Prepare(plan, {}, limits, &failure).HasError());
-    REQUIRE(failure.dimension == GeneratorBudget::PoolWork);
+    const auto checkDenied = [&](GeneratorBudget axis, const char *code) {
+        const auto denied = GeneratorVoicePool::Prepare(plan, {}, limits);
+        REQUIRE(denied.HasError());
+        REQUIRE(denied.ErrorValue().diagnostics.size() == 1);
+        CHECK(denied.ErrorValue().diagnostics.front().code.Value() == code);
+        REQUIRE(GeneratorVoicePool::Prepare(plan, {}, limits, &failure).HasError());
+        REQUIRE(failure.dimension == axis);
+        CHECK(failure.required > failure.available);
+    };
+    checkDenied(GeneratorBudget::PoolWork, "audio.budget.generator_operations");
     REQUIRE(failure.required == limits.maximumBlockOperations + 1);
     ++limits.maximumBlockOperations;
     limits.maximumBytes = 0;
-    REQUIRE(GeneratorVoicePool::Prepare(plan, {}, limits, &failure).HasError());
-    REQUIRE(failure.dimension == GeneratorBudget::PoolBytes);
+    checkDenied(GeneratorBudget::PoolBytes, "audio.budget.generator_bytes");
     REQUIRE(failure.asset == plan.Asset());
     REQUIRE_FALSE(failure.node.IsValid());
     limits.maximumBytes = failure.required;

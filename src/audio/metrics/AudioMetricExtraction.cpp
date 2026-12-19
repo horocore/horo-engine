@@ -83,8 +83,11 @@ namespace Horo::Audio {
         if (!MatchesAudioDeviceEpoch(descriptor.epoch, descriptor.epoch) || descriptor.slots < 2 ||
             descriptor.slots > MaximumAudioExtractionSlots || !std::has_single_bit(descriptor.slots))
             return Result<AudioMetricExtractionQueue>::Failure(MakeError(AudioErrors::EventQueueInvalid));
-        if (descriptor.budgetBytes < static_cast<std::size_t>(descriptor.slots) * sizeof(AudioExtractionRecord))
-            return Result<AudioMetricExtractionQueue>::Failure(MakeError(AudioErrors::MemoryBudgetExceeded));
+        const auto required = static_cast<std::size_t>(descriptor.slots) * sizeof(AudioExtractionRecord);
+        if (descriptor.budgetBytes < required)
+            return Result<AudioMetricExtractionQueue>::Failure(AudioErrors::BudgetFailure(AudioErrors::MemoryBudgetExceeded,
+                                                                                          DiagnosticCode{"audio.budget.extraction_bytes"},
+                                                                                          required, descriptor.budgetBytes));
         try {
             std::vector<AudioExtractionRecord> records(descriptor.slots);
             return Result<AudioMetricExtractionQueue>::Success(

@@ -32,9 +32,13 @@ namespace Horo::Audio {
         auto descriptor = AudioExtractionDescriptor{.epoch = Epoch(), .slots = 3, .budgetBytes = 16'384};
         REQUIRE_FALSE(AudioMetricExtractionQueue::Create(descriptor).HasValue());
         descriptor.slots = 4;
-        descriptor.budgetBytes = 1;
-        REQUIRE_FALSE(AudioMetricExtractionQueue::Create(descriptor).HasValue());
-        descriptor.budgetBytes = 16'384;
+        descriptor.budgetBytes = descriptor.slots * sizeof(AudioExtractionRecord) - 1;
+        const auto denied = AudioMetricExtractionQueue::Create(descriptor);
+        REQUIRE(denied.HasError());
+        REQUIRE(denied.ErrorValue().diagnostics.size() == 1);
+        CHECK(denied.ErrorValue().diagnostics.front().code.Value() == "audio.budget.extraction_bytes");
+        ++descriptor.budgetBytes;
+        REQUIRE(AudioMetricExtractionQueue::Create(descriptor).HasValue());
         descriptor.epoch = {};
         REQUIRE_FALSE(AudioMetricExtractionQueue::Create(descriptor).HasValue());
 
