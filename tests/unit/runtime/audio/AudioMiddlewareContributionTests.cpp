@@ -59,6 +59,82 @@ namespace Horo::Audio::Internal {
             }
         };
 
+        TEST_CASE("Distribution needs explicit rights for the exact middleware contribution", "[audio][middleware][distribution]") {
+            Cook cook;
+            const auto locked = cook.Build();
+            MiddlewareDistributionProfile profile{locked.fingerprint, MiddlewareRedistribution::Allowed, {}};
+            REQUIRE(CheckMiddlewareDistribution(locked, cook.source, profile, {}).Ready());
+            SECTION("local runtime compatibility grants no redistribution rights") {
+                for (const auto rights : {MiddlewareRedistribution::Unknown, MiddlewareRedistribution::Prohibited}) {
+                    profile.rights = rights;
+                    const auto report = CheckMiddlewareDistribution(locked, cook.source, profile, {});
+                    CHECK(report.contribution == Status::Ready);
+                    CHECK(report.rights == rights);
+                    CHECK_FALSE(report.Ready());
+                }
+            }
+            SECTION("another target cannot lend its rights") {
+                ++profile.contribution.bytes.front();
+                const auto report = CheckMiddlewareDistribution(locked, cook.source, profile, {});
+                CHECK(report.rights == MiddlewareRedistribution::Unknown);
+                CHECK(report.notices == MiddlewareNoticeStatus::WrongProfile);
+                CHECK_FALSE(report.Ready());
+            }
+            SECTION("a missing runtime binary still blocks distribution") {
+                cook.source.libraries = cook.source.libraries.first(1);
+                const auto report = CheckMiddlewareDistribution(locked, cook.source, profile, {});
+                CHECK(report.contribution == Status::InvalidLibraries);
+                CHECK_FALSE(report.Ready());
+            }
+        }
+
+        TEST_CASE("Distribution reports every missing or changed notice in stable order", "[audio][middleware][distribution]") {
+            Cook cook;
+            const auto locked = cook.Build();
+            const std::array<MiddlewareNotice, 3> required{{{Artifact(3), {3}}, {Artifact(1), {1}}, {Artifact(2), {2}}}};
+            MiddlewareDistributionProfile profile{locked.fingerprint, MiddlewareRedistribution::Allowed, required};
+            auto supplied = required;
+            std::ranges::reverse(supplied);
+            REQUIRE(CheckMiddlewareDistribution(locked, cook.source, profile, supplied).Ready());
+            profile.rights = MiddlewareRedistribution::Unknown;
+            ++supplied[0].content.front();
+            const auto report = CheckMiddlewareDistribution(locked, cook.source, profile, std::span{supplied}.first(1));
+            CHECK_FALSE(report.Ready());
+            CHECK(report.rights == MiddlewareRedistribution::Unknown);
+            CHECK(report.notices == MiddlewareNoticeStatus::Incomplete);
+            CHECK(report.missing == std::vector{Artifact(1), Artifact(3)});
+            CHECK(report.changed == std::vector{Artifact(2)});
+            profile.rights = MiddlewareRedistribution::Allowed;
+            CHECK_FALSE(CheckMiddlewareDistribution(locked, cook.source, profile, supplied).Ready());
+        }
+
+        TEST_CASE("Distribution rejects ambiguous or incomplete notice identities", "[audio][middleware][distribution]") {
+            Cook cook;
+            const auto locked = cook.Build();
+            std::array<MiddlewareNotice, 2> supplied{{{Artifact(1), {1}}, {Artifact(2), {2}}}};
+            MiddlewareDistributionProfile profile{locked.fingerprint, MiddlewareRedistribution::Allowed, {}};
+            SECTION("duplicate notices are ambiguous") {
+                supplied[1] = supplied[0];
+            }
+            SECTION("absent expected content cannot match") {
+                supplied[1].content = {};
+                profile.required = supplied;
+            }
+            SECTION("inventory is bounded") {
+                std::array<MiddlewareNotice, MaximumMiddlewareNotices + 1> inventory{};
+                std::uint8_t marker = 0;
+                for (auto &notice : inventory)
+                    notice = {Artifact(++marker), {1}};
+                const auto full = std::span{inventory}.first(MaximumMiddlewareNotices);
+                profile.required = full;
+                CHECK(CheckMiddlewareDistribution(locked, cook.source, profile, full).Ready());
+                CHECK(CheckMiddlewareDistribution(locked, cook.source, profile, inventory).notices ==
+                      MiddlewareNoticeStatus::InvalidInventory);
+                return;
+            }
+            CHECK(CheckMiddlewareDistribution(locked, cook.source, profile, supplied).notices == MiddlewareNoticeStatus::InvalidInventory);
+        }
+
         TEST_CASE("Middleware cook reproduces a pinned contribution across all discovery order changes",
                   "[audio][middleware][contribution]") {
             Cook cook;
