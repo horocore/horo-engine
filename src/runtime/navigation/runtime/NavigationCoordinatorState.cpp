@@ -2,6 +2,7 @@
 
 #include <exception>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -293,6 +294,13 @@ namespace Horo::Navigation {
                path.waypoints.size() <= (output.maximumWaypoints ? output.maximumWaypoints : points);
     }
 
+    namespace {
+        Result<NavigationPath> ProviderFailure(const std::exception &error) {
+            return Result<NavigationPath>::Failure(
+                MakeError(NavigationErrors::ProviderFailed, std::string{std::string_view{error.what()}.substr(0, 512)}));
+        }
+    }  // namespace
+
     /** @copydoc NavigationCoordinator::State::ExecuteQuery */
     Result<NavigationPath> NavigationCoordinator::State::ExecuteQuery(const Work &work, const CancellationToken &cancellation) {
         try {
@@ -303,9 +311,10 @@ namespace Horo::Navigation {
             return result;
         } catch (const std::bad_alloc &) {
             return Result<NavigationPath>::Failure(MakeError(NavigationErrors::CapacityExceeded));
+        } catch (const std::runtime_error &error) {
+            return ProviderFailure(error);
         } catch (const std::exception &error) {
-            return Result<NavigationPath>::Failure(
-                MakeError(NavigationErrors::ProviderFailed, std::string{std::string_view{error.what()}.substr(0, 512)}));
+            return ProviderFailure(error);
         } catch (...) {
             return Result<NavigationPath>::Failure(MakeError(NavigationErrors::ProviderFailed));
         }
