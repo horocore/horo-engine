@@ -355,6 +355,46 @@ namespace Horo::Audio::Backend {
             }
         }
 
+        TEST_CASE("Null device loss fences callback work before control reconciliation", "[unit][audio][null_backend][recovery]") {
+            for (const bool rendering : {false, true}) {
+                CAPTURE(rendering);
+                auto backend = Backend();
+                auto trace = Trace();
+                OpenAndStart(*backend, trace);
+                std::array<Event, 2> events;
+                if (rendering) {
+                    REQUIRE(backend->AdvanceCallback().HasValue());
+                    REQUIRE(backend->DrainEvents(events) == 1);
+                    REQUIRE(backend->CommitRendering(Epoch()).HasValue());
+                    REQUIRE(backend->AdvanceCallback().HasValue());
+                }
+                const auto calls = trace.count;
+                const auto frame = backend->SampleFrame();
+                REQUIRE(backend->InjectDeviceLoss(DeviceLossCause::Disconnected).HasValue());
+                REQUIRE(backend->DrainEvents(events) == 1);
+                REQUIRE(std::get<DeviceLost>(events.front().fact).epoch == Epoch());
+                const auto result = backend->AdvanceCallback();
+                CHECK(trace.count == calls);
+                CHECK(backend->SampleFrame() == frame);
+                CHECK(backend->DrainEvents(events) == 0);
+                CHECK(result.HasError());
+                if (result.HasError())
+                    CHECK(result.ErrorValue().code.Value() == AudioErrors::DeviceLost.code.Value());
+
+                DetachOutput(*backend, trace);
+                CHECK(trace.count == calls + 1);
+                CHECK(trace.frames[calls] == frame);
+                auto next = OpenRequest();
+                ++next.plannedEpoch.callbackEpoch;
+                REQUIRE(std::holds_alternative<Opened>(Complete(*backend, next).outcome));
+                REQUIRE(std::holds_alternative<Started>(Complete(*backend, Start{next.plannedEpoch, {&trace, Render}}).outcome));
+                REQUIRE(backend->AdvanceCallback().HasValue());
+                CHECK(trace.frames[trace.count - 1] == 0);
+                REQUIRE(backend->CommitRendering(next.plannedEpoch).HasValue());
+                REQUIRE(backend->AdvanceCallback().HasValue());
+            }
+        }
+
         TEST_CASE("A callback fault fences the Null epoch until quiescence and a fresh open", "[unit][audio][null_backend][recovery]") {
             auto backend = Backend();
             auto trace = Trace();

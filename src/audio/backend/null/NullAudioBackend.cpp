@@ -375,6 +375,8 @@ namespace Horo::Audio::Backend {
         using enum NullAudioBackendState;
         if ((state_ != Priming && state_ != Rendering && state_ != Quiescing) || !render_.process || callbackFrames_ == 0)
             return Result<AudioClockCorrelationSnapshot>::Failure(MakeError(AudioErrors::RuntimeInactive));
+        if (lost_ && state_ != Quiescing)
+            return Result<AudioClockCorrelationSnapshot>::Failure(MakeError(AudioErrors::DeviceLost));
         if (faulted_ && state_ != Quiescing)
             return Result<AudioClockCorrelationSnapshot>::Failure(MakeError(AudioErrors::BackendFailed));
         for (auto *plane : planes_)

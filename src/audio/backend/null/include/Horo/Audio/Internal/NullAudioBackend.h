@@ -80,7 +80,7 @@ namespace Horo::Audio::Backend {
         [[nodiscard]] Result<AudioClockCorrelationSnapshot> AdvanceCallback() noexcept;
 
         /**
-         * @brief Queue device loss and fence start and rendering admission for the current epoch.
+         * @brief Queue device loss and fence start, priming and rendering for the current epoch. Quiescence remains available.
          * @param cause Explicit backend-neutral loss cause.
          * @return Success or a lifecycle/capacity error; no runtime transition is committed.
          */
