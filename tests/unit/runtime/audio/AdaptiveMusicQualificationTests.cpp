@@ -6,6 +6,7 @@
 #include "Horo/Audio/AudioMusicClock.h"
 #include "Horo/Audio/AudioMusicStemGroup.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -317,6 +318,65 @@ namespace Horo::Audio {
             streams.Retire();
             REQUIRE(streams.service->Shutdown().HasValue());
             REQUIRE(streams.package.opens.load() == streams.package.releases.load());
+        }
+
+        TEST_CASE("A virtual stem rejoins the moving loop after a paused seek to a migrated checkpoint",
+                  "[audio][music][adaptive-qualification]") {
+            using enum AudioMusicOperation;
+            Score score;
+            const auto original = score.timeline;
+            AdaptiveMusicCheckpoint saved{};
+            REQUIRE(CaptureAdaptiveMusic(score.definition, score.other, score.media, 4, {}, AdaptiveMusicResumePolicy::Exact, saved) ==
+                    Checkpoint::Captured);
+            const auto context = score.Reload(saved);
+            AdaptiveMusicResume restored{};
+            REQUIRE(RestoreAdaptiveMusic(score.definition, saved, context, restored) == Checkpoint::Migrated);
+            REQUIRE(restored.progress.frame == 2);
+
+            StemPair streams;
+            {
+                auto group = streams.Prepare(score);
+                streams.Fill();
+                const auto &timeline = restored.timeline;
+                const auto &bass = streams.layers.back();
+                REQUIRE(group.Apply(timeline, Start) == Playback::Ok);
+                REQUIRE(group.Apply(timeline, Pause) == Playback::Ok);
+                REQUIRE(group.SetStem(timeline, bass.stream, bass.gain, true) == Playback::Ok);
+                REQUIRE(group.Apply(timeline, Seek, restored.progress.frame) == Playback::Ok);
+                REQUIRE(StreamingTests::PumpUntil(*streams.service, streams.layers.front().stream, StemPair::capacity.front()));
+                REQUIRE(group.Apply(timeline, Resume) == Playback::Ok);
+                const auto solo = group.Render(2);
+                REQUIRE(solo.produced == 2);
+                CHECK(solo.output.planes[0][0] == 5.0F);
+                CHECK(solo.output.planes[0][1] == 3.0F);
+                REQUIRE(solo.cursor.frame == 4);
+
+                // Phase one differs from both the old buffered start and the migrated marker at phase two.
+                REQUIRE(group.SetStem(original, bass.stream, bass.gain, false) == Playback::Stale);
+                REQUIRE(group.SetStem(timeline, bass.stream, bass.gain, false) == Playback::Ok);
+                const auto waiting = group.Render(3);
+                REQUIRE(waiting.status == Playback::Waiting);
+                CHECK(waiting.produced == 0);
+                CHECK(waiting.cursor == solo.cursor);
+                streams.Fill();
+                AudioMusicRenderResult mixed;
+                std::size_t allocations{};
+                {
+                    Tests::AllocationProbe::ScopedMeasurement measurement;
+                    mixed = group.Render(3);
+                    allocations = measurement.Snapshot().requests;
+                }
+                CHECK(allocations == 0);
+                REQUIRE(mixed.produced == 3);
+                CHECK(mixed.cursor.frame == 7);
+                constexpr std::array expected{6.5F, 8.0F, 5.0F};
+                for (const auto *plane : mixed.output.planes)
+                    CHECK(std::ranges::equal(std::span(plane, mixed.produced), expected));
+                REQUIRE(group.Apply(timeline, Stop) == Playback::Ok);
+            }
+            streams.Retire();
+            REQUIRE(streams.service->Shutdown().HasValue());
+            CHECK(streams.package.opens.load() == streams.package.releases.load());
         }
     }  // namespace
 }  // namespace Horo::Audio
