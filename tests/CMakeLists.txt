@@ -3527,6 +3527,9 @@ target_compile_features(HoroProjectCreationServiceTests PRIVATE cxx_std_20)
 target_link_libraries(HoroProjectCreationServiceTests
         PRIVATE
         HoroEngine::EditorProjectCreation
+        HoroEngine::SaveSceneContracts
+        HoroEngine::AssetCatalog
+        HoroEngine::SceneSource
         HoroEngine::ProjectCompatibility
         HoroEngine::Input
         HoroEngine::PlatformFileStorage

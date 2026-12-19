@@ -278,7 +278,7 @@ namespace Horo::Editor {
 
     bool EditorLocalAgentHistory::Button(const ILocalizationService &locale, const char *key, bool enabled) {
         buttonLabel_.assign(LocalizedText(locale, key)).append("##").append(key);
-        return Ui::Button({.label = buttonLabel_.c_str(), .enabled = enabled});
+        return Ui::Button({.label = buttonLabel_.c_str(), .variant = Ui::ButtonVariant::Secondary, .enabled = enabled});
     }
 
     bool EditorLocalAgentHistory::Queue(const Result<AgentHistoryOperationId> &operation, Action action,

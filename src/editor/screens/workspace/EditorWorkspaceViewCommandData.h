@@ -237,6 +237,8 @@ namespace Horo::Editor {
         BuildSourceReview,
         TestSourceReview,
         NavigatePlayDecisionDiagnostic,
+        BindXrSimulator,
+        ReleaseXrSimulator,
     };
 
     struct WorkspacePanelDropTarget {

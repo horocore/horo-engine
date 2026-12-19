@@ -18,7 +18,9 @@ HoroEditor --renderer metal --shadow-quality=ultra
 HoroEditor --renderer vulkan --shadow-quality medium
 ```
 
-The default is `high`. Values are case-sensitive: `off`, `low`, `medium`, `high`
+With no override the editor uses the `ultra` atlas and filter with a 0.90
+mixed split weight to favor close inspection. Explicit presets retain their
+standard split weight. Values are case-sensitive: `off`, `low`, `medium`, `high`
 and `ultra`. Missing, unknown or duplicate selections fail before native startup.
 Selecting a renderer still requires its normal installation and availability
 checks; selecting a shadow profile does not establish device support.

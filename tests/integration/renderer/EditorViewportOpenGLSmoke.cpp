@@ -600,6 +600,95 @@ namespace Horo::Render::OpenGLSmokeTests {
         REQUIRE(frame.Present().HasValue());
     }
 
+    /** @brief A white tilted box on black must retain its interior and produce fractional silhouette coverage. */
+    void CheckDiagonalCoverage(EditorViewportRendererOpenGL &viewport, RenderFrontend &frontend, StaticMeshPassDescriptor pass) {
+        auto box = pass.scene.instances.front();
+        box.presentation.tint = {1, 1, 1};
+        box.presentation.tintStrength = 1.0F;
+        box.localToWorld = Math::Transform{.rotation = Math::Quaternion::FromAxisAngle({0, 0, 1}, 0.31F)}.ToMatrix();
+        pass.scene.instances = {&box, 1};
+        pass.clearColor = {0, 0, 0, 1};
+        viewport.RequestGrid({.visible = false});
+        viewport.RequestExtent({pass.extent.width, pass.extent.height});
+        RenderCaptureFrame(viewport, frontend, pass, 5);
+        const auto pixels = ReadViewportPixels(viewport.TextureView(), pass.extent.width, pass.extent.height);
+        CHECK(pixels.front() == 0);
+        CHECK(pixels[(pass.extent.height / 2 * pass.extent.width + pass.extent.width / 2) * 4] == 255);
+        unsigned fractional = 0;
+        for (std::size_t i = 0; i < pixels.size(); i += 4)
+            if (pixels[i] > 0 && pixels[i] < 255)
+                ++fractional;
+        CHECK(fractional > 20);
+    }
+
+    /** @brief An off-axis caster must darken painted geometry without obscuring it from the camera. */
+    void CheckPaintedReceiver(EditorViewportRendererOpenGL &viewport, RenderFrontend &frontend, StaticMeshPassDescriptor pass) {
+        std::array boxes{pass.scene.instances.front(), pass.scene.instances.front()};
+        boxes[0].localToWorld = Math::Mat4::Identity();
+        boxes[0].presentation = {{1.0F, 0.78F, 0.02F}, 0.78F};
+        boxes[1].localToWorld = Math::Transform{.translation = {-0.5F, 1, 1}, .scale = {0.6F, 0.6F, 0.6F}}.ToMatrix();
+        const std::array paint{Editor::EditorViewportSurfacePaint{boxes[0].presentation, {1, 0.57F, 0.0015F}}};
+        const auto channel = [&](const std::size_t count, const std::uint64_t frame) {
+            pass.scene.instances = {boxes.data(), count};
+            viewport.RequestExtent({pass.extent.width, pass.extent.height});
+            viewport.RequestSurfacePaint(paint);
+            RenderCaptureFrame(viewport, frontend, pass, frame);
+            const auto pixels = ReadViewportPixels(viewport.TextureView(), pass.extent.width, pass.extent.height);
+            return int{pixels[(pass.extent.height / 2 * pass.extent.width + pass.extent.width / 2) * 4]};
+        };
+        const int lit = channel(1, 6);
+        const int shaded = channel(2, 7);
+        CHECK(lit - shaded > 60);
+        CHECK(channel(1, 8) == lit);
+    }
+
+    /** @brief The joint at local zero must affect both axes equally and leave the tile interiors unchanged. */
+    void CheckFloorPattern(EditorViewportRendererOpenGL &viewport, RenderFrontend &frontend, StaticMeshPassDescriptor pass) {
+        auto box = pass.scene.instances.front();
+        box.localToWorld = Math::Mat4::Identity();
+        box.presentation = {};
+        pass.scene.instances = {&box, 1};
+        pass.scene.camera.position = {0, 2, 0};
+        pass.scene.camera.projection.verticalFovRadians = 1.0471976F;
+        pass.scene.camera.target = {};
+        pass.scene.camera.up = {0, 0, -1};
+        viewport.RequestGrid({.visible = false});
+        const auto capture = [&](const std::uint64_t frame) {
+            viewport.RequestExtent({pass.extent.width, pass.extent.height});
+            RenderCaptureFrame(viewport, frontend, pass, frame);
+            return ReadViewportPixels(viewport.TextureView(), pass.extent.width, pass.extent.height);
+        };
+        const std::array paint{Editor::EditorViewportSurfacePaint{.tiledFloor = true}};
+        viewport.RequestSurfacePaint(paint);
+        auto tiled = capture(9);
+        auto plain = capture(10);
+        const auto difference = [&](unsigned x, unsigned y) {
+            const auto offset = ((pass.extent.height / 2 + y) * pass.extent.width + pass.extent.width / 2 + x) * 4;
+            return int{plain[offset]} - int{tiled[offset]};
+        };
+        CHECK(difference(0, 8) > 10);
+        CHECK(difference(8, 0) > 10);
+        CHECK(difference(8, 8) == 0);
+        // A unit box spans about 74 pixels at this distance. Its first minor
+        // line lies 0.4 units from the center, on either wall orientation.
+        std::uint64_t frame = 11;
+        for (const auto eye : {Math::Vec3{0, 0, 2}, Math::Vec3{-2, 0, 0}}) {
+            pass.scene.camera.position = eye;
+            pass.scene.camera.up = {0, 1, 0};
+            viewport.RequestSurfacePaint(paint);
+            tiled = capture(frame++);
+            plain = capture(frame++);
+            CHECK(difference(0, 8) > 10);
+            CHECK(difference(8, 0) > 10);
+            CHECK(difference(8, 8) == 0);
+            int minor = 0;
+            for (unsigned x = 28; x <= 31; ++x)
+                minor = std::max(minor, difference(x, 8));
+            CHECK(minor > 0);
+            CHECK(minor < difference(0, 8));
+        }
+    }
+
     void RejectViewportReplacements(IShaderHotReloadTarget &target) {
         const auto live = Tests::CameraCuts::Take(target.CaptureState());
         REQUIRE(live.backend == ShaderTargetBackend::OpenGL);
@@ -647,6 +736,42 @@ namespace Horo::Render::OpenGLSmokeTests {
         CheckResizedCameraPixels(viewport.TextureView(), extent, pass.scene);
         const auto after = ReadViewportPixels(viewport.TextureView(), extent.width, extent.height);
         CHECK(std::ranges::equal(before, after));
+        if (quality == DirectionalShadowQuality::Low) {
+            viewport.RequestDaylightSky(true);
+            auto daylight = pass;
+            daylight.clearColor = {0.41F, 0.63F, 0.86F, 1.0F};
+            viewport.RequestExtent(extent);
+            RenderCaptureFrame(viewport, *frontend, daylight, 3);
+            const auto sky = ReadViewportPixels(viewport.TextureView(), extent.width, extent.height);
+            const auto center = (extent.height / 2 * extent.width + extent.width / 2) * 4;
+            // Daylight adds hemispherical fill. Changing only the sky tint
+            // must still leave the opaque box in front of it untouched.
+            CHECK(sky[center + 2] > before[center + 2]);
+            daylight.clearColor = {0.8F, 0.4F, 0.3F, 1.0F};
+            viewport.RequestExtent(extent);
+            RenderCaptureFrame(viewport, *frontend, daylight, 4);
+            const auto sunset = ReadViewportPixels(viewport.TextureView(), extent.width, extent.height);
+            for (unsigned channel = 0; channel < 3; ++channel)
+                CHECK(sky[center + channel] == sunset[center + channel]);
+            // At a fixed elevation a uniform clear or vertical gradient cannot produce cloud contrast.
+            int low = 255;
+            int high = 0;
+            for (unsigned x = 0; x < extent.width; ++x) {
+                const int red = sky[((extent.height - 1) * extent.width + x) * 4];
+                low = std::min(low, red);
+                high = std::max(high, red);
+            }
+            CHECK(high - low > 10);
+            viewport.RequestDaylightSky(false);
+            viewport.RequestExtent(extent);
+            RenderCaptureFrame(viewport, *frontend, pass, 5);
+            CHECK(std::ranges::equal(before, ReadViewportPixels(viewport.TextureView(), extent.width, extent.height)));
+            CheckDiagonalCoverage(viewport, *frontend, pass);
+        }
+        if (quality == DirectionalShadowQuality::High)
+            CheckPaintedReceiver(viewport, *frontend, pass);
+        if (quality == DirectionalShadowQuality::Medium)
+            CheckFloorPattern(viewport, *frontend, pass);
         CHECK(glGetError() == GL_NO_ERROR);
         frontend->DetachStaticMeshPassExecutor(viewport);
         Horo::Render::Test::RequireDrainedOwner(*frontend);

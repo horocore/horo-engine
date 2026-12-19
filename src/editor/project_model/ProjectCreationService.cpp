@@ -3,6 +3,7 @@
 #include "Horo/Application/PlatformServicesAuthoring.h"
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Application/ProjectSurfaceSettings.h"
+#include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/DataBus.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Logging/Logger.h"
@@ -12,6 +13,7 @@
 #include "Horo/Foundation/String.h"
 #include "Horo/Foundation/Utf8.h"
 #include "Horo/Runtime/Input.h"
+#include "Horo/Scene/SceneSource.h"
 #include "Horo/Security/SecureMemory.h"
 #include "Horo/Security/SecurityErrors.h"
 #include "editor/EditorServiceErrors.h"
@@ -22,6 +24,7 @@
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <exception>
 #include <format>
 #include <fstream>
@@ -103,9 +106,12 @@ namespace Horo::Editor {
             return escaped;
         }
 
-        [[nodiscard]] std::string MakeProjectId(const ProjectCreationOperationId operationId) {
-            const auto now = static_cast<std::uint64_t>(std::chrono::system_clock::now().time_since_epoch().count());
-            return std::format("proj_{:x}{:x}", now, static_cast<std::uint64_t>(operationId));
+        /** @brief Uses the project authoring UUID generator for independent, canonical project and Scene identities. */
+        [[nodiscard]] Result<std::string> NewAuthoringId() {
+            const auto bytes = AllocateCollisionIdentityBytes(nullptr);
+            if (bytes.HasError())
+                return Result<std::string>::Failure(bytes.ErrorValue());
+            return Result<std::string>::Success(Assets::AssetId::FromBytes(bytes.Value()).ToString());
         }
 
         [[nodiscard]] std::string GameplayModuleId(const std::string_view projectName) {
@@ -552,6 +558,97 @@ namespace Horo::Editor {
             return true;
         }
 
+        /** @brief Builds the 3D starter from editable, portable scene primitives in the project's staging area. */
+        [[nodiscard]] std::string DaylightStarterScene() {
+            using SceneSource::SceneObjectSnapshot;
+            using SceneSource::ScenePreviewColor;
+            using Runtime::PrimitiveMeshType;
+            using Math::Quaternion;
+            using Math::Vec3;
+            constexpr ScenePreviewColor yellow{255, 157, 8};
+            constexpr Vec3 up{0, 1, 0};
+            constexpr Vec3 right{1, 0, 0};
+            std::vector<SceneObjectSnapshot> objects;
+            objects.reserve(48);
+            const auto add = [&](std::string name, Vec3 position, Quaternion rotation = {}) -> SceneObjectSnapshot & {
+                const auto id = objects.size() + 1;
+                return objects.emplace_back(SceneObjectSnapshot{.id = {id}, .name = std::move(name),
+                                                                .localTransform = {.translation = position, .rotation = rotation}});
+            };
+            const auto box = [&](std::string name, Vec3 position, Vec3 size, std::optional<ScenePreviewColor> tint = {},
+                                 Quaternion rotation = {}) -> SceneObjectSnapshot & {
+                auto &object = add(std::move(name), position, rotation);
+                object.primitiveMesh = Runtime::PrimitiveMeshDescriptor{.parameters = Runtime::BoxMeshParameters{size}};
+                object.editorState.tint = tint;
+                return object;
+            };
+            const auto drum = [&](std::string name, Vec3 position, float radius, float height, bool accent) {
+                auto &object = add(std::move(name), position);
+                object.primitiveMesh = Runtime::PrimitiveMeshDescriptor{.type = PrimitiveMeshType::Cylinder,
+                                                                        .parameters = Runtime::CylinderMeshParameters{radius, height, 256}};
+                if (accent)
+                    object.editorState.tint = yellow;
+            };
+            auto &camera = add("Overview", {9.5F, 6.7F, 10.4F}, Quaternion::FromAxisAngle(up, 0.74F) * Quaternion::FromAxisAngle(right, -0.37F));
+            camera.components.camera = Runtime::CameraComponent{.farPlane = 100.0F};
+            camera.editorState.background = ScenePreviewColor{105, 161, 220};
+            add("Sun", {-6, 9, 4}, Quaternion::FromAxisAngle(up, -0.75F) * Quaternion::FromAxisAngle(right, -0.93F))
+                .components.light = Runtime::LightComponent{.color = {1, 0.92F, 0.78F}, .intensity = 2.8F};
+            add("Sky fill", {4, 8, -6}, Quaternion::FromAxisAngle(up, 2.39F) * Quaternion::FromAxisAngle(right, -0.65F))
+                .components.light = Runtime::LightComponent{.color = {0.64F, 0.8F, 1}, .intensity = 0.20F};
+
+            const auto concrete = [&](std::string name, Vec3 position, Vec3 size, Quaternion rotation = {}) {
+                box(std::move(name), position, size, ScenePreviewColor{180, 175, 172}, rotation).editorState.tiledFloor = true;
+            };
+            concrete("Platform", {0, -0.3F, 0}, {24, 0.6F, 24});
+            concrete("North wall", {0, 1.2F, -11.75F}, {24, 2.4F, 0.5F});
+            concrete("South wall", {0, 1.2F, 11.75F}, {24, 2.4F, 0.5F});
+            concrete("West wall", {-11.75F, 1.2F, 0}, {0.5F, 2.4F, 23});
+            concrete("East wall", {11.75F, 1.2F, 0}, {0.5F, 2.4F, 23});
+
+            drum("Center base", {0, 0.30F, 0}, 2.05F, 0.60F, true);
+            drum("Center plinth", {0, 0.95F, 0}, 2.0F, 0.70F, false);
+            drum("Center rim", {0, 1.45F, 0}, 2.25F, 0.30F, false);
+            drum("Landing pad", {0, 1.62F, 0}, 1.6F, 0.04F, true);
+
+            // Anchor the sloping top face between the floor and landing. Bury the
+            // lower corners so each ramp has closed sides down to the platform.
+            const auto ramp = [&](std::string name, Vec3 start, Vec3 end, float width, bool accent) {
+                const Vec3 delta = end - start;
+                const float run = std::hypot(delta.x, delta.z);
+                const auto rotation = Quaternion::FromAxisAngle(up, std::atan2(-delta.x, -delta.z)) *
+                                      Quaternion::FromAxisAngle(right, std::atan2(delta.y, run));
+                const float thickness = delta.y;
+                const Vec3 center = (start + end) * 0.5F - rotation.Rotate({0, thickness * 0.5F, 0});
+                const Vec3 size{width, thickness, Math::Length(delta)};
+                if (accent)
+                    box(std::move(name), center, size, yellow, rotation);
+                else
+                    concrete(std::move(name), center, size, rotation);
+            };
+            ramp("South ramp", {0, 0, 5.2F}, {0, 1.6F, 2}, 2.1F, false);
+            ramp("North ramp", {0, 0, -5.2F}, {0, 1.6F, -2}, 2.1F, false);
+            ramp("East ramp", {5.2F, 0, 0}, {2, 1.6F, 0}, 2.1F, false);
+            ramp("West ramp", {-5.2F, 0, 0}, {-2, 1.6F, 0}, 2.1F, false);
+
+            drum("West tower", {-10.4F, 1.2F, 6}, 1.1F, 2.4F, true);
+            drum("North tower", {-4, 1.2F, -10.4F}, 1.1F, 2.4F, true);
+            drum("East tower", {10.4F, 1.2F, -4}, 1.1F, 2.4F, true);
+            drum("South tower", {5.5F, 1.2F, 10.4F}, 1.1F, 2.4F, true);
+            concrete("West ledge", {-11, 0.6F, 3.5F}, {1, 1.2F, 3});
+            drum("West curve", {-9.5F, 0.6F, 0}, 2, 1.2F, true);
+            box("West landing", {-10.5F, 0.595F, 0}, {2, 1.19F, 4}, yellow);
+            ramp("West incline", {-10, 0, -5}, {-10, 1.2F, -2}, 3, true);
+            box("Corner landing", {-10, 0.65F, -10}, {3, 1.3F, 3}, yellow);
+            ramp("Corner south incline", {-10, 0, -5.5F}, {-10, 1.3F, -8.5F}, 3, true);
+            ramp("Corner east incline", {-5.5F, 0, -10}, {-8.5F, 1.3F, -10}, 3, true);
+            drum("North curve", {6, 0.6F, -9.5F}, 2, 1.2F, true);
+            box("North landing", {6, 0.595F, -10.5F}, {4, 1.19F, 2}, yellow);
+            ramp("North incline", {1, 0, -10}, {4, 1.2F, -10}, 3, true);
+            box("White cube", {-6, 1, 1}, {2, 2, 2}, ScenePreviewColor{255, 255, 255});
+            return SceneSource::EncodeSceneSource({objects, {}});
+        }
+
         /** @brief Writes only explicitly requested starter/build/VCS authoring into unpublished staging. */
         [[nodiscard]] std::optional<StagingPreparationFailure> WriteOptionalScaffolding(CreationWriter &writer,
                                                                                         const std::filesystem::path &staging,
@@ -559,7 +656,17 @@ namespace Horo::Editor {
             if (request.includeStarterContent) {
                 const std::filesystem::path starterScene =
                     staging / std::filesystem::path{std::u8string{request.defaultScene.begin(), request.defaultScene.end()}};
-                if (!writer.Write(starterScene, "{\n  \"schemaVersion\": 1,\n  \"objects\": []\n}\n"))
+                const std::string scene = request.templateId == "3d-starter" ? DaylightStarterScene()
+                                                                            : "{\n  \"schemaVersion\": 1,\n  \"objects\": []\n}\n";
+                const auto assetId = NewAuthoringId();
+                if (assetId.HasError()) {
+                    writer.Fail(assetId.ErrorValue());
+                    return StagingPreparationFailure{ProjectCreationErrorCode::IdentityPreparationFailed, "Unable to identify starter scene."};
+                }
+                auto sidecar = starterScene;
+                sidecar += ".horo";
+                const auto identity = std::format(R"({{"schemaVersion":1,"assetId":"{}","assetType":"core.scene"}})", assetId.Value());
+                if (!writer.Write(starterScene, scene) || !writer.Write(sidecar, identity + "\n"))
                     return StagingPreparationFailure{ProjectCreationErrorCode::WriteFailed, "Unable to write the requested starter scene."};
             }
 
@@ -832,12 +939,15 @@ namespace Horo::Editor {
             return Result<ProjectCreationOperationHandle>::Failure(*validation);
         }
 
+        auto projectId = NewAuthoringId();
+        if (projectId.HasError())
+            return Result<ProjectCreationOperationHandle>::Failure(projectId.ErrorValue());
         auto operation = std::make_shared<ProjectCreationServiceState::Operation>();
         {
             std::lock_guard lock(state_->synchronization.Mutex());
             operation->snapshot.id = state_->nextOperationId++;
             operation->snapshot.projectRoot = request.projectRoot;
-            operation->snapshot.projectId = MakeProjectId(operation->snapshot.id);
+            operation->snapshot.projectId = std::move(projectId).Value();
             state_->operations.try_emplace(operation->snapshot.id, operation);
         }
         const auto submitted = jobs_.get().Submit(JobDescriptor{}, [state = state_, operation,

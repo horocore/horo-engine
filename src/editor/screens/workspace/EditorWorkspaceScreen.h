@@ -99,6 +99,7 @@ namespace Horo::Editor {
     class GuiScreenHost;
     class IEditorGuiRenderer;
     class IEditorPlayXrHost;
+    struct EditorSimulatorSelection;
     class IEditorViewportRenderer;
     class IEditorWorkspaceCommandHost;
     class IXRSimulatorArtifacts;
@@ -152,6 +153,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
     /** @brief Borrowed explicit XR host connection; observes the existing Play projection, never owns its state. */
     struct WorkspaceXrPlayConnection final {
         IEditorPlayXrHost *host{};
+        EditorSimulatorSelection *simulator{};
         const EditorXrInputPlayerSelection *playerSelection{};
         bool previewSelected{};
         std::optional<EditorPlayState> observed;
@@ -356,6 +358,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         void UpdateStatusItems();
         /** @brief Attaches the actual existing context after its canonical project input profile is installed. */
         [[nodiscard]] Result<void> AttachXrInput();
+        /** @brief Binds the primary selection or restores desktop Play while stopped. */
+        void SetSimulatorEnabled(bool enabled);
         /** @brief Forwards exact canonical Play transitions and stops affected Play on an original host failure. */
         void ObserveXrPlayState();
         /** @brief Revokes Input admission before context/profile retirement; native debt stays application-owned. */

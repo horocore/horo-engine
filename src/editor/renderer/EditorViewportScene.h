@@ -23,6 +23,13 @@ namespace Horo::Editor {
     /** @brief One backend-neutral renderable instance in the editor viewport scene. */
     using EditorViewportInstance = Render::RenderStaticMeshInstance;
 
+    /** @brief Diffuse reflectance for lit previews and the display tint for adapters that only support overlays. */
+    struct EditorViewportSurfacePaint {
+        Render::RenderInstancePresentation display;
+        Math::Vec3 linear;
+        bool tiledFloor{};
+    };
+
     /** @brief Additional source of an admitted viewport camera transition. */
     struct EditorViewportCameraCrossFade final {
         Render::RenderCameraView source;

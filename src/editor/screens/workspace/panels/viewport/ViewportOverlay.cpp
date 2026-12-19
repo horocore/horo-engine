@@ -13,12 +13,12 @@
 
 namespace Horo::Editor {
     namespace {
-        constexpr float ControlHeight = 36.0F;
-        constexpr float ControlGap = 8.0F;
-        constexpr float ToolGap = 8.0F;
-        constexpr float TopInset = 16.0F;
-        constexpr float SideInset = 16.0F;
-        constexpr float ButtonWidth = 38.0F;
+        constexpr float ControlHeight = 28.0F;
+        constexpr float ControlGap = 4.0F;
+        constexpr float ToolGap = 4.0F;
+        constexpr float TopInset = 10.0F;
+        constexpr float SideInset = 10.0F;
+        constexpr float ButtonWidth = 30.0F;
 
         enum class OverlayGlyph {
             Select,
@@ -31,15 +31,15 @@ namespace Horo::Editor {
 
         /** @brief Draws the four directional arrows of the move tool. */
         void DrawMoveGlyph(ImDrawList &drawList, const ImVec2 center, const ImU32 color, const float stroke) {
-            drawList.AddLine({center.x - 8.0F, center.y}, {center.x + 8.0F, center.y}, color, stroke);
-            drawList.AddLine({center.x, center.y - 8.0F}, {center.x, center.y + 8.0F}, color, stroke);
-            drawList.AddTriangleFilled({center.x + 10.0F, center.y}, {center.x + 5.0F, center.y - 3.0F}, {center.x + 5.0F, center.y + 3.0F},
+            drawList.AddLine({center.x - 6.4F, center.y}, {center.x + 6.4F, center.y}, color, stroke);
+            drawList.AddLine({center.x, center.y - 6.4F}, {center.x, center.y + 6.4F}, color, stroke);
+            drawList.AddTriangleFilled({center.x + 8.0F, center.y}, {center.x + 4.0F, center.y - 2.4F}, {center.x + 4.0F, center.y + 2.4F},
                                        color);
-            drawList.AddTriangleFilled({center.x - 10.0F, center.y}, {center.x - 5.0F, center.y - 3.0F}, {center.x - 5.0F, center.y + 3.0F},
+            drawList.AddTriangleFilled({center.x - 8.0F, center.y}, {center.x - 4.0F, center.y - 2.4F}, {center.x - 4.0F, center.y + 2.4F},
                                        color);
-            drawList.AddTriangleFilled({center.x, center.y - 10.0F}, {center.x - 3.0F, center.y - 5.0F}, {center.x + 3.0F, center.y - 5.0F},
+            drawList.AddTriangleFilled({center.x, center.y - 8.0F}, {center.x - 2.4F, center.y - 4.0F}, {center.x + 2.4F, center.y - 4.0F},
                                        color);
-            drawList.AddTriangleFilled({center.x, center.y + 10.0F}, {center.x - 3.0F, center.y + 5.0F}, {center.x + 3.0F, center.y + 5.0F},
+            drawList.AddTriangleFilled({center.x, center.y + 8.0F}, {center.x - 2.4F, center.y + 4.0F}, {center.x + 2.4F, center.y + 4.0F},
                                        color);
             drawList.AddCircleFilled(center, 1.7F, color);
         }
@@ -48,24 +48,24 @@ namespace Horo::Editor {
         void DrawRotateGlyph(ImDrawList &drawList, const ImVec2 center, const ImU32 color, const float stroke) {
             constexpr float start = -0.60F;
             constexpr float end = 4.20F;
-            drawList.PathArcTo(center, 8.0F, start, end, 24);
+            drawList.PathArcTo(center, 6.4F, start, end, 24);
             drawList.PathStroke(color, 0, stroke);
-            const ImVec2 tip{center.x + 8.0F * std::cos(end), center.y + 8.0F * std::sin(end)};
+            const ImVec2 tip{center.x + 6.4F * std::cos(end), center.y + 6.4F * std::sin(end)};
             const ImVec2 tangent{-std::sin(end), std::cos(end)};
             const ImVec2 radial{std::cos(end), std::sin(end)};
-            const ImVec2 base{tip.x - tangent.x * 4.5F, tip.y - tangent.y * 4.5F};
-            drawList.AddLine(tip, {base.x + radial.x * 2.6F, base.y + radial.y * 2.6F}, color, stroke);
-            drawList.AddLine(tip, {base.x - radial.x * 2.6F, base.y - radial.y * 2.6F}, color, stroke);
+            const ImVec2 base{tip.x - tangent.x * 3.6F, tip.y - tangent.y * 3.6F};
+            drawList.AddLine(tip, {base.x + radial.x * 2.08F, base.y + radial.y * 2.08F}, color, stroke);
+            drawList.AddLine(tip, {base.x - radial.x * 2.08F, base.y - radial.y * 2.08F}, color, stroke);
         }
 
         void DrawGlyph(ImDrawList &drawList, const OverlayGlyph glyph, const ImVec2 center, const ImU32 color) {
-            constexpr float stroke = 1.8F;
+            constexpr float stroke = 1.4F;
             switch (glyph) {
                 case OverlayGlyph::Select: {
-                    const std::array points{ImVec2{center.x - 7.0F, center.y - 9.0F}, ImVec2{center.x + 7.0F, center.y - 1.0F},
-                                            ImVec2{center.x + 1.0F, center.y + 1.0F}, ImVec2{center.x + 4.0F, center.y + 8.0F},
-                                            ImVec2{center.x, center.y + 9.0F},        ImVec2{center.x - 3.0F, center.y + 2.0F},
-                                            ImVec2{center.x - 7.0F, center.y + 6.0F}};
+                    const std::array points{ImVec2{center.x - 5.6F, center.y - 7.2F}, ImVec2{center.x + 5.6F, center.y - 1.0F},
+                                            ImVec2{center.x + 1.0F, center.y + 1.0F}, ImVec2{center.x + 3.2F, center.y + 6.4F},
+                                            ImVec2{center.x, center.y + 7.2F},        ImVec2{center.x - 2.4F, center.y + 1.6F},
+                                            ImVec2{center.x - 5.6F, center.y + 4.8F}};
                     drawList.AddConvexPolyFilled(points.data(), static_cast<int>(points.size()), color);
                     break;
                 }
@@ -76,28 +76,28 @@ namespace Horo::Editor {
                     DrawRotateGlyph(drawList, center, color, stroke);
                     break;
                 case OverlayGlyph::Scale:
-                    drawList.AddRect({center.x - 7.0F, center.y - 1.0F}, {center.x + 1.0F, center.y + 7.0F}, color, 0.0F, 0, stroke);
-                    drawList.AddLine({center.x - 1.0F, center.y + 1.0F}, {center.x + 7.0F, center.y - 7.0F}, color, stroke);
-                    drawList.AddLine({center.x + 2.0F, center.y - 8.0F}, {center.x + 8.0F, center.y - 8.0F}, color, stroke);
-                    drawList.AddLine({center.x + 8.0F, center.y - 8.0F}, {center.x + 8.0F, center.y - 2.0F}, color, stroke);
+                    drawList.AddRect({center.x - 5.6F, center.y - 1.0F}, {center.x + 1.0F, center.y + 5.6F}, color, 0.0F, 0, stroke);
+                    drawList.AddLine({center.x - 1.0F, center.y + 1.0F}, {center.x + 5.6F, center.y - 5.6F}, color, stroke);
+                    drawList.AddLine({center.x + 1.6F, center.y - 6.4F}, {center.x + 6.4F, center.y - 6.4F}, color, stroke);
+                    drawList.AddLine({center.x + 6.4F, center.y - 6.4F}, {center.x + 6.4F, center.y - 1.6F}, color, stroke);
                     break;
                 case OverlayGlyph::Focus:
                     for (const float x : {-1.0F, 1.0F}) {
                         for (const float y : {-1.0F, 1.0F}) {
-                            const ImVec2 corner{center.x + x * 8.0F, center.y + y * 8.0F};
-                            drawList.AddLine(corner, {corner.x - x * 5.0F, corner.y}, color, stroke);
-                            drawList.AddLine(corner, {corner.x, corner.y - y * 5.0F}, color, stroke);
+                            const ImVec2 corner{center.x + x * 6.4F, center.y + y * 6.4F};
+                            drawList.AddLine(corner, {corner.x - x * 4.0F, corner.y}, color, stroke);
+                            drawList.AddLine(corner, {corner.x, corner.y - y * 4.0F}, color, stroke);
                         }
                     }
-                    drawList.AddRect({center.x - 2.5F, center.y - 2.5F}, {center.x + 2.5F, center.y + 2.5F}, color, 0.0F, 0, 1.3F);
+                    drawList.AddRect({center.x - 2.0F, center.y - 2.0F}, {center.x + 2.0F, center.y + 2.0F}, color, 0.0F, 0, 1.3F);
                     break;
                 case OverlayGlyph::Grid:
                     for (int x = 0; x < 2; ++x)
                         for (int y = 0; y < 2; ++y)
-                            drawList.AddRect({center.x - 7.0F + static_cast<float>(x) * 8.0F,
-                                              center.y - 7.0F + static_cast<float>(y) * 8.0F},
-                                             {center.x - 2.0F + static_cast<float>(x) * 8.0F,
-                                              center.y - 2.0F + static_cast<float>(y) * 8.0F},
+                            drawList.AddRect({center.x - 5.6F + static_cast<float>(x) * 6.4F,
+                                              center.y - 5.6F + static_cast<float>(y) * 6.4F},
+                                             {center.x - 1.6F + static_cast<float>(x) * 6.4F,
+                                              center.y - 1.6F + static_cast<float>(y) * 6.4F},
                                              color, 0.0F, 0, 1.4F);
                     break;
             }
@@ -116,7 +116,6 @@ namespace Horo::Editor {
             if (selected)
                 surface = Theme::Mix(Theme::Bg2(), Theme::Accent(), 0.20F);
             drawList.AddRectFilled(position, end, Theme::U32(surface), 5.0F);
-            drawList.AddRect(position, end, Theme::U32(selected ? Theme::Accent() : Theme::Border()), 5.0F);
             ImVec4 glyphColor = selected ? Theme::Accent() : Theme::Text();
             if (!enabled)
                 glyphColor = Theme::Muted();
@@ -236,7 +235,6 @@ namespace Horo::Editor {
             const auto &metrics = DesignSystem::MetricsFor(tokens, Ui::ComponentSize::Small);
             ImDrawList &drawList = *ImGui::GetWindowDrawList();
             drawList.AddRectFilled(min, max, Theme::U32(Theme::Bg1()), tokens.radii.control);
-            drawList.AddRect(min, max, Theme::U32(Theme::Border()), tokens.radii.control);
             drawList.PushClipRect(min, max, true);
             drawList.AddText({min.x + metrics.paddingX, min.y + (row.height - ImGui::GetTextLineHeight()) * 0.5F},
                              Theme::U32(Theme::Muted()), objects.c_str());
@@ -318,7 +316,7 @@ namespace Horo::Editor {
         ImGui::SetCursorScreenPos(controlPosition);
         ImGui::PushItemWidth(140.0F);
         if (Ui::ComboControl("##Projection", &projection, projections.data(), static_cast<int>(projections.size()), fonts,
-                             {.height = ControlHeight}))
+                             {.height = ControlHeight, .borderless = true}))
             action.projection = projection == 0 ? Runtime::CameraProjection::Perspective : Runtime::CameraProjection::Orthographic;
         ImGui::PopItemWidth();
 
@@ -326,7 +324,7 @@ namespace Horo::Editor {
         int shading = 0;
         ImGui::SetCursorScreenPos({controlPosition.x + 140.0F + ControlGap, controlPosition.y});
         ImGui::PushItemWidth(116.0F);
-        (void)Ui::ComboControl("##Shading", &shading, &shaded, 1, fonts, {.height = ControlHeight});
+        (void)Ui::ComboControl("##Shading", &shading, &shaded, 1, fonts, {.height = ControlHeight, .borderless = true});
         ImGui::PopItemWidth();
 
         if (const float gridX = controlPosition.x + 140.0F + ControlGap + 116.0F + ControlGap;
@@ -343,9 +341,16 @@ namespace Horo::Editor {
             const auto row = ResolveViewportStatusRow(origin, size, state.objectCount, localization);
             const auto &visible = localization.Get("editor", "workspace.viewport.review_with_agent");
             const auto label = visible + "###ReviewViewportWithAgent";
-            if (row.actionsWidth >= ImGui::CalcTextSize(visible.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0F) {
+            const auto &tokens = Theme::GetActiveTokens();
+            const auto &metrics = DesignSystem::MetricsFor(tokens, Ui::ComponentSize::Small);
+            const float width = ImGui::CalcTextSize(visible.c_str()).x + 2 * metrics.paddingX;
+            if (row.actionsWidth >= width) {
                 ImGui::SetCursorScreenPos(row.actionsPosition);
-                action.reviewWithAgent = Ui::Button({.label = label.c_str(), .componentSize = Ui::ComponentSize::Small});
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0F);
+                action.reviewWithAgent = Ui::Button({.label = label.c_str(),
+                                                     .size = {width / tokens.sizes.uiScale, row.height / tokens.sizes.uiScale},
+                                                     .componentSize = Ui::ComponentSize::Small});
+                ImGui::PopStyleVar();
             }
         }
         ImGui::PopID();

@@ -33,7 +33,13 @@ namespace Horo::Editor {
     /** @copydoc XRSimulatorPanel::DrawPanel */
     void XRSimulatorPanel::DrawPanel(const ImVec2 &, const ImVec2 &, const EditorWorkspaceViewModel &viewModel,
                                      EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
-        switch (view_->Draw(viewModel.playState, context)) {
+        switch (view_->Draw(viewModel.playState, context, viewModel.primarySelection.has_value())) {
+            case XRSimulatorPlayAction::Bind:
+                command.command = EditorWorkspaceViewCommand::BindXrSimulator;
+                break;
+            case XRSimulatorPlayAction::Release:
+                command.command = EditorWorkspaceViewCommand::ReleaseXrSimulator;
+                break;
             case XRSimulatorPlayAction::Start:
                 command.command = EditorWorkspaceViewCommand::StartPlay;
                 break;

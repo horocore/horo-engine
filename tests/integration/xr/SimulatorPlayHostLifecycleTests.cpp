@@ -124,6 +124,27 @@ namespace {
         }
     };
 
+    TEST_CASE("Desktop simulator binds only an explicit origin and releases it on detach", "[xr][simulator][lifecycle]") {
+        Fixture fixture;
+        auto created = SimulatorPlayHost::Create({fixture.router, fixture.host->DispatchSource(),
+                                                  Runtime::FrameSchedulerConfig{}.fixedStep, {}, true});
+        Require(created);
+        auto &host = *created.Value();
+        auto port = fixture.router.ActionCollection(fixture.context);
+        Require(port);
+        CHECK(host.QuerySimulator().binding == XRSimulatorBinding::Unbound);
+        CHECK(host.AttachInput(port.Value(), fixture.source->Port()).HasError());
+        CHECK(host.BindTrackingRoot({}).HasError());
+        Require(host.BindTrackingRoot({1}));
+        Require(host.AttachInput(port.Value(), fixture.source->Port()));
+        CHECK(host.QuerySimulator().binding == XRSimulatorBinding::Bound);
+        CHECK(host.BindTrackingRoot({2}).HasError());
+        Require(host.DetachInput());
+        CHECK(host.QuerySimulator().binding == XRSimulatorBinding::Unbound);
+        CHECK(host.AttachInput(port.Value(), fixture.source->Port()).HasError());
+        CHECK(fixture.simulator->BindTrackingRoot({1}).HasError());
+    }
+
     TEST_CASE("Shared simulator readqueries revoke when the genuine document source owner retires", "[xr][simulator][lifecycle]") {
         Fixture fixture;
         const auto before = fixture.model->Snapshot();

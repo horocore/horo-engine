@@ -89,6 +89,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
           modalHost_(services.Get<EditorModalHost>()), context_(services.GetConst<EditorGuiContext>()),
           contributions_{services.Get<WorkspacePanelRegistry>(), services.Get<EditorStatusItemRegistry>()},
           input_(services.Get<Input::InputRouter>()), xr_{.host = services.TryGet<IEditorPlayXrHost>(),
+                                                          .simulator = services.TryGet<EditorSimulatorSelection>(),
                                                           .playerSelection = services.TryGetConst<EditorXrInputPlayerSelection>(),
                                                           .previewSelected = services.TryGetConst<EditorXrPreviewSelected>() != nullptr},
           view_(context_, contributions_.panels, services.Get<std::uintptr_t>(), input_.router, input_.context,
@@ -434,6 +435,10 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         using enum EditorWorkspaceViewCommand;
         if (command.command == None)
             return;
+        if (command.command == BindXrSimulator || command.command == ReleaseXrSimulator) {
+            SetSimulatorEnabled(command.command == BindXrSimulator);
+            return;
+        }
         if (command.command == ReviewSourceProposal) {
             const auto &documents = controller_->ViewModel().Source().documents;
             if (command.sourceReview &&

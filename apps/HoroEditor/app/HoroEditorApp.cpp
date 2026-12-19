@@ -404,7 +404,7 @@ namespace Horo::Editor {
             bool xrInputPlayerValid{true};
             bool xrSimulator{};
             bool xrEdit{};
-            bool localAgent{};
+            bool localAgent{true};
             EditorModelProviderOptions aiProviders;
             bool aiOperationLimitsValid{true};
             std::optional<bool> prefabGranted{false};
@@ -552,11 +552,24 @@ namespace Horo::Editor {
             emphasisCfg.OversampleH = 3;
             emphasisCfg.OversampleV = 2;
             emphasisCfg.RasterizerDensity = rasterizerDensity;
-            f.sans = atlas.AddFontFromFileTTF(AssetPath("fonts/inter/InterVariable.ttf").c_str(), Theme::FontPx::Sans, &sansCfg, ranges);
-            f.sansCompact = atlas.AddFontFromFileTTF(AssetPath("fonts/inter/InterVariable.ttf").c_str(), Theme::FontPx::SansCompact,
-                                                     &compactCfg, ranges);
-            f.sansEmphasis = atlas.AddFontFromFileTTF(AssetPath("fonts/inter/InterVariable.ttf").c_str(), Theme::FontPx::SansEmphasis,
-                                                      &emphasisCfg, ranges);
+            const auto bundledSans = AssetPath("fonts/inter/InterVariable.ttf");
+            auto regular = bundledSans;
+            auto emphasis = bundledSans;
+#if defined(_WIN32)
+            if (const char *windows = std::getenv("WINDIR")) {
+                const auto directory = std::filesystem::path{windows} / "Fonts";
+                std::error_code error;
+                if (std::filesystem::is_regular_file(directory / "segoeui.ttf", error)) {
+                    regular = (directory / "segoeui.ttf").string();
+                    emphasis = std::filesystem::is_regular_file(directory / "seguisb.ttf", error)
+                                   ? (directory / "seguisb.ttf").string()
+                                   : regular;
+                }
+            }
+#endif
+            f.sans = atlas.AddFontFromFileTTF(regular.c_str(), Theme::FontPx::Sans, &sansCfg, ranges);
+            f.sansCompact = atlas.AddFontFromFileTTF(regular.c_str(), Theme::FontPx::SansCompact, &compactCfg, ranges);
+            f.sansEmphasis = atlas.AddFontFromFileTTF(emphasis.c_str(), Theme::FontPx::SansEmphasis, &emphasisCfg, ranges);
 
             ImFontConfig iconCfg{};
             iconCfg.OversampleH = 3;
@@ -1358,6 +1371,7 @@ namespace Horo::Editor {
 #endif
             std::shared_ptr<Application::Internal::SimulatorPlayHost> simulator;
             std::unique_ptr<XRSimulatorModel> simulatorModel;
+            EditorSimulatorSelection simulatorSelection;
             Render::RenderTargetHandle viewportTarget;
             std::optional<Application::Internal::RuntimeUiPaintPort> uiRetirement;
             bool retirementBegun{false};
@@ -2006,6 +2020,7 @@ namespace Horo::Editor {
             const ConfigurationService &configuration;
             std::shared_ptr<ConfigurationService> configurationOwner;
             bool healthy{false}; /**< Set only after runtime startup and a normal, completed main-loop closure. */
+            EditorWindowCaption caption{};
         };
 
         /** @brief Independent presentation values from one visual accessibility revision. */
@@ -2922,7 +2937,7 @@ namespace Horo::Editor {
                 auto &composition = p_->presentation.composition;
                 // The router borrows this snapshot through the later GUI/update phases; a local copy would expire on return.
                 const Input::RawInputSnapshot &raw = p_->inputBackend.Commit();
-                if (composition.simulator) {
+                if (composition.simulator && (!composition.simulatorSelection.bind || composition.simulatorSelection.selected)) {
                     if (auto built = composition.simulator->BuildInputSnapshot(context, raw); built.HasError())
                         return built;
                 }
@@ -3140,6 +3155,7 @@ namespace Horo::Editor {
                     ApplyEditorThemeAccessibility(*visualAccessibility_, *p_->presentation.window, displayToWindowScale_);
                 const auto surface = Theme::Bg0();
                 const auto text = Theme::Text();
+                windowChrome_.SyncCaption(*p_->presentation.window, p_->caption);
                 windowChrome_.Update(*p_->presentation.window, {{surface.x, surface.y, surface.z}, {text.x, text.y, text.z}});
                 if (const auto updated = UpdatePacingSurface(); updated.HasError())
                     return updated;
@@ -3215,7 +3231,8 @@ namespace Horo::Editor {
 
             /** @brief Declares the historical linear scene background's version-one ingress separately from the UI backdrop. */
             Render::ClearColor ViewportSceneClearColor() const {
-                const Render::ClearColor legacy{0.035F, 0.045F, 0.070F, 1.0F};
+                const auto rgb = viewportSceneState_->Background().value_or(Math::Vec3{0.035F, 0.045F, 0.070F});
+                const Render::ClearColor legacy{rgb.x, rgb.y, rgb.z, 1.0F};
                 if (!p_->presentation.viewportRenderer.ColorDiagnostics().active)
                     return legacy;
                 const auto ap1 = Render::ConvertSceneColorToAcesCg({legacy.red, legacy.green, legacy.blue},
@@ -3229,6 +3246,7 @@ namespace Horo::Editor {
                 if (!frameState_.guiFrameStarted)
                     return Result<void>::Success();
 
+                p_->caption.height = 0;
                 GuiLive::Invoke<&GuiScreenHost::Draw>(liveGui_.Registry(), *screenHost_);
                 if (consoleView_) {
                     consoleView_->Draw(p_->localization, p_->fonts, ConsolePresentationBlocked(), std::chrono::steady_clock::now());
@@ -3262,6 +3280,9 @@ namespace Horo::Editor {
                         return resized;
                     const auto editorScene = currentWorld.owner.IsValid() ? EditorViewportSceneView{} : viewportSceneState_->View();
                     auto &renderer = p_->presentation.viewportRenderer;
+                    renderer.RequestDaylightSky(viewportSceneState_->Background().has_value());
+                    renderer.RequestSurfacePaint(currentWorld.owner.IsValid() ? std::span<const EditorViewportSurfacePaint>{}
+                                                                              : viewportSceneState_->AuthoredTints());
                     if (const auto camera = renderer.PrepareCameraCrossFadeFrame(editorScene.cameraCrossFade); camera.HasError())
                         return camera;
                     if (const auto motion = renderer.PrepareTemporalMotion(editorScene.motion); motion.HasError())
@@ -4158,27 +4179,32 @@ namespace Horo::Editor {
 #endif
 
         bool ComposeEditorSimulator(RunEditorMainLoopParams &p, const Runtime::RuntimeHost &runtime, const Duration fixedStep) {
-            if (!p.options.xrSimulator)
-                return true;
             auto &composition = p.presentation.composition;
 #if defined(HORO_HAS_OPENXR_VULKAN_HOST)
             if (composition.xrSession) {
+                if (!p.options.xrSimulator)
+                    return true;
                 LOG_ERROR("editor.xr", "Simulator and native XR selection are mutually exclusive.");
                 return false;
             }
 #endif
-            if (!p.options.xrTrackingRootValid || !p.options.xrTrackingRoot) {
+            if (p.options.xrSimulator && (!p.options.xrTrackingRootValid || !p.options.xrTrackingRoot)) {
                 LOG_ERROR("editor.xr", "Simulator requires an explicit --xr-tracking-root object in the selected project Scene.");
                 return false;
             }
             auto created = Application::Internal::SimulatorPlayHost::Create(
-                {p.inputRouter, runtime.DispatchSource(), fixedStep, *p.options.xrTrackingRoot});
+                {p.inputRouter, runtime.DispatchSource(), fixedStep,
+                 p.options.xrSimulator ? *p.options.xrTrackingRoot : Runtime::SceneObjectId{}, !p.options.xrSimulator});
             if (created.HasError()) {
                 LOG_ERROR("editor.xr", "%s", created.ErrorValue().message.c_str());
                 return false;
             }
             composition.simulator = std::move(created).Value();
             composition.simulatorModel = std::make_unique<XRSimulatorModel>(composition.simulator);
+            if (!p.options.xrSimulator)
+                composition.simulatorSelection.bind = [host = composition.simulator.get()](Runtime::SceneObjectId root) {
+                    return host->BindTrackingRoot(root);
+                };
             return true;
         }
 
@@ -4197,7 +4223,7 @@ namespace Horo::Editor {
         }
 
         IEditorPlayXrHost *SelectedEditorPlayHost(const EditorRenderComposition &composition) noexcept {
-            if (composition.simulator)
+            if (composition.simulator && !composition.simulatorSelection.bind)
                 return composition.simulator.get();
 #if defined(HORO_HAS_OPENXR_VULKAN_HOST)
             return composition.xrPlay.get();
@@ -4276,7 +4302,10 @@ namespace Horo::Editor {
         void RegisterEditorSimulator(GuiScreenHost &screen, EditorRenderComposition &composition) {
             if (!composition.simulator)
                 return;
-            screen.Services().Register<IEditorPlayXrHost>(*composition.simulator);
+            if (composition.simulatorSelection.bind)
+                screen.Services().Register<EditorSimulatorSelection>(composition.simulatorSelection);
+            else
+                screen.Services().Register<IEditorPlayXrHost>(*composition.simulator);
             screen.Services().Register<XRSimulatorModel>(*composition.simulatorModel);
         }
 
@@ -4622,6 +4651,9 @@ namespace Horo::Editor {
             EditorSettingsSnapshot settingsSnapshot = p.settings.Snapshot();
             EditorGuiContext guiContext{p.engineEvents, p.editorEvents, p.localization, themeContext, settingsSnapshot};
             guiContext.inputRouter = &p.inputRouter;
+#if defined(_WIN32)
+            guiContext.caption = &p.caption;
+#endif
             std::optional<UpdateExperienceSession> updateSession;
             ConfigureUpdateExperience(p, guiContext, updateSession);
 
@@ -4733,6 +4765,8 @@ namespace Horo::Editor {
             Application::Internal::ConfigureEditorPlaySavePolicy(playPolicy, p.background.jobs, p.operationServices.operationStore, clock,
                                                                  wallClock, std::move(playSaveSupplement));
             playPolicy.xrHost = SelectedEditorPlayHost(p.presentation.composition);
+            if (xrComposition.simulatorSelection.bind)
+                playPolicy.simulatorSelection = &xrComposition.simulatorSelection;
 #if defined(HORO_HAS_OPENXR_VULKAN_HOST)
             if (auto *xr = p.presentation.composition.xrPlay.get(); xr && playPolicy.xrHost == xr && xr->AuthoredLocomotion()) {
                 playPolicy.xrLocomotion = [xr](Application::Internal::ScenePhysicsHost &physics, const Runtime::RuntimeSceneView &scene,

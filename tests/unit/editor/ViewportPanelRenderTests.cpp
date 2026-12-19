@@ -138,7 +138,8 @@ TEST_CASE("Viewport Panel Render Tests", "[unit][editor]") {
     };
 
     io.AddFocusEvent(true);
-    io.AddMousePosEvent(80.0F, 54.0F);
+    // Target the projection selector inside the compact first toolbar row.
+    io.AddMousePosEvent(80.0F, 32.0F);
     io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
     drawFrame();
     command = {};

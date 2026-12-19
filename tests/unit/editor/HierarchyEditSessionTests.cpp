@@ -151,7 +151,7 @@ TEST_CASE("Hierarchy row layout preserves icon columns and safely shrinks the la
 
     const HierarchyRowLayout regular = CalculateHierarchyRowLayout(280.0F, 0, 1.0F, 36.0F);
     REQUIRE((regular.IsValid()));
-    REQUIRE((regular.height == 30.0F));
+    REQUIRE((regular.height == 22.0F));
     REQUIRE((regular.row.minimum == 0.0F));
     REQUIRE((regular.row.maximum == 280.0F));
     REQUIRE((regular.chevron.minimum == 7.0F));

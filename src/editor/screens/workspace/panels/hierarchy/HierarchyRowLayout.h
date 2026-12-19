@@ -58,7 +58,7 @@ namespace Horo::Editor {
         const float clampedActionsWidth = std::clamp(actionsWidth, 0.0F, width);
 
         HierarchyRowLayout layout;
-        layout.height = 30.0F * scale;
+        layout.height = 22.0F * scale;
         layout.row = {0.0F, width};
         const float actionsMaximum = std::max(0.0F, width - rightPadding);
         layout.actions = {std::max(0.0F, actionsMaximum - clampedActionsWidth), actionsMaximum};

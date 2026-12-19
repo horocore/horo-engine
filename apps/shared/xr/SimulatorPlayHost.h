@@ -16,6 +16,7 @@ namespace Horo::Application::Internal {
         Runtime::RuntimeDispatchSource dispatch;
         Duration fixedStep;
         Runtime::SceneObjectId trackingRoot;
+        bool workspaceSelectable{}; /**< Defer root selection until the workspace explicitly binds input. */
     };
 
     /** @brief Exact committed simulator Aim and Scene evidence, without retaining a pose or ray. */
@@ -49,6 +50,8 @@ namespace Horo::Application::Internal {
         /** @param composition Existing real Input/scheduler parents and explicit authored tracking root.
          * @return Cold adapter; fake runtime is deferred until actual Scene participant preparation. */
         [[nodiscard]] static Result<std::shared_ptr<SimulatorPlayHost>> Create(SimulatorPlayHostComposition composition);
+        /** @brief Selects a valid root while detached. @param root Authored object. @return Host or admission failure. */
+        [[nodiscard]] Result<Editor::IEditorPlayXrHost *> BindTrackingRoot(Runtime::SceneObjectId root);
         ~SimulatorPlayHost() override;
         [[nodiscard]] Result<void> AttachInput(const Input::InputActionCollection &input,
                                                const Editor::EditorXrSceneSourcePort &geometry) override;

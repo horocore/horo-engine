@@ -6,7 +6,7 @@
 
 namespace Horo::Editor {
     namespace {
-        constexpr std::size_t CircleSegments = 32;
+        constexpr std::size_t CircleSegments = 76;  // Three rings and six arrows fit the shared 512-vertex overlay.
 
         [[nodiscard]] bool AppendLine(LightVisualizerGeometry &geometry, const Math::Vec3 start, const Math::Vec3 end) noexcept {
             if (geometry.vertexCount + 2 > geometry.positions.size())

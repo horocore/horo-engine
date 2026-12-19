@@ -21,6 +21,18 @@ namespace Horo::Editor::Theme {
 }
 
 namespace Horo::Editor {
+    /** @brief Window actions routed to the host on the main thread. */
+    enum class EditorWindowAction { None, Minimize, ToggleMaximize, Close };
+
+    /** @brief Host-owned workspace caption. The view publishes drag bounds in GUI coordinates each frame. */
+    struct EditorWindowCaption {
+        float height{};
+        float dragStart{};
+        float dragEnd{};
+        bool maximized{};
+        EditorWindowAction action{};
+    };
+
     class EditorDataBus;
     class NotificationService;
     class ILocalizationService;
@@ -55,5 +67,6 @@ namespace Horo::Editor {
         IEditorMicrophoneRecorder *microphoneRecorder = nullptr;     /**< Optional host-owned project recording controls. */
         const EditorPlayCaptionPreview *playCaptions = nullptr;      /**< Owner-lane desktop Play HUD preview. */
         IEditorMicrophoneMonitor *microphoneMonitor = nullptr;       /**< Optional host-owned local listening controls. */
+        EditorWindowCaption *caption = nullptr; /**< Optional host-owned custom workspace title bar. */
     };
 }  // namespace Horo::Editor

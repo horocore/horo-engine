@@ -31,12 +31,20 @@ namespace Horo::Editor {
 
     /** @copydoc XRSimulatorPanelView::DrawIcon */
     void XRSimulatorPanelView::DrawIcon(ImDrawList *drawList, const ImVec2 &position, const ImVec2 &size, ImU32 color) {
-        drawList->AddRect(ImVec2(position.x + 3, position.y + 6), ImVec2(position.x + size.x - 3, position.y + size.y - 6), color, 4);
+        const ImVec2 c{position.x + size.x * 0.5F, position.y + size.y * 0.5F};
+        const ImVec2 visor[]{{c.x - 9, c.y + 3}, {c.x - 8, c.y - 4}, {c.x - 6, c.y - 5}, {c.x + 6, c.y - 5},
+                             {c.x + 8, c.y - 4}, {c.x + 9, c.y + 3}, {c.x + 7, c.y + 5}, {c.x + 3, c.y + 5},
+                             {c.x, c.y + 2}, {c.x - 3, c.y + 5}, {c.x - 7, c.y + 5}};
+        drawList->AddPolyline(visor, 11, color, ImDrawFlags_Closed, 1.5F);
+        drawList->AddCircleFilled({c.x - 4, c.y}, 1.6F, color);
+        drawList->AddCircleFilled({c.x + 4, c.y}, 1.6F, color);
     }
 
     /** @copydoc XRSimulatorPanelView::Button */
-    bool XRSimulatorPanelView::Button(const EditorGuiContext &context, const char *key) const {
-        return Ui::Button({.label = textScope_.Text(context.localization, key).c_str(), .style = {.width = Ui::StyleWidth::FillAvailable}});
+    bool XRSimulatorPanelView::Button(const EditorGuiContext &context, const char *key, ActionStyle style) const {
+        return Ui::Button({.label = textScope_.Text(context.localization, key).c_str(),
+                           .variant = style == ActionStyle::Primary ? Ui::ButtonVariant::Primary : Ui::ButtonVariant::Secondary,
+                           .style = {.width = Ui::StyleWidth::FillAvailable}});
     }
 
     /** @copydoc XRSimulatorPanelView::ClearStatus */
@@ -72,7 +80,7 @@ namespace Horo::Editor {
                                                          const EditorGuiContext &context) {
         XRSimulatorPlayAction action = XRSimulatorPlayAction::None;
         if (playState == EditorPlayState::Paused) {
-            if (Button(context, "run"))
+            if (Button(context, "run", ActionStyle::Primary))
                 action = XRSimulatorPlayAction::Resume;
             if (Button(context, "step")) {
                 const auto stepped = model_->Apply({snapshot.state.session.session, XRSimulatorCommandKind::Step, {}});
@@ -80,7 +88,7 @@ namespace Horo::Editor {
                 if (stepped.HasValue())
                     action = XRSimulatorPlayAction::Step;
             }
-        } else if (Button(context, "pause"))
+        } else if (Button(context, "pause", ActionStyle::Primary))
             action = XRSimulatorPlayAction::Pause;
         if (Button(context, "reset"))
             Apply(snapshot, XRSimulatorCommandKind::Reset);
@@ -196,26 +204,52 @@ namespace Horo::Editor {
     }
 
     /** @copydoc XRSimulatorPanelView::Draw */
-    XRSimulatorPlayAction XRSimulatorPanelView::Draw(const EditorPlayState playState, const EditorGuiContext &context) {
-        ImGui::TextWrapped("%s", textScope_.Text(context.localization, "evidence").c_str());
+    XRSimulatorPlayAction XRSimulatorPanelView::Draw(const EditorPlayState playState, const EditorGuiContext &context, const bool hasSelection) {
+        const auto heading = [&](const char *key) {
+            ImGui::PushTextWrapPos(0.0F);
+            Ui::SectionTitle(textScope_.Text(context.localization, key).c_str(), context.theme.fonts);
+            ImGui::PopTextWrapPos();
+        };
+        const auto hint = [&](const char *key) {
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, textScope_.Text(context.localization, key), Theme::Muted(),
+                            context.theme.fonts);
+        };
+        hint("evidence");
+        ImGui::Separator();
         const auto snapshot = model_ ? model_->Snapshot() : XRSimulatorView{};
         if (!snapshot.available || statusSession_ != snapshot.state.session.session) {
             statusSession_ = snapshot.state.session.session;
             ClearStatus();
         }
         if (!snapshot.available) {
+            heading("origin_title");
+            const bool stopped = playState == EditorPlayState::Idle || playState == EditorPlayState::Failed;
+            if (!model_ || !stopped) {
+                ImGui::TextWrapped("%s", textScope_.Text(context.localization, model_ ? "stop_first" : "unavailable").c_str());
+                return XRSimulatorPlayAction::None;
+            }
+            if (snapshot.binding == XRSimulatorBinding::Unbound) {
+                hint("select_root");
+                return hasSelection && Button(context, "bind", ActionStyle::Primary) ? XRSimulatorPlayAction::Bind : XRSimulatorPlayAction::None;
+            }
             ImGui::TextWrapped("%s", textScope_.Text(context.localization, "inactive").c_str());
-            return model_ && Button(context, "start") ? XRSimulatorPlayAction::Start : XRSimulatorPlayAction::None;
+            if (Button(context, "start", ActionStyle::Primary))
+                return XRSimulatorPlayAction::Start;
+            return snapshot.binding == XRSimulatorBinding::Bound && Button(context, "release") ? XRSimulatorPlayAction::Release
+                                                                                              : XRSimulatorPlayAction::None;
         }
         // Keep feedback above the controls even when the simulator fills several scroll pages.
         if (hasError_)
             ImGui::TextWrapped("%s", textScope_.Text(context.localization, "error").c_str());
         if (!status_.empty())
             ImGui::TextWrapped("%s", status_.c_str());
+        heading("controls_title");
         const auto action = DrawPlay(snapshot, playState, context);
         DrawControls(snapshot, context);
         DrawHands(snapshot, context);
+        heading("events_title");
         DrawEvents(snapshot, context);
+        heading("capture_title");
         DrawCapture(snapshot, context);
         DrawArtifacts(snapshot, context);
         return action;

@@ -43,14 +43,42 @@ namespace Horo::Editor {
             return std::fabs(coordinate) <= spacing * 0.0001F;
         }
 
+        /** @brief Camera-facing ribbon scale in world units per unit of view depth, or constant for orthographic views. */
+        struct GridStroke {
+            Math::Vec3 eye;
+            Math::Vec3 forward;
+            float halfWidth;
+            float nearPlane;
+            bool perspective;
+        };
+
+        /** @brief Clips before widening so a stroke crossing the eye cannot fold onto itself. */
         [[nodiscard]] bool AppendStroke(std::array<Math::Vec3, ViewportGridGeometry::MaxRegularVertices> &positions, std::size_t &count,
-                                        const Math::Vec3 start, const Math::Vec3 end, const Math::Vec3 halfWidth) noexcept {
+                                        Math::Vec3 start, Math::Vec3 end, const GridStroke &stroke) noexcept {
+            float a = Math::Dot(start - stroke.eye, stroke.forward);
+            float b = Math::Dot(end - stroke.eye, stroke.forward);
+            if (a < stroke.nearPlane && b < stroke.nearPlane)
+                return true;
+            if (a < stroke.nearPlane) {
+                start = start + (end - start) * ((stroke.nearPlane - a) / (b - a));
+                a = stroke.nearPlane;
+            } else if (b < stroke.nearPlane) {
+                end = end + (start - end) * ((stroke.nearPlane - b) / (a - b));
+                b = stroke.nearPlane;
+            }
+            const auto normal = Math::Cross(end - start, stroke.perspective ? start - stroke.eye : stroke.forward);
+            const auto screenNormal = normal - stroke.forward * Math::Dot(normal, stroke.forward);
+            if (Math::Length(screenNormal) <= Math::DefaultEpsilon)
+                return true;
             if (count + VerticesPerStroke > positions.size())
                 return false;
-            const Math::Vec3 startMinimum = start - halfWidth;
-            const Math::Vec3 startMaximum = start + halfWidth;
-            const Math::Vec3 endMinimum = end - halfWidth;
-            const Math::Vec3 endMaximum = end + halfWidth;
+            const auto offset = Math::Normalize(screenNormal) * stroke.halfWidth;
+            const auto startOffset = offset * (stroke.perspective ? a : 1.0F);
+            const auto endOffset = offset * (stroke.perspective ? b : 1.0F);
+            const Math::Vec3 startMinimum = start - startOffset;
+            const Math::Vec3 startMaximum = start + startOffset;
+            const Math::Vec3 endMinimum = end - endOffset;
+            const Math::Vec3 endMaximum = end + endOffset;
             positions[count++] = startMinimum;
             positions[count++] = endMinimum;
             positions[count++] = startMaximum;
@@ -131,8 +159,14 @@ namespace Horo::Editor {
         const float maximumX = centerX + halfExtent;
         const float minimumZ = centerZ - halfExtent;
         const float maximumZ = centerZ + halfExtent;
-        const float strokeWidth = output.minorSpacing * request.targetLineWidthPixels / request.targetMinorSpacingPixels;
-        const float halfStrokeWidth = strokeWidth * 0.5F;
+        const auto &projection = request.camera.projection;
+        const bool perspective = projection.kind == Render::RenderProjectionKind::Perspective;
+        const float halfHeight = perspective ? std::tan(projection.verticalFovRadians * 0.5F) : projection.orthographicHeight * 0.5F;
+        const GridStroke stroke{request.camera.position, Math::Normalize(request.camera.target - request.camera.position),
+                                halfHeight * request.targetLineWidthPixels / request.viewportHeightPixels, projection.nearPlane, perspective};
+        // An edge-on plane projects to one line. Widening its overlapping strokes would obscure the horizon.
+        if (std::abs(perspective ? stroke.eye.y : stroke.forward.y) <= Math::DefaultEpsilon)
+            return output.IsValid();
 
         for (std::int64_t offset = -static_cast<std::int64_t>(halfLineCount); offset <= static_cast<std::int64_t>(halfLineCount);
              ++offset) {
@@ -143,7 +177,7 @@ namespace Horo::Editor {
             if (const bool appendedX =
                     isAxisX ? AppendLine(output.axisPositions, output.axisVertexCount, {x, 0.0F, minimumZ}, {x, 0.0F, maximumZ})
                             : AppendStroke(output.regularPositions, output.regularVertexCount, {x, 0.0F, minimumZ}, {x, 0.0F, maximumZ},
-                                           {halfStrokeWidth, 0.0F, 0.0F});
+                                           stroke);
                 !appendedX) {
                 return false;
             }
@@ -152,7 +186,7 @@ namespace Horo::Editor {
             if (const bool appendedZ =
                     isAxisZ ? AppendLine(output.axisPositions, output.axisVertexCount, {minimumX, 0.0F, z}, {maximumX, 0.0F, z})
                             : AppendStroke(output.regularPositions, output.regularVertexCount, {minimumX, 0.0F, z}, {maximumX, 0.0F, z},
-                                           {0.0F, 0.0F, halfStrokeWidth});
+                                           stroke);
                 !appendedZ) {
                 return false;
             }

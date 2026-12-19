@@ -15,6 +15,11 @@
 
 namespace Horo::Editor {
     namespace {
+        /** @brief Converts UTF-8 draft text into a native path for validation and creation. */
+        [[nodiscard]] std::filesystem::path DraftPath(std::string_view text) {
+            return std::filesystem::path{std::u8string{text.begin(), text.end()}};
+        }
+
         /**
          * @brief Checks if a string contains file path separators.
          * @param value String to inspect.
@@ -70,7 +75,7 @@ namespace Horo::Editor {
          * @return The constructed request.
          */
         [[nodiscard]] ProjectCreationRequest MakeRequest(const ProjectCreationDraft &draft) {
-            return {draft.templateId,       draft.projectName,           std::filesystem::path{draft.projectPath},
+            return {draft.templateId,       draft.projectName,           DraftPath(draft.projectPath),
                     draft.projectVersion,   draft.defaultScene,          draft.renderBackend,
                     draft.physicsEnabled,   draft.targetFrameRate,       draft.buildProfile,
                     draft.assetCompression, draft.textureCompression,    draft.targetPlatform,
@@ -142,12 +147,14 @@ namespace Horo::Editor {
 
     /** @copydoc ProjectCreationController::SetProjectParentDirectory */
     void ProjectCreationController::SetProjectParentDirectory(const std::filesystem::path &parentDirectory) {
-        if (Text::IsBlank(parentDirectory.string()) || Text::IsBlank(draft_.projectName) || HasPathSeparator(draft_.projectName) ||
+        const auto parent = parentDirectory.u8string();
+        if (Text::IsBlank(std::string{parent.begin(), parent.end()}) || Text::IsBlank(draft_.projectName) || HasPathSeparator(draft_.projectName) ||
             IsInvalidFolderName(draft_.projectName)) {
             draft_.projectPath.clear();
             return;
         }
-        draft_.projectPath = (parentDirectory / std::filesystem::path{draft_.projectName}).string();
+        const auto destination = (parentDirectory / DraftPath(draft_.projectName)).u8string();
+        draft_.projectPath.assign(destination.begin(), destination.end());
     }
 
     /** @copydoc ProjectCreationController::SetTemplateId */
@@ -296,7 +303,7 @@ namespace Horo::Editor {
             return validation;
         }
 
-        switch (const ProjectCreationLocation location = InspectProjectCreationLocation(draft_.projectPath); location.kind) {
+        switch (const ProjectCreationLocation location = InspectProjectCreationLocation(DraftPath(draft_.projectPath)); location.kind) {
             case OccupiedDirectory:
                 validation.diagnostics.emplace_back(ProjectPathOccupied,
                                                     "Project directory already contains files; choose an empty folder or import it.");

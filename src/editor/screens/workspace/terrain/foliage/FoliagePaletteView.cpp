@@ -47,10 +47,12 @@ namespace Horo::Editor {
 
     /** @copydoc DrawFoliagePaletteIcon */
     void DrawFoliagePaletteIcon(ImDrawList *draw, const ImVec2 &position, const ImVec2 &size, ImU32 color) {
-        const ImVec2 tip{position.x + size.x * .5F, position.y + size.y * .15F};
-        draw->AddTriangle(tip, {position.x + size.x * .2F, position.y + size.y * .7F},
-                          {position.x + size.x * .8F, position.y + size.y * .7F}, color);
-        draw->AddLine({tip.x, position.y + size.y * .55F}, {tip.x, position.y + size.y * .9F}, color);
+        const ImVec2 c{position.x + size.x * 0.5F, position.y + size.y * 0.5F};
+        const ImVec2 tip{c.x + 7, c.y - 8};
+        const ImVec2 base{c.x - 5, c.y + 5};
+        draw->AddBezierCubic(base, {c.x - 11, c.y - 6}, {c.x + 2, c.y - 4}, tip, color, 1.5F);
+        draw->AddBezierCubic(tip, {c.x + 8, c.y + 2}, {c.x + 4, c.y + 8}, base, color, 1.5F);
+        draw->AddLine({c.x - 8, c.y + 8}, {c.x + 3, c.y - 2}, color, 1.5F);
     }
 
     /** @copydoc DrawFoliagePalette */
@@ -59,7 +61,6 @@ namespace Horo::Editor {
         FoliagePaletteIntent intent;
         ImGui::SetCursorScreenPos(position);
         ImGui::BeginChild("##foliage_palette", size);
-        Ui::SectionTitle(kFoliagePaletteText.Text(context.localization, "panel.foliage_palette").c_str(), context.theme.fonts);
         if (frame.palette) {
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, kFoliagePaletteText.Text(context.localization, "foliage.authoring_hint"),
                             Theme::Muted(), context.theme.fonts);
@@ -70,6 +71,9 @@ namespace Horo::Editor {
             DrawCreation(frame, intent, context);
             DrawTypes(frame, intent, context);
         } else {
+            ImGui::PushTextWrapPos(0.0F);
+            Ui::SectionTitle(kFoliagePaletteText.Text(context.localization, "foliage.empty_title").c_str(), context.theme.fonts);
+            ImGui::PopTextWrapPos();
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, kFoliagePaletteText.Text(context.localization, "foliage.choose_terrain"),
                             Theme::Muted(), context.theme.fonts);
         }

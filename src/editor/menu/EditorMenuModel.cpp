@@ -187,6 +187,8 @@ namespace Horo::Editor {
                                     Command("web_workspace.menu.destruction_setup"),
                                     Command("web_workspace.menu.save_load_manager", EditorMenuAction::OpenSaveLoadManager, true),
                                     Command("web_workspace.menu.post_processing_stack"),
+                                    Command("web_workspace.menu.ai_assistant", EditorMenuAction::OpenLocalAgent, true),
+                                    Command("workspace.xr_simulator.title", EditorMenuAction::OpenXrSimulator, true),
                                     Command("web_workspace.menu.xr_setup", EditorMenuAction::OpenXrSetup, true),
                                 }),
                         Submenu("web_workspace.menu.diagnostics",

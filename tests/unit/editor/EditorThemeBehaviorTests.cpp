@@ -455,11 +455,11 @@ TEST_CASE("Custom theme parsing accepts supported colors and token overrides", "
     using namespace Horo::Editor;
 
     const auto defaults = DesignSystem::DefaultDesignTokens();
-    REQUIRE(defaults.typography.sansBase == 18.0F);
-    REQUIRE(defaults.typography.sansCompactBase == 18.0F);
-    REQUIRE(defaults.typography.caption == 18.0F);
-    REQUIRE(defaults.typography.label == 18.0F);
-    REQUIRE(Theme::FontPx::SansCompact == 18.0F);
+    REQUIRE(defaults.typography.sansBase == 17.0F);
+    REQUIRE(defaults.typography.sansCompactBase == 16.0F);
+    REQUIRE(defaults.typography.caption == 16.0F);
+    REQUIRE(defaults.typography.label == 17.0F);
+    REQUIRE(Theme::FontPx::SansCompact == 16.0F);
     REQUIRE(Theme::FontPx::Icon == 20.0F);
 
     Horo::Editor::Tests::HeadlessEditorGuiFixture imgui;

@@ -257,7 +257,9 @@ namespace Horo::Application::Internal {
         Editor::EditorProjectPlaySceneFactory ProjectFactory(JobSystem &jobs, EditorProjectScenePolicy policy,
                                                              const ScenePhysicsIdentityRange range) {
             return [&jobs, policy = std::move(policy), range](const std::filesystem::path &root, const Runtime::SceneRuntimeId identity,
-                                                              const Runtime::RuntimeSceneDefinition &definition) {
+                                                              const Runtime::RuntimeSceneDefinition &definition) mutable {
+                if (policy.simulatorSelection)
+                    policy.xrHost = policy.simulatorSelection->selected;
                 if (identity.value < range.first.value || identity.value > range.last.value)
                     return Result<std::unique_ptr<Editor::EditorPlaySceneHost>>::Failure(MakeError(InvalidProjectScene));
                 auto host = std::make_unique<ProjectPlaySceneHost>(identity, range);

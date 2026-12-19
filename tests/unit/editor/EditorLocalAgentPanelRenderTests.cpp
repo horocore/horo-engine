@@ -133,8 +133,41 @@ namespace {
             return nullptr;
         }
 
+        ImGuiWindow *Composer() const {
+            for (auto *window : ImGui::GetCurrentContext()->Windows)
+                if (window->Active && window->ParentWindow && std::string_view{window->Name}.find("##ChatComposer") != std::string_view::npos &&
+                    window->ParentWindow->ParentWindow == nullptr)
+                    return window;
+            return nullptr;
+        }
+
+        void OpenModel(const bool cloud = false) {
+            Draw(420);
+            auto *composer = Composer();
+            REQUIRE(composer);
+            ImGui::FocusWindow(composer);
+            ImGui::ActivateItemByID(composer->GetID(gui.localization.Get("editor", cloud ? "workspace.local_agent.chat_cloud" : "workspace.local_agent.chat_local").c_str()));
+            Draw(420);
+            Draw(420);
+        }
+
+        void ToggleTools() {
+            auto *composer = Composer();
+            REQUIRE(composer);
+            ImGui::FocusWindow(composer);
+            ImGui::ActivateItemByID(ImHashStr("##icon-button", 0, composer->GetID("##Attachments")));
+            Draw(420);
+            Draw(420);
+        }
+
+        ImGuiWindow *Owner(const std::string_view id) const {
+            if (id == "##Prompt" || id == "##CloudPrompt" || id == "###ask" || id == "###cloud_review")
+                return Composer();
+            return ChatWindow();
+        }
+
         void Activate(const char *id, const bool text = false) {
-            auto *chat = ChatWindow();
+            auto *chat = Owner(id);
             REQUIRE(chat);
             ImGui::FocusWindow(chat);
             ImGui::ActivateItemByID(chat->GetID(id));
@@ -172,7 +205,7 @@ namespace {
 
         void Enter(const char *id, const char *value) {
             Activate(id, true);
-            REQUIRE(ImGui::GetActiveID() == ChatWindow()->GetID(id));
+            REQUIRE(ImGui::GetActiveID() == Owner(id)->GetID(id));
             ImGui::GetIO().AddInputCharactersUTF8(value);
             Draw(420);
         }
@@ -1038,6 +1071,7 @@ namespace {
         };
         const auto switchToCloud = [](LocalAgentFixture &fixture) {
             fixture.Draw(420);
+            fixture.OpenModel();
             fixture.Activate("###cloud_use");
             REQUIRE(Await([&] {
                 return fixture.DrawnText().find("Updating cloud connection") == std::string::npos;
@@ -1076,6 +1110,7 @@ namespace {
 
         {
             LocalAgentFixture offline{"en-US", {}, makeStore(), {.policy = EditorModelProviderPolicy::LocalOnly}};
+            offline.OpenModel();
             const auto text = offline.DrawnText();
             CHECK(text.find("Local-only AI mode.") != std::string::npos);
             CHECK(text.find("Loopback service address") != std::string::npos);
@@ -1087,7 +1122,9 @@ namespace {
         switchToCloud(fixture);
         CHECK(probe->resolutions == 0);
         fixture.Enter("##CloudPrompt", "Review this exact prompt");
-        fixture.Activate("###cloud_review");
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+        fixture.Draw(420);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
         const auto review = fixture.DrawnText();
         CHECK(review.find("https://provider.invalid") != std::string::npos);
         CHECK(review.find("fixture-model") != std::string::npos);
@@ -1097,6 +1134,7 @@ namespace {
         CHECK(review.find(CloudCredentialProbe::Key) == std::string::npos);
         CHECK(probe->resolutions == 0);
         fixture.Activate("###cloud_discard");
+        fixture.OpenModel(true);
         CHECK(probe->resolutions == 0);
 
         fixture.Activate("###discover");
@@ -1113,6 +1151,7 @@ namespace {
         fixture.Activate("###cloud_approve");
         REQUIRE(Await(failed));
         CHECK(probe->resolutions == 2);
+        fixture.OpenModel(true);
         fixture.Activate("###cloud_key_revoke");
         REQUIRE(Await([&] {
             return fixture.DrawnText().find("Cloud access key removed") != std::string::npos;
@@ -1219,6 +1258,8 @@ namespace {
         REQUIRE(right.size() == (enabled ? 1U : 0U));
         fixture.Draw(420);
         CHECK((fixture.ChatWindow() != nullptr) == enabled);
+        if (enabled)
+            fixture.OpenModel();
         const auto ui = fixture.DrawnText();
         CHECK((ui.find("Local-only AI mode.") != std::string::npos) == enabled);
         CHECK(ui.find("Use a cloud model") == std::string::npos);
@@ -1248,7 +1289,7 @@ namespace {
         CheckIdleFrameAllocations(fixture, true);
         fixture.Activate("##Prompt", true);
         REQUIRE(fixture.ChatWindow());
-        const auto *input = ImGui::GetInputTextState(fixture.ChatWindow()->GetID("##Prompt"));
+        const auto *input = ImGui::GetInputTextState(fixture.Composer()->GetID("##Prompt"));
         REQUIRE(input);
         CHECK(std::string_view{input->TextA.Data} == draft);
     }
@@ -1256,7 +1297,7 @@ namespace {
     TEST_CASE("Local chat owns keyboard input only while its text field is presented", "[editor][agent][gui]") {
         LocalAgentFixture fixture{"en-US"};
         fixture.Draw(420);
-        auto *chat = fixture.ChatWindow();
+        auto *chat = fixture.Composer();
         REQUIRE(chat);
         ImGui::FocusWindow(chat);
         ImGui::ActivateItemByID(chat->GetID("##Prompt"));
@@ -1275,9 +1316,9 @@ namespace {
         fixture.InputFrame(3);
         fixture.Draw(420, false);
         CHECK(fixture.gui.input.IsContextActive(fixture.workspace));
-        CHECK_FALSE(fixture.ChatWindow());
+        CHECK_FALSE(fixture.Composer());
         fixture.Draw(420);
-        CHECK(fixture.ChatWindow() == chat);
+        CHECK(fixture.Composer() == chat);
     }
 
     TEST_CASE("Local chat can move, close and restore as a workspace dock tab", "[editor][agent][gui]") {
@@ -1301,6 +1342,32 @@ namespace {
         CHECK(restored.DocumentTabs().empty());
     }
 
+    TEST_CASE("Chat keeps the composer pinned while settings and attachments scroll", "[editor][agent][gui]") {
+        LocalAgentFixture fixture{"en-US"};
+        const auto initial = fixture.DrawnText();
+        CHECK(initial.find("Loopback service address") == std::string::npos);
+        CHECK(initial.find("Add context") == std::string::npos);
+        CHECK(initial.find("Tip: Use + to add project context.") != std::string::npos);
+        REQUIRE(fixture.Composer());
+        const auto bottom = fixture.Composer()->Pos.y + fixture.Composer()->Size.y;
+        fixture.OpenModel();
+        CHECK(fixture.DrawnText().find("Loopback service address") != std::string::npos);
+        fixture.ToggleTools();
+        fixture.Activate("###section_sources");
+        fixture.Activate("###section_build");
+        const auto opened = fixture.DrawnText();
+        CHECK(opened.find("Add context") != std::string::npos);
+        REQUIRE(fixture.Composer());
+        CHECK(fixture.Composer()->Pos.y + fixture.Composer()->Size.y == bottom);
+        CHECK(fixture.ChatWindow()->Pos.y + fixture.ChatWindow()->Size.y <= fixture.Composer()->Pos.y);
+        fixture.Enter("##Prompt", "Keep this draft");
+        fixture.ToggleTools();
+        fixture.Activate("##Prompt", true);
+        const auto *input = ImGui::GetInputTextState(fixture.Composer()->GetID("##Prompt"));
+        REQUIRE(input);
+        CHECK(std::string_view{input->TextA.Data} == "Keep this draft");
+    }
+
     TEST_CASE("Local chat stays in the right dock and keeps localized controls within its resized width", "[editor][agent][gui]") {
         const std::string locale = GENERATE("en-US", "tr-TR");
         const float displayScale = GENERATE(1.0F, 1.5F, 2.0F);
@@ -1320,6 +1387,10 @@ namespace {
             REQUIRE(chat);
             CHECK(chat->ContentSizeIdeal.x <= chat->InnerRect.GetWidth());
             CHECK(chat->Size.x < width);
+            const auto *composer = fixture.Composer();
+            REQUIRE(composer);
+            CHECK(composer->ContentSizeIdeal.x <= composer->InnerRect.GetWidth());
+            CHECK(composer->ScrollMax.y == 0.0F);
         }
     }
 
@@ -1349,12 +1420,18 @@ namespace {
             };
         }};
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", "http://127.0.0.1:11434");
         fixture.Enter("##Model", "local-test");
         fixture.Enter("##Prompt", "Review an open file");
         const auto button = [&](const std::string &text, const char *key) {
             return FindLoggedButton(text, fixture.gui.localization.Get("editor", key));
         };
+        CHECK(button(fixture.DrawnText(), "workspace.local_agent.context_file_offer").empty());
+        fixture.ToggleTools();
+        fixture.Activate("###section_sources");
+        fixture.Activate("###section_clipboard");
+        fixture.Activate("###section_build");
         constexpr auto offer = "workspace.local_agent.context_file_offer";
         const auto wide = fixture.DrawnText(720);
         REQUIRE_FALSE(button(wide, offer).empty());
@@ -1735,6 +1812,9 @@ namespace {
         }, {}, {.policy = EditorModelProviderPolicy::LocalOnly}, true, pointing};
 
         Theme::ApplyUiScale(100, 1.0F, 2.0F);
+        fixture.Draw(185);
+        fixture.ToggleTools();
+        fixture.Activate("###section_xr");
         const auto initial = fixture.DrawnText(185);
         const auto left = FindLoggedButton(initial, turkish ? "Sol nişanı incele" : "Inspect left Aim");
         const auto right = FindLoggedButton(initial, turkish ? "Sağ nişanı incele" : "Inspect right Aim");
@@ -1928,6 +2008,7 @@ namespace {
         }, std::move(profiles)};
         Theme::ApplyUiScale(150, 1.0F);
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Activate("###cloud_use");
         const auto cloud = fixture.DrawnText(330);
         CHECK_FALSE(FindLoggedButton(cloud, "Yerel model kullan").empty());
@@ -1963,11 +2044,14 @@ namespace {
             };
         }};
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", "http://127.0.0.1:11434");
         fixture.Enter("##Model", "local-test");
         fixture.Enter("##Prompt", "Explain this view");
         CHECK(captured == 0);
         CHECK(fixture.DrawnText().find("camera.position") == std::string::npos);
+        fixture.ToggleTools();
+        fixture.Activate("###section_scene");
         fixture.Activate("###context_viewport_offer");
         CHECK(captured == 1);
         CHECK(fixture.DrawnText().find("camera.position = [4, 5, 6]") != std::string::npos);
@@ -1999,9 +2083,12 @@ namespace {
             };
         }, {}, {.limits = limits, .policy = EditorModelProviderPolicy::LocalOnly}};
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", "http://127.0.0.1:11434");
         fixture.Enter("##Model", "local-test");
         fixture.Enter("##Prompt", "Explain the reviewed viewport");
+        fixture.ToggleTools();
+        fixture.Activate("###section_scene");
         fixture.Activate("###context_viewport_offer");
         constexpr std::string_view evidence = "camera.position = [4, 5, 6]";
         const auto *reason =
@@ -2143,6 +2230,7 @@ namespace {
         constexpr auto NextModel = "scene-review:updated";
         constexpr auto InvalidAddress = "http://example-name:example-secret@localhost:11434/data?example-query#example-fragment";
         fixture.Draw(width);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", FirstAddress);
         fixture.Enter("##Model", FirstModel);
         fixture.Enter("##Prompt", "Explain the current camera");
@@ -2202,9 +2290,12 @@ namespace {
             };
         }};
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", "http://127.0.0.1:11434");
         fixture.Enter("##Model", "local-test");
         fixture.Enter("##Prompt", "Count the objects");
+        fixture.ToggleTools();
+        fixture.Activate("###section_scene");
         Theme::ApplyUiScale(100, 1.0F, 2.0F);
         constexpr float width = 185;
         const auto checkActions = [&](std::initializer_list<const char *> keys) {
@@ -2233,9 +2324,12 @@ namespace {
             };
         }};
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", "http://127.0.0.1:11434");
         fixture.Enter("##Model", "local-test");
         fixture.Enter("##Prompt", "Count the objects");
+        fixture.ToggleTools();
+        fixture.Activate("###section_scene");
         SECTION("a destination that cannot be disclosed cannot receive approval") {
             fixture.Enter("##Endpoint", "http://localhost:11434/review?example-query");
             fixture.Activate("###scene_query_review");
@@ -2299,9 +2393,12 @@ namespace {
         const auto *usage = session ? "Editor session AI operations 0/0" : "Project AI operations 0/0";
         constexpr std::string_view evidence = "Current scene objects 3";
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", "http://127.0.0.1:11434");
         fixture.Enter("##Model", "local-test");
         fixture.Enter("##Prompt", "Count the objects");
+        fixture.ToggleTools();
+        fixture.Activate("###section_scene");
         fixture.Activate("###scene_query_review");
         const auto reviewed = fixture.DrawnText();
         REQUIRE(reviewed.find(evidence) != std::string::npos);
@@ -2369,6 +2466,7 @@ namespace {
         fixture.Draw(420);
         CHECK_FALSE(offered);
         CHECK(shows("camera.position = [4, 5, 6]"));
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", endpoint.c_str());
         fixture.Activate("###discover");
         REQUIRE(Await([&] {
@@ -2518,6 +2616,7 @@ namespace {
             return session.Value().get();
         }}};
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", modelEndpoint);
         if (limited) {
             nativeEditAvailable = true;
@@ -2829,6 +2928,7 @@ namespace {
         }}};
         constexpr float width = 185.0F;
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", modelEndpoint);
         fixture.Enter("##Model", "editor-xr-edit-plan-create-only");
         fixture.Enter("##Prompt", "Create a Marker at the origin");
@@ -2933,9 +3033,12 @@ namespace {
             };
         }, {}, {.limits = {.session = 2}}};
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", endpoint);
         fixture.Enter("##Model", "editor-approved-tool");
         fixture.Enter("##Prompt", "Count the objects");
+        fixture.ToggleTools();
+        fixture.Activate("###section_scene");
         fixture.Activate("###scene_query_review");
         CHECK(fixture.DrawnText().find("Stop") == std::string::npos);
         fixture.Activate("###ask_with_scene_count");
@@ -2989,9 +3092,12 @@ namespace {
             return fixture.DrawnText().find(message) != std::string::npos;
         };
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", endpoint);
         fixture.Enter("##Model", "editor-throttled-tool-probe");
         fixture.Enter("##Prompt", "Count the objects");
+        fixture.ToggleTools();
+        fixture.Activate("###section_scene");
         fixture.Activate("###scene_query_review");
         fixture.Activate("###ask_with_scene_count");
         REQUIRE(Await([&] {
@@ -3031,9 +3137,12 @@ namespace {
             };
         }};
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", endpoint);
         fixture.Enter("##Model", "editor-approved-tool");
         fixture.Enter("##Prompt", "Hold the approved scene query");
+        fixture.ToggleTools();
+        fixture.Activate("###section_scene");
         fixture.Activate("###scene_query_review");
         fixture.Activate("###ask_with_scene_count");
         REQUIRE(Await([&] {
@@ -3055,6 +3164,7 @@ namespace {
         REQUIRE(endpoint);
         LocalAgentFixture fixture{"en-US"};
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", endpoint);
         fixture.Enter("##Model", "editor-local-idle");
         fixture.Enter("##Prompt", "Wait for the complete reply");
@@ -3087,6 +3197,7 @@ namespace {
         const auto id = fixture.agent.panel->GetId();
         REQUIRE(host.OpenPanel(id, "workspace.right").Succeeded());
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", endpoint);
         fixture.Enter("##Model", "editor-dock-lifecycle");
         fixture.Enter("##Prompt", "Keep this request running");
@@ -3131,6 +3242,7 @@ namespace {
         const auto gate = std::filesystem::path{gateName} / "project";
         LocalAgentFixture fixture{"en-US"};
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", endpoint);
         fixture.Enter("##Model", "editor-project-lifecycle");
         fixture.Enter("##Prompt", "Reply for retiring workspace");
@@ -3170,6 +3282,7 @@ namespace {
         REQUIRE(endpoint);
         LocalAgentFixture fixture{"en-US", {}, {}, {.limits = {.session = 2}}};
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", endpoint);
         fixture.Enter("##Model", "normal");
         fixture.Enter("##Prompt", "Show usage for this inference");
@@ -3292,6 +3405,7 @@ namespace {
             return fixture.DrawnText().find(message) != std::string::npos;
         };
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", endpoint);
         fixture.Enter("##Model", "limited");
         fixture.Enter("##Prompt", "Submit a request that the provider will throttle");
@@ -3329,6 +3443,7 @@ namespace {
             return fixture.DrawnText().find(message) != std::string::npos;
         };
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", endpoint);
         fixture.Enter("##Model", "limited-with-delay");
         fixture.Enter("##Prompt", "Ask the throttled model");
@@ -3378,9 +3493,12 @@ namespace {
             };
         }, {}, {.limits = {.session = 2}}};
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", endpoint);
         fixture.Enter("##Model", "editor-inline-patch");
         fixture.Enter("##Prompt", "Propose one source edit");
+        fixture.ToggleTools();
+        fixture.Activate("###section_sources");
         fixture.Activate("###context_offer");
         REQUIRE(fixture.DrawnText().find("int value = 1;") != std::string::npos);
         fixture.Activate("###context_approve");
@@ -3785,6 +3903,7 @@ namespace {
             };
         }};
         fixture.Draw(420);
+        fixture.ToggleTools();
         fixture.Activate("###source_patch_checkpoint_load");
         constexpr auto loaded = "Saved source review restored.";
         constexpr auto stale = "The saved decisions require the original source versions.";
@@ -3957,16 +4076,16 @@ namespace {
             CAPTURE(id);
             auto *chat = fixture.ChatWindow();
             REQUIRE(chat);
-            const auto prompt = chat->GetID("##Prompt");
+            const auto firstSection = chat->GetID("###section_sources");
             const auto target = chat->GetID(id);
             auto *gui = ImGui::GetCurrentContext();
             ImGui::ClearActiveID();
             ImGui::FocusWindow(chat);
-            ImGui::SetFocusID(prompt, chat);
+            ImGui::SetFocusID(firstSection, chat);
             ImGui::SetNavCursorVisible(true);
             fixture.Draw(width);
             REQUIRE(gui->NavWindow == chat);
-            REQUIRE(gui->NavId == prompt);
+            REQUIRE(gui->NavId == firstSection);
             REQUIRE(gui->NavIdIsAlive);
             for (std::size_t step = 0; step < 32 && (gui->NavWindow != chat || gui->NavId != target); ++step)
                 press(ImGuiKey_Tab);
@@ -3992,6 +4111,8 @@ namespace {
         };
 
         REQUIRE((ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard) != 0);
+        fixture.Draw(width);
+        fixture.ToggleTools();
         fixture.Draw(width);
         checkLabel(fixture.DrawnText(width), "source_patch_checkpoint_load");
         activateByKeyboard("###source_patch_checkpoint_load");
@@ -4067,6 +4188,7 @@ namespace {
             };
         }};
         fixture.Draw(420);
+        fixture.ToggleTools();
         fixture.Activate("###source_patch_checkpoint_load");
         REQUIRE(Await([&] {
             return fixture.DrawnText().find("Saved source review restored.") != std::string::npos;
@@ -4182,6 +4304,7 @@ namespace {
             fixture.Draw(width);
         };
         fixture.Draw(width);
+        fixture.ToggleTools();
         fixture.Activate("###source_patch_checkpoint_load");
         REQUIRE(Await([&] {
             return fixture.DrawnText(width).find(label("source_patch_checkpoint_loaded")) != std::string::npos;
@@ -4252,6 +4375,7 @@ namespace {
             };
         }};
         fixture.Draw(420);
+        fixture.ToggleTools();
         fixture.Activate("###source_patch_checkpoint_load");
         REQUIRE(Await([&] {
             return fixture.DrawnText().find("Saved source review restored.") != std::string::npos;
@@ -4324,6 +4448,7 @@ namespace {
             };
         }};
         fixture.Draw(350);
+        fixture.ToggleTools();
         fixture.Activate("###source_patch_checkpoint_load");
         REQUIRE(Await([&] {
             return fixture.DrawnText().find("Saved source review restored.") != std::string::npos;
@@ -4486,6 +4611,7 @@ namespace {
             };
         }};
         fixture.Draw(420);
+        fixture.ToggleTools();
         fixture.Activate("###source_patch_checkpoint_load");
         REQUIRE(Await([&fixture] {
             return fixture.DrawnText().find("Check proposed script syntax") != std::string::npos;
@@ -4749,6 +4875,7 @@ namespace {
         };
         LocalAgentFixture fixture{"en-US", context};
         fixture.Draw(420);
+        fixture.ToggleTools();
         fixture.Activate("###source_patch_checkpoint_load");
         REQUIRE(Await([&] {
             return fixture.DrawnText().find("Saved source review restored.") != std::string::npos;
@@ -4843,6 +4970,7 @@ namespace {
             };
         }};
         fixture.Draw(420);
+        fixture.ToggleTools();
         fixture.Activate("###source_patch_checkpoint_load");
         constexpr auto loaded = "Saved source review restored.";
         constexpr auto stale = "The saved decisions require the original source versions.";
@@ -4912,9 +5040,12 @@ namespace {
             };
         }};
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", "http://127.0.0.1:11434");
         fixture.Enter("##Model", "local-test");
         fixture.Enter("##Prompt", "Compare the explicitly selected sources");
+        fixture.ToggleTools();
+        fixture.Activate("###section_sources");
         fixture.Activate("###context_file_offer");
         fixture.SelectOpenFile(changing);
         fixture.SelectOpenFile(retained);
@@ -4973,9 +5104,12 @@ namespace {
             };
         }};
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", "http://127.0.0.1:11434");
         fixture.Enter("##Model", "local-test");
         fixture.Enter("##Prompt", "Compare the explicitly selected sources");
+        fixture.ToggleTools();
+        fixture.Activate("###section_sources");
         fixture.Activate("###context_file_offer");
         const auto firstPage = fixture.DrawnText();
         REQUIRE(firstPage.find(firstPath) != std::string::npos);
@@ -5076,9 +5210,12 @@ namespace {
             };
         }};
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", "http://127.0.0.1:11434");
         fixture.Enter("##Model", "local-test");
         fixture.Enter("##Prompt", "Compare the explicitly selected sources");
+        fixture.ToggleTools();
+        fixture.Activate("###section_sources");
         fixture.Activate("###context_file_offer");
         const auto initial = fixture.DrawnText();
         REQUIRE(initial.find("retained.cpp") != std::string::npos);
@@ -5245,9 +5382,12 @@ namespace {
             };
         }};
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", endpoint);
         fixture.Enter("##Model", "editor-structural-patch");
         fixture.Enter("##Prompt", "Propose a new file and rename the attached one");
+        fixture.ToggleTools();
+        fixture.Activate("###section_sources");
         fixture.Activate("###context_file_offer");
         fixture.SelectOpenFile(source);
         fixture.Activate("###context_files_preview");
@@ -5347,9 +5487,12 @@ namespace {
         LocalAgentFixture fixture{"en-US", configure};
         JobSystem sourceJobs{JobSystemConfig{.workerCount = 1, .ioWorkerCount = 1}};
         fixture.Draw(420);
+        fixture.OpenModel();
         fixture.Enter("##Endpoint", endpoint);
         fixture.Enter("##Model", "editor-multi-inline-patch");
         fixture.Enter("##Prompt", "Propose two source edits");
+        fixture.ToggleTools();
+        fixture.Activate("###section_sources");
         fixture.Activate("###context_file_offer");
         const auto select = [&](const ImGuiID seed, const char *id) {
             ImGui::FocusWindow(fixture.ChatWindow());
@@ -5422,6 +5565,7 @@ namespace {
         configure(next);
         fixture.panels.AttachAll(next);
         CHECK(fixture.DrawnText().find("Accepted") == std::string::npos);
+        fixture.ToggleTools();
         fixture.Activate("###source_patch_checkpoint_load");
         REQUIRE(Await([&] {
             return fixture.DrawnText().find("Saved source review restored.") != std::string::npos;

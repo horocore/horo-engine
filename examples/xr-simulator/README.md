@@ -6,6 +6,12 @@ has an explicit tracking origin (object 1), a Lua-driven cube (object 2), and a
 light. It deliberately has no authored camera: the Game view uses an actual
 consumed simulator view.
 
+For interactive use, open a writable project copy in the desktop editor.
+Choose **Window → Tools → XR Simulator**, select the tracking origin in
+Hierarchy and click **Use selection as XR origin**, then **Start Play**.
+After stopping, **Return to desktop Play** releases the origin. Leaving the
+workspace also releases a selection made in the panel.
+
 Build `HoroEditor` and `HoroXRSimulatorSample` in an existing configured build.
 Copy this directory to a new writable project directory before recording or
 editing it. In a single-configuration build, launch:

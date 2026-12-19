@@ -940,6 +940,8 @@ namespace Horo::Editor {
                 case Redo:
                 case CreatePrimitive:
                 case ManagePackages:
+                case OpenLocalAgent:
+                case OpenXrSimulator:
                 case OpenSaveLoadManager:
                     return true;
                 default:

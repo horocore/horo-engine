@@ -15,7 +15,7 @@ namespace Horo::Editor {
         constexpr float kOuterPadding = 10.0F;
         constexpr float kItemGap = 8.0F;
         constexpr float kInnerPadding = 7.0F;
-        constexpr float kItemHeight = 28.0F;
+        constexpr float kItemHeight = EditorStatusBar::Height - 2.0F;
         constexpr float kIconDiameter = 6.0F;
         constexpr float kOverflowWidth = 28.0F;
         constexpr std::size_t kMaxVisibleItems = 12;

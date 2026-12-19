@@ -2,6 +2,8 @@
 #include "../EditorWorkspaceScreen.h"
 #include "../docking/WorkspacePathText.h"
 #include "EditorPlayState.h"
+#include "Horo/Editor/AgentSceneSelectionSnapshot.h"
+#include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Editor/EditorServiceRegistry.h"
@@ -176,6 +178,18 @@ namespace Horo::Editor::WorkspaceScreenDetail {
 
     /** @brief Opens the actual workspace manager surface while keeping each feature's authority private to its existing owner. */
     bool EditorWorkspaceScreen::OpenWorkspaceManager(EditorMenuAction action) {
+        if (action == EditorMenuAction::OpenLocalAgent || action == EditorMenuAction::OpenXrSimulator) {
+            const std::string_view id = action == EditorMenuAction::OpenLocalAgent ? LocalAgentWorkspacePanelId : "horo.xr_simulator";
+            for (const auto &panel : contributions_.panels.GetAllPanels()) {
+                if (controller_ && panel->GetId() == id) {
+                    EditorWorkspaceViewCommandData command;
+                    controller_->StagePanelActivation(id, panel->GetDefaultDockArea(), command);
+                    controller_->ProcessCommand(command);
+                    break;
+                }
+            }
+            return true;
+        }
         if (action == EditorMenuAction::ManagePackages) {
             OpenPackagesModal();
             return true;

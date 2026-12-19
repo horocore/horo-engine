@@ -294,7 +294,11 @@ TEST_CASE("Shadow startup options admit each explicit quality and reject malform
     CHECK(separate->enabled == preset.enabled);
     CHECK(attached->cascadeCount == preset.cascadeCount);
     CHECK(attached->enabled == preset.enabled);
-    CHECK(ParseShadowOptions({"editor"})->cascadeCount == MakeDirectionalShadowProfile(DirectionalShadowQuality::High).cascadeCount);
+    const auto automatic = ParseShadowOptions({"editor"});
+    REQUIRE(automatic);
+    CHECK(automatic->tileResolution == MakeDirectionalShadowProfile(DirectionalShadowQuality::Ultra).tileResolution);
+    CHECK(automatic->splitLambda == 0.90F);
+    CHECK(separate->splitLambda == preset.splitLambda);
     CHECK_FALSE(ParseShadowOptions({"editor", "--shadow-quality"}));
     CHECK_FALSE(ParseShadowOptions({"editor", "--shadow-quality="}));
     CHECK_FALSE(ParseShadowOptions({"editor", "--shadow-quality", "unknown"}));

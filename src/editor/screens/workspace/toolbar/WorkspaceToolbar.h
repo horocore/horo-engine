@@ -17,7 +17,7 @@ namespace Horo::Editor {
     }
 
     /** @brief Unscaled height reserved for the toolbar row by the workspace layout. */
-    inline constexpr float kWorkspaceToolbarHeight = 36.0F;
+    inline constexpr float kWorkspaceToolbarHeight = 30.0F;
 
     /** @brief Action requested by a toolbar control in the current frame. */
     enum class WorkspaceToolbarAction : std::uint8_t {

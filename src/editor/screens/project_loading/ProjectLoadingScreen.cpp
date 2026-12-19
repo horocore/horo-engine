@@ -156,8 +156,9 @@ namespace Horo::Editor {
             void StartOpen() {
                 readyStateAwaitingPresentation_ = false;
                 readyStatePresented_ = false;
+                const std::u8string root{state_.projectRoot.begin(), state_.projectRoot.end()};
                 auto started = openService_.Start(
-                    {.projectRoot = state_.projectRoot, .expectedProjectName = state_.projectName, .engineBuildIdentity = "HoroEditor"});
+                    {.projectRoot = std::filesystem::path{root}, .expectedProjectName = state_.projectName, .engineBuildIdentity = "HoroEditor"});
                 if (started.HasError()) {
                     state_.hasFailed = true;
                     state_.canRetry = true;

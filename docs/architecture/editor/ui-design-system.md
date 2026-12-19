@@ -108,6 +108,14 @@ both the full application and isolated builds. Exercise view behavior in the
 isolated `editor-modals` or `editor-dock` profile and reusable widget behavior in
 `editor-widgets`.
 
+The workspace host applies the [SidebarPanel preset](../../../src/editor/screens/workspace/SidebarPanel.h)
+to the right dock and to right-side panels moved to another dock. It reads the
+activity icon and localized title from the panel and provides a scrolling body
+with theme-scaled sidebar insets. Use the supplied content position and size
+for panel controls. Inspector keeps its tab strip and uses the same body preset.
+Use secondary buttons for supporting actions and reserve the primary style for
+the current main action.
+
 Include `Horo/Editor/EditorUiModal.h` for the modal shell.
 Include `Horo/Editor/EditorUiModalSplitPane.h` for the sidebar and content
 layout. Use `Ui::ModalBodySplitPane` with the active modal shell and ordered
@@ -293,6 +301,17 @@ future architecture update.
 
 ## UI Text
 
+### Workspace caption and inline actions
+
+On Windows the executable owns the optional `EditorGuiContext::caption` state.
+The workspace publishes a drag region only when the localized menu and controls
+fit. Hosts that omit this field keep native decorations. Rebuild GUI consumers
+and live modules together after the context and combo options layout changes.
+Caption close requests use the same event path as native close requests.
+
+Use `Ui::InlineAction` for compact icon and text actions on an existing surface.
+It retains a localized accessible label when space only allows the icon.
+
 ### Semantic typography scale
 
 Visible editor text uses semantic theme roles rather than feature-local pixel
@@ -300,9 +319,9 @@ sizes. The packaged scale is:
 
 | Role | Default | Use |
 | --- | ---: | --- |
-| `caption` | 18 px | metadata, hints, secondary and supporting text |
-| `label` | 18 px | controls, tabs, tree rows, badges and field labels |
-| `body` | 18 px | paragraphs and primary content |
+| `caption` | 16 px | metadata, hints, secondary and supporting text |
+| `label` | 17 px | controls, tabs, tree rows, badges and field labels |
+| `body` | 17 px | paragraphs and primary content |
 | `cardTitle` | 18 px | compact card and component-section titles |
 | `title` | 20 px | panel and modal titles |
 | `heading` | 24 px | section headings comparable to H2 |
@@ -314,7 +333,7 @@ Theme overrides may customize the scale, but normalization preserves a 16 px
 minimum and the ordering `body <= cardTitle <= title <= heading <= display`. Component-size
 tokens may change padding and interaction geometry without making visible text
 smaller than the active `caption` role.
-The compact font atlas starts at 18 px. Existing callers keep their
+The compact font atlas starts at 16 px. Windows uses Segoe UI with bundled Inter as fallback. Atlas sizes measure line height, not CSS em size. Existing callers keep their
 semantic roles; custom themes specifying smaller font bases, caption, label,
 or component text are raised to the minimum when loaded.
 

@@ -57,6 +57,6 @@ add_library(HoroEngine::EditorProjectCreation ALIAS HoroEditorProjectCreation)
 target_compile_features(HoroEditorProjectCreation PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorProjectCreation
     PUBLIC HoroEngine::Foundation HoroEngine::EditorProjectCreationController
-    PRIVATE HoroEngine::ProjectCompatibility HoroEngine::EditorCollisionSettings HoroEngine::Input
+    PRIVATE HoroEngine::ProjectCompatibility HoroEngine::EditorCollisionSettings HoroEngine::Input HoroEngine::SceneSource
         HoroEngine::PlatformFileStorage HoroEngine::PlatformServicesAuthoring HoroEngine::ProjectSurfaceSettings
         HoroEngine::SecureMemory HoroEngine::SecurityCore HoroEditorProjectMetadataInternal HoroEditorServiceErrorsInternal)

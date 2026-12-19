@@ -7,12 +7,12 @@
 
 namespace Horo::Editor {
     namespace GlobalDockLayout {
-        inline constexpr float ToolbarHeight = 46.0F;
-        inline constexpr float ControlHeight = 30.0F;
-        inline constexpr float ToolbarGap = 7.0F;
+        inline constexpr float ToolbarHeight = 36.0F;
+        inline constexpr float ControlHeight = 26.0F;
+        inline constexpr float ToolbarGap = 5.0F;
         inline constexpr float ToolbarPaddingX = 10.0F;
-        inline constexpr float TableHeaderHeight = 30.0F;
-        inline constexpr float TableRowHeight = 34.0F;
+        inline constexpr float TableHeaderHeight = 26.0F;
+        inline constexpr float TableRowHeight = 28.0F;
         inline constexpr float ContentPadding = 12.0F;
         inline constexpr float ColumnGap = 9.0F;
     }  // namespace GlobalDockLayout

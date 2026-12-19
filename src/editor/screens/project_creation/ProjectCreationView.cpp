@@ -17,6 +17,10 @@
 #include <string_view>
 #include <vector>
 
+#if defined(_WIN32)
+#include <portable-file-dialogs.h>
+#endif
+
 namespace Horo::Editor {
     namespace {
         using Theme::Fonts;
@@ -83,6 +87,17 @@ namespace Horo::Editor {
             return 1;  // Default to 3D Starter
         }
 
+        /** @brief Decodes the picker and ImGui text without using the Windows ANSI code page. */
+        [[nodiscard]] std::filesystem::path NativeFolder(std::string_view text) {
+            return std::filesystem::path{std::u8string{text.begin(), text.end()}};
+        }
+
+        /** @brief Retains the parent in the same encoding used by the folder picker. */
+        [[nodiscard]] std::string ParentText(const std::filesystem::path &folder) {
+            const auto bytes = folder.parent_path().u8string();
+            return {bytes.begin(), bytes.end()};
+        }
+
         /** @brief Removes trailing separators for folder identity comparisons without resolving symlinks or traversal. */
         [[nodiscard]] std::filesystem::path FolderWithoutTrailingSeparators(std::filesystem::path folder) {
             while (folder.has_relative_path() && folder.filename().empty())
@@ -97,7 +112,7 @@ namespace Horo::Editor {
             }
             const ProjectCreationDraft &draft = controller.Draft();
             state.projectName = draft.projectName;
-            state.projectParentDirectory = FolderWithoutTrailingSeparators(std::filesystem::path{draft.projectPath}).parent_path().string();
+            state.projectParentDirectory = ParentText(FolderWithoutTrailingSeparators(NativeFolder(draft.projectPath)));
             state.projectVersion = draft.projectVersion;
             state.defaultScene = draft.defaultScene;
             state.targetFps = std::to_string(draft.targetFrameRate);
@@ -244,7 +259,9 @@ namespace Horo::Editor {
             return clicked;
         }
 
-        [[nodiscard]] std::optional<std::filesystem::path> OpenFolderSelectionDialog(const char *prompt) {
+        /** @brief Returns the chosen parent as UTF-8. Cancellation leaves the draft unchanged. */
+        [[nodiscard]] std::optional<std::string> OpenFolderSelectionDialog(const char *prompt,
+                                                                         [[maybe_unused]] const std::string &parent) {
 #if defined(__APPLE__)
             std::string cmd = "osascript -e 'POSIX path of (choose folder with prompt \"";
             for (char c : std::string_view(prompt ? prompt : "Select Folder")) {
@@ -268,7 +285,7 @@ namespace Horo::Editor {
             }
             if (result.empty())
                 return std::nullopt;
-            return std::filesystem::path(result);
+            return result;
 #elif defined(__linux__)
             std::string cmd = "zenity --file-selection --directory --title=\"";
             for (char c : std::string_view(prompt ? prompt : "Select Folder")) {
@@ -292,32 +309,12 @@ namespace Horo::Editor {
             }
             if (result.empty())
                 return std::nullopt;
-            return std::filesystem::path(result);
+            return result;
 #elif defined(_WIN32)
-            std::string cmd = "powershell -NoProfile -Command \"Add-Type -AssemblyName System.Windows.Forms; $f = New-Object "
-                              "System.Windows.Forms.FolderBrowserDialog; $f.Description = '";
-            for (char c : std::string_view(prompt ? prompt : "Select Folder")) {
-                if (c == '\'' || c == '"')
-                    cmd += '`';
-                cmd += c;
-            }
-            cmd += "'; if($f.ShowDialog() -eq 'OK'){ $f.SelectedPath }\" 2>nul";
-            FILE *pipe = _popen(cmd.c_str(), "r");
-            if (!pipe)
-                return std::nullopt;
-            std::string buffer(1024, '\0');
-            std::string result;
-            while (fgets(buffer.data(), static_cast<int>(buffer.size()), pipe) != nullptr) {
-                result += buffer.c_str();
-            }
-            if (const int status = _pclose(pipe); status != 0 || result.empty())
-                return std::nullopt;
-            while (!result.empty() && (result.back() == '\n' || result.back() == '\r')) {
-                result.pop_back();
-            }
+            auto result = pfd::select_folder(prompt, parent, parent.empty() ? pfd::opt::none : pfd::opt::force_path).result();
             if (result.empty())
                 return std::nullopt;
-            return std::filesystem::path(result);
+            return result;
 #else
             static_cast<void>(prompt);
             return std::nullopt;
@@ -703,10 +700,9 @@ namespace Horo::Editor {
         /** @brief Follows name edits only while the destination is derived from the chosen parent. */
         void SynchronizeProjectName(ProjectCreationController &controller, const ProjectCreationViewState &state) {
             const auto &draft = controller.Draft();
-            const std::filesystem::path parent{state.projectParentDirectory};
+            const auto parent = NativeFolder(state.projectParentDirectory);
             const bool followsName = !parent.empty() && (draft.projectPath.empty() ||
-                                                         FolderWithoutTrailingSeparators(std::filesystem::path{draft.projectPath}) ==
-                                                             parent / std::filesystem::path{draft.projectName});
+                FolderWithoutTrailingSeparators(NativeFolder(draft.projectPath)) == parent / NativeFolder(draft.projectName));
             controller.SetProjectName(state.projectName);
             if (followsName)
                 controller.SetProjectParentDirectory(parent);
@@ -715,15 +711,15 @@ namespace Horo::Editor {
         /** @brief Treats a typed destination as exact, retaining automatic naming when its leaf matches the project name. */
         void ApplyProjectFolderEdit(ProjectCreationController &controller, ProjectCreationViewState &state,
                                     const std::string &projectFolder) {
-            const auto folder = FolderWithoutTrailingSeparators(std::filesystem::path{projectFolder});
+            const auto folder = FolderWithoutTrailingSeparators(NativeFolder(projectFolder));
             if (state.projectName.empty()) {
                 state.projectParentDirectory = projectFolder;
                 controller.SetProjectParentDirectory(folder);
                 return;
             }
             state.projectParentDirectory.clear();
-            if (folder.filename() == std::filesystem::path{state.projectName})
-                state.projectParentDirectory = folder.parent_path().string();
+            if (folder.filename() == NativeFolder(state.projectName))
+                state.projectParentDirectory = ParentText(folder);
             controller.SetProjectPath(projectFolder);
         }
 
@@ -754,11 +750,10 @@ namespace Horo::Editor {
             if (DrawFolderIconButton("##browse_location", {buttonWidth, inputHeight}, pathErr != nullptr)) {
                 auto nativeDialogContext = inputRouter.PushContext(Input::InputContextId{"editor.native_dialog.project_location"},
                                                                    Input::InputContextKind::NativeDialog);
-                if (const auto selectedDir = OpenFolderSelectionDialog(selectPrompt.c_str())) {
-                    const std::string pathString = selectedDir->string();
+                if (const auto selectedDir = OpenFolderSelectionDialog(selectPrompt.c_str(), st.projectParentDirectory)) {
                     feedback.pathEdited = true;
-                    st.projectParentDirectory = pathString;
-                    controller.SetProjectParentDirectory(st.projectParentDirectory);
+                    st.projectParentDirectory = *selectedDir;
+                    controller.SetProjectParentDirectory(NativeFolder(*selectedDir));
                 }
             }
             if (pathErr)

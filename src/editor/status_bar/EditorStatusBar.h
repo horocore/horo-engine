@@ -16,7 +16,7 @@ namespace Horo::Editor {
     /** @brief Host-owned ImGui renderer for bounded editor status contributions. */
     class EditorStatusBar {
     public:
-        static constexpr float Height = 38.0F;
+        static constexpr float Height = 28.0F;
 
         /** @brief Binds the status renderer to the host's shared font, localization and item owners. */
         EditorStatusBar(const Theme::Fonts &fonts, const ILocalizationService &localization, EditorStatusItemRegistry &registry);

@@ -32,6 +32,8 @@ namespace Horo::Editor {
         OpenRelease,
         OpenSaveLoadManager,
         OpenXrSetup,
+        OpenLocalAgent,
+        OpenXrSimulator,
     };
 
     /** @brief Typed command emitted by every platform menu adapter. */

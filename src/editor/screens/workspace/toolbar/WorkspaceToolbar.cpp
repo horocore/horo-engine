@@ -49,10 +49,10 @@ namespace Horo::Editor {
             const float x = availableRight - width;
             if (x < minimumX)
                 return false;
-            ImGui::SetCursorPos({x, (ImGui::GetWindowHeight() - Ui::ScaledLayoutValue(28)) * 0.5F});
+            ImGui::SetCursorPos({x, (ImGui::GetWindowHeight() - Ui::ScaledLayoutValue(24)) * 0.5F});
             const auto stableLabel = label + "###workspace_play_profiles";
             return Ui::Button({.label = stableLabel.c_str(),
-                               .size = {0, 28},
+                               .size = {0, 24},
                                .variant = Ui::ButtonVariant::Secondary,
                                .enabled = enabled,
                                .font = fonts.sans,
@@ -68,7 +68,7 @@ namespace Horo::Editor {
             const bool playing = frame.playState == EditorPlayState::Playing;
             const bool interactive = frame.hasProject && (idle || paused || playing);
             const float gap = Ui::ScaledLayoutValue(4);
-            const float controlSize = Ui::ScaledLayoutValue(32);
+            const float controlSize = Ui::ScaledLayoutValue(26);
             const float transportWidth = controlSize * 3 + gap * 2;
             const float firstAvailable = ImGui::GetCursorPosX() + gap;
             if (availableRight - firstAvailable < transportWidth)
@@ -84,7 +84,7 @@ namespace Horo::Editor {
                 const auto &tooltip = localization.Get("editor", tooltipKey);
                 if (Ui::IconButton({.id = id,
                                     .glyph = icon,
-                                    .size = {32, 32},
+                                    .size = {26, 26},
                                     .tooltip = tooltip.c_str(),
                                     .enabled = enabled,
                                     .componentSize = Ui::ComponentSize::Small,

@@ -527,4 +527,9 @@ namespace Horo::Editor {
          */
         virtual void RevokeInput() noexcept = 0;
     };
+    /** @brief Optional desktop simulator. The workspace binds it on the owner lane before Play and clears it on leave. */
+    struct EditorSimulatorSelection final {
+        std::function<Result<IEditorPlayXrHost *>(Runtime::SceneObjectId)> bind;
+        IEditorPlayXrHost *selected{}; /**< Borrowed from application composition while workspace input is attached. */
+    };
 }  // namespace Horo::Editor

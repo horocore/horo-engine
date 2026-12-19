@@ -29,6 +29,28 @@ namespace Horo::Editor {
     namespace {
         constexpr std::uint32_t maxViewportDimension = 8192;
 
+        /** @brief Blends line coverage into viewport color only, preserving alpha and the caller's indexed blend settings. */
+        void DrawSmoothLightLines(const GLsizei count) {
+            const auto smooth = glIsEnabled(GL_LINE_SMOOTH);
+            GLint sourceRgb{}, destinationRgb{}, sourceAlpha{}, destinationAlpha{}, equationRgb{}, equationAlpha{};
+            glGetIntegeri_v(GL_BLEND_SRC_RGB, 0, &sourceRgb);
+            glGetIntegeri_v(GL_BLEND_DST_RGB, 0, &destinationRgb);
+            glGetIntegeri_v(GL_BLEND_SRC_ALPHA, 0, &sourceAlpha);
+            glGetIntegeri_v(GL_BLEND_DST_ALPHA, 0, &destinationAlpha);
+            glGetIntegeri_v(GL_BLEND_EQUATION_RGB, 0, &equationRgb);
+            glGetIntegeri_v(GL_BLEND_EQUATION_ALPHA, 0, &equationAlpha);
+            glEnable(GL_LINE_SMOOTH);
+            glEnablei(GL_BLEND, 0);
+            glBlendEquationi(0, GL_FUNC_ADD);
+            glBlendFuncSeparatei(0, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+            glDrawArrays(GL_LINES, 0, count);
+            glBlendFuncSeparatei(0, sourceRgb, destinationRgb, sourceAlpha, destinationAlpha);
+            glBlendEquationSeparatei(0, equationRgb, equationAlpha);
+            glDisablei(GL_BLEND, 0);  // RenderViewportPass disables blending before drawing overlays.
+            if (!smooth)
+                glDisable(GL_LINE_SMOOTH);
+        }
+
         [[nodiscard]] Error MakeViewportError(const ErrorCodeDescriptor &descriptor, std::string message) {
             return MakeError(descriptor, std::move(message));
         }
@@ -52,16 +74,14 @@ namespace Horo::Editor {
         }
 
         /** @brief Links the fixed viewport compositor in the current context. No mesh or texture is owned here. */
-        [[nodiscard]] Result<std::uint32_t> CreateCrossFadeProgram() {
-            constexpr char vertex[] = R"(#version 410 core
+        [[nodiscard]] Result<std::uint32_t> CreateFullscreenProgram(const char *fragment) {
+            constexpr char vertex[] = R"(#version 150 core
+                out vec2 screen;
                 void main() {
                     vec2 position = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-                    gl_Position = vec4(position * 2.0 - 1.0, 0.0, 1.0);
+                    screen = position * 2.0 - 1.0;
+                    gl_Position = vec4(screen, 1.0, 1.0);
                 })";
-            constexpr char fragment[] = R"(#version 410 core
-                uniform sampler2D sourceColor;
-                out vec4 color;
-                void main() { color = texelFetch(sourceColor, ivec2(gl_FragCoord.xy), 0); })";
             const auto vert = CompileShader(GL_VERTEX_SHADER, vertex);
             if (vert.HasError())
                 return vert;
@@ -78,16 +98,30 @@ namespace Horo::Editor {
             glDeleteShader(frag.Value());
             GLint linked = GL_FALSE;
             glGetProgramiv(program, GL_LINK_STATUS, &linked);
-            const GLint sampler = linked == GL_TRUE ? glGetUniformLocation(program, "sourceColor") : -1;
-            if (sampler < 0) {
+            if (linked != GL_TRUE) {
+                std::array<char, 1024> log{};
+                glGetProgramInfoLog(program, static_cast<GLsizei>(log.size()), nullptr, log.data());
                 glDeleteProgram(program);
-                return Result<std::uint32_t>::Failure(MakeError(RendererErrors::ViewportShaderCompileFailed));
+                return Result<std::uint32_t>::Failure(MakeViewportError(RendererErrors::ViewportShaderCompileFailed, log.data()));
             }
-            glProgramUniform1i(program, sampler, 0);
             return Result<std::uint32_t>::Success(program);
         }
 
-        /** @brief Restores the additional GL state used only by the opt-in compositor. */
+        /** @brief Binds the paired color attachment for fullscreen composition. */
+        [[nodiscard]] Result<std::uint32_t> CreateCompositor(const char *fragment) {
+            const auto program = CreateFullscreenProgram(fragment);
+            if (program.HasError())
+                return program;
+            const GLint sampler = glGetUniformLocation(program.Value(), "sourceColor");
+            if (sampler < 0) {
+                glDeleteProgram(program.Value());
+                return Result<std::uint32_t>::Failure(MakeError(RendererErrors::ViewportShaderCompileFailed));
+            }
+            glProgramUniform1i(program.Value(), sampler, 0);
+            return program;
+        }
+
+        /** @brief Restores the additional GL state used by fullscreen composition. */
         struct CrossFadeState final {
             CrossFadeState() noexcept {
                 glActiveTexture(GL_TEXTURE0);
@@ -209,6 +243,26 @@ namespace Horo::Editor {
             Shutdown();
             return geometry;
         }
+        const auto sky = CreateFullscreenProgram(Detail::DaylightSkyFragment);
+        if (sky.HasError()) {
+            Shutdown();
+            return Result<void>::Failure(sky.ErrorValue());
+        }
+        skyProgram_ = sky.Value();
+        const auto edges = CreateCompositor(Detail::EdgeResolveFragment);
+        if (edges.HasError()) {
+            Shutdown();
+            return Result<void>::Failure(edges.ErrorValue());
+        }
+        edgeProgram_ = edges.Value();
+        // Both views in a camera transition reuse the same frontend-owned scratch target sequentially.
+        if (const auto reserved = resources_.EnableCameraCrossFade(); reserved.HasError()) {
+            Shutdown();
+            return reserved;
+        }
+        constexpr std::array names{"forwardRay", "rightRay", "upRay", "sun", "tint"};
+        for (std::size_t i = 0; i < names.size(); ++i)
+            skyLocations_[i] = glGetUniformLocation(skyProgram_, names[i]);
         AdoptProgram(candidate);
         ++liveGeneration_;
         initialized_ = true;
@@ -261,8 +315,13 @@ namespace Horo::Editor {
         if (imageCapture_)
             imageCapture_->Shutdown();
         preparedCrossFade_.reset();
-        if (crossFadeProgram_)
-            glDeleteProgram(std::exchange(crossFadeProgram_, 0));
+        daylightSky_ = false;
+        pendingPaint_ = {};
+        if (skyProgram_)
+            glDeleteProgram(std::exchange(skyProgram_, 0));
+        if (edgeProgram_)
+            glDeleteProgram(std::exchange(edgeProgram_, 0));
+        crossFadeEnabled_ = false;
         if (gridProgram_)
             glDeleteProgram(std::exchange(gridProgram_, 0));
         for (const auto buffer : reloadBuffers_)
@@ -304,23 +363,16 @@ namespace Horo::Editor {
     Result<void> EditorViewportRendererOpenGL::EnableCameraCrossFade() {
         if (!initialized_ || crossFadeGeneration_ == std::numeric_limits<std::uint64_t>::max())
             return Result<void>::Failure(MakeError(RendererErrors::ViewportCrossFadeUnsupported));
-        if (crossFadeProgram_)
+        if (crossFadeEnabled_)
             return Result<void>::Success();
-        const auto program = CreateCrossFadeProgram();
-        if (program.HasError())
-            return Result<void>::Failure(program.ErrorValue());
-        if (const auto reserved = resources_.EnableCameraCrossFade(); reserved.HasError()) {
-            glDeleteProgram(program.Value());
-            return reserved;
-        }
-        crossFadeProgram_ = program.Value();
+        crossFadeEnabled_ = true;
         ++crossFadeGeneration_;
         return Result<void>::Success();
     }
 
     /** @copydoc IEditorViewportRenderer::CameraCrossFadeCapacity */
     EditorViewportCrossFadeCapacity EditorViewportRendererOpenGL::CameraCrossFadeCapacity() const noexcept {
-        if (!crossFadeProgram_)
+        if (!crossFadeEnabled_)
             return {};
         const std::uint8_t views = resources_.CameraCrossFadeTarget().IsValid() ? 2 : resources_.Target().IsValid() ? 1 : 0;
         return {crossFadeGeneration_, views};
@@ -331,7 +383,7 @@ namespace Horo::Editor {
         preparedCrossFade_.reset();
         if (!crossFade)
             return Result<void>::Success();
-        if (!crossFadeProgram_)
+        if (!crossFadeEnabled_)
             return Result<void>::Failure(MakeError(RendererErrors::ViewportCrossFadeUnsupported));
         if (crossFade->admissionGeneration != crossFadeGeneration_ || !resources_.CameraCrossFadeTarget().IsValid() ||
             !crossFade->source.IsValid() || !std::isfinite(crossFade->destinationWeight) || crossFade->destinationWeight < 0.0F ||
@@ -375,6 +427,7 @@ namespace Horo::Editor {
     /** @copydoc EditorViewportRendererOpenGL::ExecuteStaticMeshPass */
     Result<void> EditorViewportRendererOpenGL::ExecuteStaticMeshPass(const Render::StaticMeshPassDescriptor &descriptor) {
         const auto crossFade = std::exchange(preparedCrossFade_, std::nullopt);
+        const auto paint = std::exchange(pendingPaint_, {});
         if (!initialized_) {
             return Result<void>::Failure(
                 MakeViewportError(RendererErrors::ViewportNotInitialized, "Viewport renderer is not initialized."));
@@ -399,14 +452,18 @@ namespace Horo::Editor {
         if (shadow.HasError())
             return Result<void>::Failure(shadow.ErrorValue());
         const OpenGLStateSnapshot stateSnapshot(reloadTextureUnit_, reloadBufferSlots_);
+        if (!resources_.CameraCrossFadeTarget().IsValid())
+            return RenderViewportPass(descriptor, shadow.Value(), aspect, resources_.Target(), paint);
         if (crossFade) {
-            if (const auto source = RenderCameraCrossFadeSource(descriptor, crossFade->camera, aspect); source.HasError())
+            if (const auto source = RenderCameraCrossFadeSource(descriptor, crossFade->camera, aspect, paint); source.HasError())
                 return source;
+            if (const auto resolved = ResolveSceneEdges(1.0F); resolved.HasError())
+                return resolved;
         }
-        const auto destination = RenderViewportPass(descriptor, shadow.Value(), aspect, resources_.Target());
-        if (destination.HasError() || !crossFade)
+        const auto destination = RenderViewportPass(descriptor, shadow.Value(), aspect, resources_.CameraCrossFadeTarget(), paint);
+        if (destination.HasError())
             return destination;
-        return CompositeCameraCrossFade(crossFade->camera.destinationWeight);
+        return ResolveSceneEdges(crossFade ? crossFade->camera.destinationWeight : 1.0F);
     }
 
     Result<void> EditorViewportRendererOpenGL::ValidatePassRequest(const Render::StaticMeshPassDescriptor &descriptor,
@@ -428,7 +485,7 @@ namespace Horo::Editor {
     Result<void> EditorViewportRendererOpenGL::RenderViewportPass(const Render::StaticMeshPassDescriptor &descriptor,
                                                                   const std::optional<EditorViewportDirectionalShadowView> &shadow,
                                                                   const float aspect, const Render::RenderTargetHandle target,
-                                                                  const bool overlays) {
+                                                                  const SurfacePaint paint, const bool overlays) {
         if (shadow.has_value()) {
             if (const Result<void> renderedShadow = DrawDirectionalShadowMap(descriptor.scene, *shadow); renderedShadow.HasError()) {
                 return renderedShadow;
@@ -454,8 +511,10 @@ namespace Horo::Editor {
             return boundShadow;
         frameShadow_ = shadow;
         // Grid uses the bootstrap material's complete selection color; no global light truncation is uploaded.
-        if (!reflectedProgram_)
+        if (!reflectedProgram_) {
             glUniform1i(uniforms_.lightCount, 0);
+            glUniform1i(uniforms_.tiledFloor, 0);
+        }
         if (overlays) {
             if (const Result<void> grid = DrawGrid(descriptor.scene.camera, aspect, static_cast<float>(allocatedExtent.height));
                 grid.HasError())
@@ -463,26 +522,59 @@ namespace Horo::Editor {
         }
         if (reflectedProgram_)
             glUseProgram(program_);
-        if (const Result<void> meshes = DrawSceneMeshes(descriptor.scene, aspect); meshes.HasError())
+        if (const Result<void> meshes = DrawSceneMeshes(descriptor.scene, aspect, paint); meshes.HasError())
             return meshes;
+        if (daylightSky_ && descriptor.scene.camera.projection.kind == Render::RenderProjectionKind::Perspective)
+            DrawDaylightSky(descriptor, aspect);
         return overlays ? DrawLightVisualizer(descriptor.scene.camera, aspect) : Result<void>::Success();
+    }
+
+    /** @copydoc EditorViewportRendererOpenGL::DrawDaylightSky */
+    void EditorViewportRendererOpenGL::DrawDaylightSky(const Render::StaticMeshPassDescriptor &pass, const float aspect) const {
+        const auto &camera = pass.scene.camera;
+        const auto forward = Math::Normalize(camera.target - camera.position);
+        const auto right = Math::Normalize(Math::Cross(forward, camera.up));
+        const float scale = std::tan(camera.projection.verticalFovRadians * 0.5F);
+        Math::Vec3 sun = Math::Normalize(Math::Vec3{-0.4F, 0.8F, 0.45F});
+        float brightest = 0.0F;
+        for (const auto &light : pass.scene.lights) {
+            if (light.kind == Render::RenderLightKind::Directional && light.intensity > brightest) {
+                brightest = light.intensity;
+                sun = light.direction * -1.0F;
+            }
+        }
+        const std::array values{forward, right * (scale * aspect), Math::Cross(right, forward) * scale, sun,
+                                Math::Vec3{pass.clearColor.red, pass.clearColor.green, pass.clearColor.blue}};
+        glUseProgram(skyProgram_);
+        for (std::size_t i = 0; i < values.size(); ++i)
+            glUniform3f(skyLocations_[i], values[i].x, values[i].y, values[i].z);
+        glDepthFunc(GL_EQUAL);
+        glDepthMask(GL_FALSE);
+        glBindVertexArray(gridVertexArray_);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glDepthMask(GL_TRUE);
+        glDepthFunc(GL_LESS);
+        glUseProgram(program_);
     }
 
     /** @copydoc EditorViewportRendererOpenGL::RenderCameraCrossFadeSource */
     Result<void> EditorViewportRendererOpenGL::RenderCameraCrossFadeSource(const Render::StaticMeshPassDescriptor &descriptor,
                                                                            const EditorViewportCameraCrossFade &crossFade,
-                                                                           const float aspect) {
+                                                                           const float aspect, const SurfacePaint paint) {
         auto source = descriptor;
         source.scene.camera = crossFade.source;
         const auto shadow = Render::BuildDirectionalShadowFrame(source.scene, aspect, Math::ClipDepthRange::NegativeOneToOne,
                                                                 resources_.ActiveDirectionalShadowProfile());
         if (shadow.HasError())
             return Result<void>::Failure(shadow.ErrorValue());
-        return RenderViewportPass(source, shadow.Value(), aspect, resources_.CameraCrossFadeTarget(), false);
+        return RenderViewportPass(source, shadow.Value(), aspect, resources_.CameraCrossFadeTarget(), paint, false);
     }
 
-    /** @copydoc EditorViewportRendererOpenGL::CompositeCameraCrossFade */
-    Result<void> EditorViewportRendererOpenGL::CompositeCameraCrossFade(const float destinationWeight) const {
+    /** @copydoc EditorViewportRendererOpenGL::ResolveSceneEdges */
+    Result<void> EditorViewportRendererOpenGL::ResolveSceneEdges(const float weight) const {
+        const auto target = OpenGLViewportResourceBridge::BindRenderTarget(*frontend_, resources_.Target());
+        if (target.HasError())
+            return target;
         const CrossFadeState state;
         const auto bound = OpenGLViewportResourceBridge::BindTexture(*frontend_, resources_.CameraCrossFadeColorView(), 0);
         if (bound.HasError())
@@ -490,19 +582,25 @@ namespace Horo::Editor {
         glBindSampler(0, 0);
         glDisable(GL_DEPTH_TEST);
         glDepthMask(GL_FALSE);
-        glEnablei(GL_BLEND, 0);
-        glBlendEquationSeparatei(0, GL_FUNC_ADD, GL_FUNC_ADD);
-        glBlendColor(0.0F, 0.0F, 0.0F, destinationWeight);
-        glBlendFuncSeparatei(0, GL_ONE_MINUS_CONSTANT_ALPHA, GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA, GL_CONSTANT_ALPHA);
+        if (weight < 1.0F) {
+            glEnablei(GL_BLEND, 0);
+            glBlendEquationSeparatei(0, GL_FUNC_ADD, GL_FUNC_ADD);
+            glBlendColor(0.0F, 0.0F, 0.0F, weight);
+            glBlendFuncSeparatei(0, GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA, GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+        } else {
+            glDisablei(GL_BLEND, 0);
+        }
         glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-        glUseProgram(crossFadeProgram_);
+        glUseProgram(edgeProgram_);
         glBindVertexArray(gridVertexArray_);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         return Result<void>::Success();
     }
 
-    Result<void> EditorViewportRendererOpenGL::DrawSceneMeshes(const Render::RenderSceneView &scene, const float aspect) {
-        for (const auto &instance : scene.instances) {
+    Result<void> EditorViewportRendererOpenGL::DrawSceneMeshes(const Render::RenderSceneView &scene, const float aspect,
+                                                               const SurfacePaint paint) {
+        for (std::size_t index = 0; index < scene.instances.size(); ++index) {
+            const auto &instance = scene.instances[index];
             if (const auto lights = PrepareDrawLighting(scene, instance); lights.HasError())
                 return lights;
             const auto mesh = resources_.FindMesh(instance.mesh.id.value);
@@ -516,12 +614,23 @@ namespace Horo::Editor {
                 BuildRenderMvp(scene.camera, instance.localToWorld, aspect, Math::ClipDepthRange::NegativeOneToOne);
             if (mvp.HasError())
                 return Result<void>::Failure(mvp.ErrorValue());
+            auto base = reloadParameters_.baseColor;
+            auto overlay = instance.presentation;
+            if (index < paint.size() && paint[index].display.tintStrength > 0.0F) {
+                // Paint belongs to the diffuse material. Selection and review overlays are display colors.
+                const auto &color = paint[index].display.tint;
+                const auto &linear = paint[index].linear;
+                base = {linear.x, linear.y, linear.z, 1.0F};
+                if (overlay.tintStrength == paint[index].display.tintStrength && overlay.tint.x == color.x &&
+                    overlay.tint.y == color.y && overlay.tint.z == color.z)
+                    overlay = {};
+            }
             if (reflectedProgram_) {
                 auto parameters = reloadParameters_;
+                parameters.baseColor = base;
                 parameters.mvp = mvp.Value();
                 parameters.model = instance.localToWorld;
-                parameters.selection = {instance.presentation.tint.x, instance.presentation.tint.y, instance.presentation.tint.z,
-                                        instance.presentation.tintStrength};
+                parameters.selection = {overlay.tint.x, overlay.tint.y, overlay.tint.z, overlay.tintStrength};
                 std::array<std::byte, 4096> bytes{};
                 const auto packed = parameters.PackLit(reloadLayouts_[0], bytes);
                 if (packed.HasError())
@@ -531,9 +640,10 @@ namespace Horo::Editor {
             } else {
                 glUniformMatrix4fv(uniforms_.mvp, 1, GL_FALSE, mvp.Value().values.data());
                 glUniformMatrix4fv(uniforms_.model, 1, GL_FALSE, instance.localToWorld.values.data());
-                glUniform3f(uniforms_.selectionColor, instance.presentation.tint.x, instance.presentation.tint.y,
-                            instance.presentation.tint.z);
-                glUniform1f(uniforms_.selectionStrength, instance.presentation.tintStrength);
+                glUniform3fv(uniforms_.baseColor, 1, base.data());
+                glUniform1i(uniforms_.tiledFloor, index < paint.size() && paint[index].tiledFloor ? 1 : 0);
+                glUniform3f(uniforms_.selectionColor, overlay.tint.x, overlay.tint.y, overlay.tint.z);
+                glUniform1f(uniforms_.selectionStrength, overlay.tintStrength);
             }
             glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(mesh->indexCount), GL_UNSIGNED_INT, nullptr);
         }
@@ -572,7 +682,7 @@ namespace Horo::Editor {
             glUniform3f(uniforms_.selectionColor, geometry.color.x, geometry.color.y, geometry.color.z);
             glUniform1f(uniforms_.selectionStrength, 1.0F);
         }
-        glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(geometry.vertexCount));
+        DrawSmoothLightLines(static_cast<GLsizei>(geometry.vertexCount));
         glDepthMask(GL_TRUE);
         return Result<void>::Success();
     }
@@ -708,6 +818,8 @@ namespace Horo::Editor {
         candidate.uniforms.selectionColor = glGetUniformLocation(candidate.program, "uSelectionColor");
         candidate.uniforms.selectionStrength = glGetUniformLocation(candidate.program, "uSelectionStrength");
         candidate.uniforms.baseColor = glGetUniformLocation(candidate.program, "uBaseColor");
+        candidate.uniforms.daylight = glGetUniformLocation(candidate.program, "uDaylight");
+        candidate.uniforms.tiledFloor = glGetUniformLocation(candidate.program, "uTiledFloor");
         if (const std::array locations{
                 candidate.uniforms.mvp,
                 candidate.uniforms.model,
@@ -730,6 +842,8 @@ namespace Horo::Editor {
                 candidate.uniforms.selectionColor,
                 candidate.uniforms.selectionStrength,
                 candidate.uniforms.baseColor,
+                candidate.uniforms.daylight,
+                candidate.uniforms.tiledFloor,
             };
             !std::ranges::all_of(locations, [](const std::int32_t location) {
             return location >= 0;
@@ -792,8 +906,8 @@ namespace Horo::Editor {
         glDepthMask(GL_TRUE);
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
-        glEnable(GL_CULL_FACE);
-        glCullFace(GL_FRONT);
+        // All cascades must store the nearest blocker, including thin and open ramp geometry.
+        glDisable(GL_CULL_FACE);
         glClear(GL_DEPTH_BUFFER_BIT);
         glUseProgram(shadowProgram_);
         for (std::size_t cascade = 0; cascade < shadow.cascadeCount; ++cascade) {
@@ -801,7 +915,6 @@ namespace Horo::Editor {
             if (drawn.HasError())
                 return drawn;
         }
-        glCullFace(GL_BACK);
         if (glGetError() != GL_NO_ERROR) {
             shadowCache_ = {};
             return Result<void>::Failure(MakeError(RendererErrors::ViewportInvalidScene));
@@ -841,7 +954,6 @@ namespace Horo::Editor {
                 return bound;
             glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(mesh->indexCount), GL_UNSIGNED_INT, nullptr);
         }
-        glCullFace(GL_BACK);
         return Result<void>::Success();
     }
 
@@ -870,6 +982,7 @@ namespace Horo::Editor {
         }
         glUniform3f(uniforms_.cameraPosition, scene.camera.position.x, scene.camera.position.y, scene.camera.position.z);
         glUniform3fv(uniforms_.baseColor, 1, reloadParameters_.baseColor.data());
+        glUniform1i(uniforms_.daylight, daylightSky_ ? 1 : 0);
         glUniform1i(uniforms_.lightCount, static_cast<GLint>(scene.lights.size()));
         glUniformMatrix4fv(uniforms_.shadowViewProjection, 4, GL_FALSE, reloadParameters_.shadow.data());
         glUniform4fv(uniforms_.cascadeSplits, 4, reloadParameters_.cascadeSplits.data());

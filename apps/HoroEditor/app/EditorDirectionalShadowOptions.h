@@ -22,7 +22,9 @@ namespace Horo::Editor::Detail {
     /** @brief Reads a unique explicit preset; malformed, missing and duplicate values fail before native startup. */
     inline std::optional<Render::DirectionalShadowProfile> ParseDirectionalShadowArguments(
         const std::span<char *const> arguments) noexcept {
-        auto profile = Render::MakeDirectionalShadowProfile(Render::DirectionalShadowQuality::High);
+        auto profile = Render::MakeDirectionalShadowProfile(Render::DirectionalShadowQuality::Ultra);
+        // Bias the editor's automatic split layout towards close inspection without enlarging the atlas.
+        profile.splitLambda = 0.90F;
         bool seen{};
         for (std::size_t at = 1; at < arguments.size(); ++at) {
             const std::string_view argument{arguments[at]};

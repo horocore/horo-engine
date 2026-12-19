@@ -1452,7 +1452,9 @@ enum class AgentProvider {
 - Reports model capabilities, context limits, cost class, and availability
   through the same provider contract as remote adapters
 
-`HoroEditor --local-agent` enables the Local Model panel in the workspace.
+The desktop workspace registers the Local Model panel by default. Open it
+from **Window → Tools → AI Assistant**. The legacy `--local-agent` flag remains accepted.
+Opening the panel grants no Scene mutation or microphone permission.
 Enter the loopback HTTP service address and an installed model, or discover
 models from that address. Discovery and explicitly submitted text run on a
 worker. The workspace keeps running while the service responds. The panel sends
@@ -1490,7 +1492,7 @@ The active provider is selected in the chat panel header. Per-conversation
 override is supported. System administrators can lock the provider via
 project settings.
 
-Use `--local-agent --ai-local-only` to restrict the editor AI panel to the
+Use `--ai-local-only` to restrict the editor AI panel to the
 loopback model service and existing on-device speech recognition. The host
 omits the cloud credential backend and the panel displays the active policy.
 Saved cloud profiles remain available in a future session that permits cloud
@@ -1865,6 +1867,13 @@ its authoritative owner.
 3. Clicking the AI Chat button in the right activity bar toggles it open
 4. Opening the panel establishes (or resumes) a conversation
 5. Closing the panel hides it; the conversation persists in the background
+
+The workspace chat keeps a multiline composer below the scrollable conversation
+and review area. The provider button toggles connection settings. The plus
+button exposes local context and recovery tools. Enter and the send arrow use
+the same admission checks. Ctrl+Enter inserts a newline. Cloud requests still
+require explicit approval in the review area. Opening a tool or switching
+providers preserves the separate local and cloud drafts.
 
 The local chat panel displays completed, redacted lines while an inference
 without tools is running, including turns with explicitly approved attachments.
