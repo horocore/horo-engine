@@ -481,6 +481,33 @@ namespace Horo::Runtime::Ui {
             }
         }
 
+        TEST_CASE("Cancelling a blocked replacement preserves independent route navigation and permits a fresh screen",
+                  "[runtime_ui][screen_transition][lifecycle]") {
+            Fixture f;
+            f.Boot();
+            auto original = f.screen.Acquire().Value();
+            f.Ready(2);
+            const auto operation = f.screen.Progress().operation;
+            auto &routes = *f.screen.Current()->Current()->Canvas(Stable<UiCanvasId>(2))->routes;
+            auto navigation = routes.Prepare(UiRouteOperationRequest::Push(Stable<UiRouteId>(10)));
+            REQUIRE(navigation.HasValue());
+            constexpr auto point = UiStructuralCommitPoint::ApplyQueuedOwnerThreadCommands;
+            REQUIRE(f.screen.Commit(operation, point, 2) == UiScreenTransitionCommitResult::RouteBusy);
+            REQUIRE(f.screen.Cancel(operation).HasValue());
+            REQUIRE(f.screen.CollectRetired().HasValue());
+            REQUIRE(f.screen.IsCurrent(original));
+            REQUIRE(std::move(navigation).Value().Commit().Value().IsCommitted());
+            const auto navigated = routes.Guard().Value();
+            f.Ready(3, 3);
+            CHECK(f.screen.Commit(operation, point, 3) == UiScreenTransitionCommitResult::SourceStale);
+            CHECK(routes.Guard().Value() == navigated);
+            REQUIRE(f.screen.Commit(f.screen.Progress().operation, point, 3) == UiScreenTransitionCommitResult::Committed);
+            CHECK_FALSE(f.screen.IsCurrent(original));
+            CHECK(f.screen.CollectRetired().Value() == 0);
+            original = {};
+            CHECK(f.screen.CollectRetired().Value() == 1);
+        }
+
         TEST_CASE("Screen retirement capacity backpressures publication without losing either generation",
                   "[runtime_ui][screen_transition][capacity]") {
             Fixture f{1};
