@@ -132,6 +132,15 @@ namespace Horo::Audio {
             CHECK(group.Render(1).output.planes[0][0] == 4.5F);
         }
 
+        /** @brief Release the worker even if a paused-seek assertion exits the test. */
+        struct ReleaseDecode final {
+            StreamingTests::PackageFixture &package;
+
+            ~ReleaseDecode() {
+                package.holdFinalDecode.store(false);
+            }
+        };
+
         TEST_CASE("An in-flight stem fill cannot acknowledge realization after a paused group seek", "[audio][music][stems]") {
             StemRig rig({4, 4});
             auto &second = rig.stems[1];
@@ -142,14 +151,7 @@ namespace Horo::Audio {
                 REQUIRE(group.Apply(rig.timeline, Start) == Status::Ok);
                 {
                     // Only the second stem reaches decoder EOF. Hold its old loop's final frame after the initial seek.
-                    struct ReleaseDecode final {
-                        StreamingTests::PackageFixture &package;
-
-                        ~ReleaseDecode() {
-                            package.holdFinalDecode.store(false);
-                        }
-                    } release{rig.package};
-
+                    const ReleaseDecode release{rig.package};
                     rig.package.holdFinalDecode.store(true);
                     REQUIRE(StreamingTests::Until([&] {
                         rig.service->Pump();
