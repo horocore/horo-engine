@@ -75,6 +75,11 @@ jobs:
           cmake -S tests/cmake/protobuf_coverage -B build/protobuf-coverage
           ctest --test-dir build/protobuf-coverage --output-on-failure --no-tests=error
 
+      - name: Test GPU report collection without a device
+        run: |
+          cmake -S tests/cmake/vfx_gpu_qualification -B build/gpu-reports -DCMAKE_BUILD_TYPE=Release
+          ctest --test-dir build/gpu-reports --output-on-failure --no-tests=error
+
       - name: Test Python tooling
         run: pytest tests/python/
 
