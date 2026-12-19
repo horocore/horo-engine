@@ -134,3 +134,47 @@ TEST_CASE("An impulse on the window edge leaves no LUFS value after a full inter
     CHECK_FALSE(readings[30].shortTermLufs);
     ShutDown(*runtime, output);
 }
+
+TEST_CASE("A foreign epoch preserves the active meter while a DSP fault restarts its windows", "[audio][mixer][meter]") {
+    auto profile = Profile();
+    profile.meter = MixerMeterTap{IdOf<AudioBusId>(2)};
+    Probe probe;
+    Factory factory(probe);
+    auto plan = Plan(Asset(true), 1, &factory, profile);
+    auto runtime = Runtime(profile);
+    Block input, output;
+    input.Fill(1);
+    const std::array voices{Voice(*plan, input)};
+    auto staging = Staging();
+    const auto swap = Publish(*runtime, staging, plan);
+    const auto render = [&] {
+        return runtime->Render(Scope, nullptr, voices, output.View());
+    };
+
+    constexpr unsigned Window = 4800;
+    const auto frames = output.View().validFrames;
+    REQUIRE(runtime->Render(Scope, &swap, voices, output.View()).status == MixerRenderStatus::Rendered);
+    for (auto end = 2 * frames; end < 4 * Window; end += frames)
+        REQUIRE(render().status == MixerRenderStatus::Rendered);
+
+    auto foreign = Scope;
+    ++foreign.epoch;
+    REQUIRE(runtime->Render(foreign, nullptr, voices, output.View()).status == MixerRenderStatus::InvalidEpoch);
+    const auto completed = render();
+    REQUIRE(completed.meter);
+    CHECK(completed.meter->endFrame == 4 * Window);
+    CHECK(completed.meter->momentaryLufs);
+
+    probe.fault = true;
+    REQUIRE(render().status == MixerRenderStatus::DSPFault);
+    probe.fault = false;
+    input.Fill(0);
+    for (auto end = frames; end < Window; end += frames)
+        REQUIRE_FALSE(render().meter);
+    const auto fresh = render();
+    REQUIRE(fresh.meter);
+    CHECK(fresh.meter->endFrame == Window);
+    CHECK_FALSE(fresh.meter->momentaryLufs);
+    CHECK(fresh.meter->truePeak == 0);
+    ShutDown(*runtime, output);
+}
