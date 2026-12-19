@@ -4,7 +4,7 @@
 
 #include <limits>
 #include <numeric>
-#include <utility>
+#include <optional>
 
 namespace Horo::Runtime::Ui {
     namespace {
@@ -104,11 +104,11 @@ namespace Horo::Runtime::Ui {
             return Failure<UiCanvasDeviceScale>(UiErrors::CanvasSpaceInvalid);
         }
 
-        [[nodiscard]] Result<std::int32_t> ResolveAxis(const std::uint32_t pixels, const UiCanvasDeviceScale scale) noexcept {
+        [[nodiscard]] std::optional<std::int32_t> ResolveAxis(const std::uint32_t pixels, const UiCanvasDeviceScale scale) noexcept {
             constexpr std::uint64_t UnitsPerDip = 64;
             const std::uint64_t scaledPixels = static_cast<std::uint64_t>(pixels) * scale.logicalDips;
             if (scaledPixels > std::numeric_limits<std::uint64_t>::max() / UnitsPerDip)
-                return Failure<std::int32_t>(UiErrors::CanvasSpaceOverflow);
+                return std::nullopt;
             const std::uint64_t numerator = scaledPixels * UnitsPerDip;
             const std::uint64_t quotient = numerator / scale.pixelUnits;
             const std::uint64_t remainder = numerator % scale.pixelUnits;
@@ -117,19 +117,18 @@ namespace Horo::Runtime::Ui {
             const bool exactHalf = (scale.pixelUnits % 2 == 0) && remainder == halfway;
             const std::uint64_t rounded = quotient + static_cast<std::uint64_t>(aboveHalf || (exactHalf && (quotient % 2 != 0)));
             if (rounded > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()))
-                return Failure<std::int32_t>(UiErrors::CanvasSpaceOverflow);
-            return Result<std::int32_t>::Success(static_cast<std::int32_t>(rounded));
+                return std::nullopt;
+            return static_cast<std::int32_t>(rounded);
         }
 
         /** @brief Resolves both logical axes from one already validated physical content rectangle and device scale. */
-        [[nodiscard]] Result<UiCanvasLogicalExtent> ResolveLogicalExtent(const UiCanvasPixelRect content, const UiCanvasDeviceScale scale) {
-            auto width = ResolveAxis(content.width, scale);
-            if (width.HasError())
-                return Result<UiCanvasLogicalExtent>::Failure(width.ErrorValue());
-            auto height = ResolveAxis(content.height, scale);
-            if (height.HasError())
-                return Result<UiCanvasLogicalExtent>::Failure(height.ErrorValue());
-            return Result<UiCanvasLogicalExtent>::Success({std::move(width).Value(), std::move(height).Value()});
+        [[nodiscard]] std::optional<UiCanvasLogicalExtent> ResolveLogicalExtent(const UiCanvasPixelRect content,
+                                                                                const UiCanvasDeviceScale scale) noexcept {
+            const auto width = ResolveAxis(content.width, scale);
+            const auto height = ResolveAxis(content.height, scale);
+            if (!width || !height)
+                return std::nullopt;
+            return UiCanvasLogicalExtent{*width, *height};
         }
 
         /** @brief Packs resolved logical, physical, DPI, and presentation evidence into the screen canvas result. */
@@ -219,9 +218,9 @@ namespace Horo::Runtime::Ui {
                                                                          pixelExtent.width - static_cast<std::uint32_t>(horizontalInsets),
                                                                          pixelExtent.height - static_cast<std::uint32_t>(verticalInsets)}));
         const bool dpiValid = IsUnavailable(dpiScale) || dpiScale.IsValid();
-        return pixelExtent.IsValid() && pixelsPerDip.IsValid() && logicalExtent.width >= 0 && logicalExtent.height >= 0 &&
-               IsInside(content, pixelExtent) && contentMatchesInsets && dpiValid && uiScale.IsValid() && fontScale.IsValid() &&
-               IsPixelSnapMode(pixelSnap) && userUiScale.IsValid();
+        return pixelsPerDip.IsValid() && IsInside(content, pixelExtent) && contentMatchesInsets && dpiValid && uiScale.IsValid() &&
+               fontScale.IsValid() && IsPixelSnapMode(pixelSnap) && userUiScale.IsValid() &&
+               ResolveLogicalExtent(content, pixelsPerDip) == logicalExtent;
     }
 
     /** @copydoc UiCanvasDescriptor::IsValid */
@@ -252,10 +251,10 @@ namespace Horo::Runtime::Ui {
                                      : content.Value();
 
         const auto logicalExtent = ResolveLogicalExtent(contentRect, scale.Value());
-        if (logicalExtent.HasError())
-            return Result<UiResolvedScreenCanvas>::Failure(logicalExtent.ErrorValue());
+        if (!logicalExtent)
+            return Failure<UiResolvedScreenCanvas>(UiErrors::CanvasSpaceOverflow);
         return Result<UiResolvedScreenCanvas>::Success(
-            MakeResolvedScreenCanvas(canvas, evidence, scale.Value(), content.Value(), logicalExtent.Value()));
+            MakeResolvedScreenCanvas(canvas, evidence, scale.Value(), content.Value(), *logicalExtent));
     }
 
     /** @copydoc ResolveUiWorldCanvas */
