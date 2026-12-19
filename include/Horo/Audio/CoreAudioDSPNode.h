@@ -55,8 +55,8 @@ namespace Horo::Audio {
      * is rejected. Reset clears history and meters. Bypass freezes history and copies input
      * (mono pan duplicates at unity) or writes silence. Bypass disables limiting and freezes filter tails.
      * Filters declare a conservative bounded 32-time-constant tail at the minimum cutoff.
-     * The graph feeds explicit silence during that interval. Remaining tail is reported;
-     * exhausted tails clear history before the next sample. No node owns tail scheduling.
+     * Each channel drains independently on silence. The node reports the longest remaining
+     * tail and clears each exhausted history before the next sample. The graph owns scheduling.
      */
     class CoreAudioDSPNode final : public IAudioDSPNode {
     public:

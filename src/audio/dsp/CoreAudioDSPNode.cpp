@@ -11,9 +11,15 @@
 
 namespace Horo::Audio {
     namespace {
-        struct FilterState final {
+        struct SampleState final {
             std::array<double, MaximumAudioChannels> low{};
             std::uint32_t remainingTailFrames{};
+        };
+
+        /** @brief Only filters reserve channel-local decay counters in addition to the common sample state. */
+        struct FilterState final {
+            SampleState samples;
+            std::array<std::uint32_t, MaximumAudioChannels> remaining{};
         };
 
         /** @brief Linked gain survives block boundaries. Meters describe only the latest block. */
@@ -185,7 +191,7 @@ namespace Horo::Audio {
         }
 
         /** @brief Processes one frame; mono input is captured before any admitted in-place write. */
-        bool ProcessFrame(const CoreAudioDSPKind kind, const AudioDSPProcessContext &context, FilterState &state,
+        bool ProcessFrame(const CoreAudioDSPKind kind, const AudioDSPProcessContext &context, SampleState &state,
                           const std::uint32_t frame) noexcept {
             const auto &input = context.inputs.front().block;
             const auto &output = context.outputs.front().block;
@@ -207,29 +213,30 @@ namespace Horo::Audio {
             return finite;
         }
 
-        /** @brief Advances the declared finite tail budget only for active filter processing. */
-        void AdvanceTail(const AudioDSPProcessContext &context, FilterState &state, const std::uint32_t frame,
+        /** @brief Preserve each final filter sample and retire its history before the next excitation. */
+        void AdvanceTail(const AudioPlanarBlockView &input, FilterState &state, const std::uint32_t frame,
                          const std::uint32_t tailFrames) noexcept {
-            // Retire the prior tail before a new excitation on any channel renews the shared budget.
-            if (state.remainingTailFrames == 0)
-                std::ranges::fill(state.low, 0.0);
-            else
-                --state.remainingTailFrames;
-            for (const auto *plane : context.inputs.front().block.planes) {
-                if (Canonical(plane[frame]) != 0.0F) {
-                    state.remainingTailFrames = tailFrames;
-                    return;
-                }
+            std::uint32_t longest{};
+            for (std::size_t channel = 0; channel < input.planes.size(); ++channel) {
+                auto &remaining = state.remaining[channel];
+                if (remaining == 0)
+                    state.samples.low[channel] = 0.0;
+                else
+                    --remaining;
+                if (Canonical(input.planes[channel][frame]) != 0.0F)
+                    remaining = tailFrames;
+                longest = std::max(longest, remaining);
             }
+            state.samples.remainingTailFrames = longest;
         }
 
         /** @brief Executes every admitted frame even if one needs a subsequent whole-block fault clear. */
-        bool ProcessSamples(const CoreAudioDSPKind kind, const AudioDSPProcessContext &context, FilterState &state,
+        bool ProcessSamples(const CoreAudioDSPKind kind, const AudioDSPProcessContext &context, SampleState &state, FilterState *filter,
                             const std::uint32_t tailFrames) noexcept {
             bool finite = true;
             for (std::uint32_t frame = 0; frame < context.frames; ++frame) {
-                if (context.bypass == AudioDSPBypassMode::Process && Filter(kind))
-                    AdvanceTail(context, state, frame, tailFrames);
+                if (filter && context.bypass == AudioDSPBypassMode::Process)
+                    AdvanceTail(context.inputs.front().block, *filter, frame, tailFrames);
                 const bool frameFinite = ProcessFrame(kind, context, state, frame);
                 finite = finite && frameFinite;
             }
@@ -278,7 +285,9 @@ namespace Horo::Audio {
                 m_Descriptor.outputs.front().format = {};
                 break;
         }
-        m_Descriptor.memory.stateBytes = Dynamics(kind) ? sizeof(DynamicsState) : sizeof(FilterState);
+        m_Descriptor.memory.stateBytes = Dynamics(kind) ? sizeof(DynamicsState) : sizeof(SampleState);
+        if (Filter(kind))
+            m_Descriptor.memory.stateBytes = sizeof(FilterState);
         m_Descriptor.maximumFrames = maximumFrames;
         m_Descriptor.inPlace = true;
     }
@@ -305,8 +314,10 @@ namespace Horo::Audio {
         void *storage = m_State.data();
         if (Dynamics(m_Kind))
             std::construct_at(static_cast<DynamicsState *>(storage));
-        else
+        else if (Filter(m_Kind))
             std::construct_at(static_cast<FilterState *>(storage));
+        else
+            std::construct_at(static_cast<SampleState *>(storage));
     }
 
     /** @copydoc CoreAudioDSPNode::DynamicsMeters */
@@ -333,8 +344,9 @@ namespace Horo::Audio {
         if (Dynamics(m_Kind)) {
             finite = ProcessDynamics(m_Kind, context, *static_cast<DynamicsState *>(storage));
         } else {
-            auto &state = *static_cast<FilterState *>(storage);
-            finite = ProcessSamples(m_Kind, context, state, m_Descriptor.tailFrames);
+            auto *filter = Filter(m_Kind) ? static_cast<FilterState *>(storage) : nullptr;
+            auto &state = filter ? filter->samples : *static_cast<SampleState *>(storage);
+            finite = ProcessSamples(m_Kind, context, state, filter, m_Descriptor.tailFrames);
             remainingTailFrames = state.remainingTailFrames;
         }
         context.outputs.front().block.validFrames = context.frames;

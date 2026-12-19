@@ -428,6 +428,39 @@ namespace Horo::Audio {
             REQUIRE(fixture.output[0] == 0.0F);
         }
 
+        TEST_CASE("An overlapping filter tail cannot prolong another channel's history", "[audio][dsp][core]") {
+            for (const auto kind : {CoreAudioDSPKind::LowPass, CoreAudioDSPKind::HighPass}) {
+                CAPTURE(kind);
+                Fixture fixture(kind, MakeAudioSpeakerLayout(AudioSpeakerPreset::Stereo));
+                const auto bytes = fixture.node.Descriptor().memory.stateBytes;
+                REQUIRE(bytes > 0);
+                REQUIRE(bytes <= fixture.state.size());
+                const auto storage = std::span{fixture.state}.first(bytes);
+                REQUIRE(fixture.node.Prepare({Frames, storage.first(bytes - 1), {}}).HasError());
+                REQUIRE(fixture.node.Prepare({Frames, storage, {}}).HasValue());
+                fixture.process.stateStorage = storage;
+                fixture.Value(1.0F);
+                fixture.process.frames = 1;
+                fixture.input[0] = 1.0F;
+                const auto deadline = fixture.node.Descriptor().tailFrames;
+                REQUIRE(fixture.node.Process(fixture.process).remainingTailFrames == deadline);
+                fixture.input[0] = 0.0F;
+                for (auto remaining = deadline - 1; remaining > 0; remaining -= fixture.process.frames) {
+                    fixture.process.frames = std::min(Frames, remaining);
+                    REQUIRE(fixture.node.Process(fixture.process).remainingTailFrames == remaining + 1 - fixture.process.frames);
+                }
+
+                // The right impulse coincides with the left filter's last permitted sample.
+                fixture.process.frames = 2;
+                fixture.input[Frames] = 0.5F;
+                const auto result = fixture.node.Process(fixture.process);
+                REQUIRE(result.remainingTailFrames == deadline - 1);
+                CHECK(fixture.output[0] != 0.0F);
+                CHECK(std::fpclassify(fixture.output[1]) == FP_ZERO);
+                CHECK(fixture.output[Frames + 1] != 0.0F);
+            }
+        }
+
         TEST_CASE("Core callbacks allocate nothing and reject sample storage aliasing state", "[audio][dsp][core]") {
             for (const auto kind : {CoreAudioDSPKind::Gain, CoreAudioDSPKind::Pan, CoreAudioDSPKind::LowPass, CoreAudioDSPKind::HighPass,
                                     CoreAudioDSPKind::Compressor, CoreAudioDSPKind::Limiter}) {
