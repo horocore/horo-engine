@@ -42,6 +42,14 @@ namespace {
         return std::move(compiled).Value();
     }
 
+    /** @brief Halve the preview bus amplitude while preserving the other authored defaults. */
+    auto HalfGain(const MixerDocumentSnapshot &original) {
+        const auto &bus = original.Asset().buses[1];
+        auto defaults = bus.defaults;
+        defaults.gainDb = -6.0206F;
+        return std::array<MixerDocumentCommand, 1>{Editor::EditMixerBus{bus.id, bus.displayName, bus.layout, defaults}};
+    }
+
     struct Preview final {
         std::unique_ptr<MixerGraphRuntime> runtime = MF::Runtime();
         AudioCommandStaging staging = MF::Staging();
@@ -108,10 +116,7 @@ TEST_CASE("Mixer document edits, undo and redo publish only validated revisions 
     Preview preview;
     preview.Publish(original, 10, 0.5F);
 
-    const auto &bus = original.Asset().buses[1];
-    auto defaults = bus.defaults;
-    defaults.gainDb = -6.0206F;
-    const std::array<MixerDocumentCommand, 1> change{Editor::EditMixerBus{bus.id, bus.displayName, bus.layout, defaults}};
+    const auto change = HalfGain(original);
     REQUIRE(document.Execute(original.Revision(), change).HasValue());
     const auto edited = Capture(document);
     REQUIRE(edited.Identity() == original.Identity());
@@ -151,5 +156,47 @@ TEST_CASE("Mixer document edits, undo and redo publish only validated revisions 
     preview.Publish(redone, 13, 0.25F);
     REQUIRE(document.Close(Editor::MixerDocumentDiscardPolicy::DiscardChanges).HasValue());
     preview.CheckUnchanged();
+    MF::ShutDown(*preview.runtime, preview.output);
+}
+
+TEST_CASE("Undo retains its mixer plan until the pending edit finishes rendering", "[audio][mixer][workflow]") {
+    auto document = OpenDocument();
+    const auto original = Capture(document);
+    Preview preview;
+    preview.Publish(original, 10, 0.5F);
+    const auto change = HalfGain(original);
+    REQUIRE(document.Execute(original.Revision(), change).HasValue());
+    const auto edited = Capture(document);
+    auto edit = Build(edited, 11);
+    const auto editedVoice = MF::Voice(*edit, preview.input);
+    const auto pending = preview.runtime->PublishReload(edit, Pinned(edited, 11), preview.staging, 10, 4);
+    REQUIRE(pending.status == AudioCommandStagingStatus::Ok);
+    const auto editRecord = MF::ConsumePublished(preview.staging);
+    REQUIRE(editRecord.sequence == pending.sequence);
+
+    REQUIRE(document.Undo(edited.Revision()).HasValue());
+    const auto undone = Capture(document);
+    REQUIRE(undone.State() == original.State());
+    auto undo = Build(undone, 12);
+    const auto identity = Pinned(undone, 12);
+    const auto busy = preview.runtime->PublishReload(undo, identity, preview.staging, 10, 4);
+    REQUIRE(busy.status == AudioCommandStagingStatus::Busy);
+    REQUIRE(undo);
+    preview.CheckUnchanged();
+
+    preview.voices[0] = editedVoice;
+    preview.Render(&editRecord, 11, 0.5F, 0.25F);
+    REQUIRE(preview.runtime->Reconcile().generation == 11);
+    const auto restoredVoice = MF::Voice(*undo, preview.input);
+    const auto retry = preview.runtime->PublishReload(undo, identity, preview.staging, 11, 4);
+    REQUIRE(retry.status == AudioCommandStagingStatus::Ok);
+    REQUIRE_FALSE(undo);
+    const auto undoRecord = MF::ConsumePublished(preview.staging);
+    CHECK(undoRecord.sequence == retry.sequence);
+    CHECK(undoRecord.sequence > editRecord.sequence);
+    preview.voices[0] = restoredVoice;
+    preview.Render(&undoRecord, 12, 0.25F, 0.5F);
+    CHECK(preview.runtime->Reconcile().generation == 12);
+    CHECK(document.CanRedo());
     MF::ShutDown(*preview.runtime, preview.output);
 }
