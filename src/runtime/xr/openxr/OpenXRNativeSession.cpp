@@ -27,25 +27,6 @@ namespace Horo::XR::OpenXRInternal {
             }
         }
 
-        /** @brief Keeps an owner-lane reservation active through nested calls and exception unwinding. */
-        class OwnerCallScope final {
-        public:
-            explicit OwnerCallScope(bool &active) noexcept : active_(active), previous_(active) {
-                active_ = true;
-            }
-
-            OwnerCallScope(const OwnerCallScope &) = delete;
-            OwnerCallScope &operator=(const OwnerCallScope &) = delete;
-
-            ~OwnerCallScope() {
-                active_ = previous_;
-            }
-
-        private:
-            bool &active_;
-            bool previous_;
-        };
-
         /** @brief Maps native result categories without discarding phase or numeric evidence. */
         const ErrorCodeDescriptor &NativeErrorDescriptor(XrResult result) noexcept {
             switch (result) {
@@ -712,6 +693,7 @@ namespace Horo::XR::OpenXRInternal {
 
     /** @copydoc OpenXRNativeSession::CreateSession */
     Result<void> OpenXRNativeSession::CreateSession(const NativeSessionPreparation &request) {
+        const OwnerCallScope scope{validatingOwner_};
         auto current = CheckPreparation(request);
         if (current.HasError())
             return current;

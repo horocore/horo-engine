@@ -1,6 +1,7 @@
 #include "support/OpenXRNativeTestSupport.h"
 
 #include <algorithm>
+#include <functional>
 #include <stdexcept>
 #include <thread>
 
@@ -31,8 +32,12 @@ namespace Horo::Tests::OpenXR {
             }
 
             bool throwOnValidation{};
+            std::function<void()> onValidation;
+            std::function<void()> onPrepare;
 
             Result<void> ValidatePreparation() const override {
+                if (onValidation)
+                    onValidation();
                 if (throwOnValidation)
                     throw std::runtime_error("scripted graphics validation failure");
                 return graphics_.ValidatePreparation();
@@ -43,6 +48,8 @@ namespace Horo::Tests::OpenXR {
             }
 
             Result<const XrBaseInStructure *> Prepare(XrInstance instance, XrSystemId system, NativeOpenXRDispatch dispatch) override {
+                if (onPrepare)
+                    onPrepare();
                 auto prepared = graphics_.Prepare(instance, system, dispatch);
                 request_.candidate = {};
                 return prepared;
@@ -140,6 +147,42 @@ namespace Horo::Tests::OpenXR {
             CHECK(fixture.owner.Session() == fixture.Request().candidate);
         }
         REQUIRE(fixture.owner.Close().HasValue());
+    }
+
+    TEST_CASE("OpenXR staged host callbacks cannot retire or recursively prepare the borrowed native owner", "[unit][xr][native]") {
+        Fixture fixture;
+        auto request = fixture.Request();
+        MutatingGraphics graphics{fixture.graphics, request};
+        OpenXRNativeSession owner{fixture.library, graphics, fixture.fence};
+        REQUIRE(owner.PrepareDiscovery(Discovery(fixture)).HasValue());
+        const auto preparation = Preparation(fixture);
+        const auto checkReserved = [&] {
+            RequireFailureIdentity(owner.Close(), XRErrors::OperationUnavailable);
+            RequireFailureIdentity(owner.RetireSession(), XRErrors::OperationUnavailable);
+            RequireFailureIdentity(owner.PrepareSession(preparation), XRErrors::OperationUnavailable);
+            RequireFailureIdentity(owner.PreparedSystem(preparation), XRErrors::OperationUnavailable);
+            RequireFailureIdentity(owner.BorrowPreparedSession(preparation), XRErrors::OperationUnavailable);
+        };
+        bool prepared = false;
+        graphics.onPrepare = [&] {
+            checkReserved();
+            prepared = true;
+        };
+        graphics.onValidation = checkReserved;
+        REQUIRE(owner.PreparedSystem(preparation).HasValue());
+        REQUIRE(owner.PrepareSession(preparation).HasValue());
+        CHECK(prepared);
+        const auto borrowed = owner.BorrowPreparedSession(preparation);
+        REQUIRE(borrowed.HasValue());
+        CHECK(fixture.script.liveInstances == 1);
+        CHECK(fixture.script.liveSessions == 1);
+        REQUIRE(owner.Activate(fixture.Request()).HasValue());
+        const auto active = owner.Borrow(fixture.Request().candidate);
+        REQUIRE(active.HasValue());
+        CHECK(active.Value().session == borrowed.Value().session);
+        REQUIRE(owner.Close().HasValue());
+        CHECK(fixture.script.liveSessions == 0);
+        CHECK(fixture.script.liveInstances == 0);
     }
 
     TEST_CASE("OpenXR staged graphics validation exceptions preserve the prepared owner for retry", "[unit][xr][native]") {

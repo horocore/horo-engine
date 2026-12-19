@@ -59,6 +59,7 @@ namespace Horo::XR::OpenXRInternal {
 
     /** @copydoc OpenXRNativeSession::PrepareDiscoveryTransaction */
     Result<void> OpenXRNativeSession::PrepareDiscoveryTransaction(const NativeDiscoveryRequest &request) {
+        const OwnerCallScope scope{validatingOwner_};
         auto prepared = ResolveGlobal(request);
         if (prepared.HasValue())
             prepared = DiscoverAndNegotiate(request);
@@ -110,6 +111,7 @@ namespace Horo::XR::OpenXRInternal {
             (retainedPreflight_ && request.preflight.RuntimeGeneration() != retainedPreflight_->RuntimeGeneration()) ||
             (preparing_.IsValid() && preparing_.system.runtime != request.preflight.RuntimeGeneration()))
             return Result<void>::Failure(MakeError(XRErrors::LoaderPreflightStale));
+        const OwnerCallScope scope{validatingOwner_};
         return CapturePreparation([this, &request] {
             auto current = fence_->ValidatePreparation(request.preflight, request.activeAttempt);
             return current.HasError() ? current : graphics_->ValidatePreparation();
@@ -122,7 +124,7 @@ namespace Horo::XR::OpenXRInternal {
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible, "XR preparation requires its control thread"));
         if (scope != NativeSessionPreparationScope::Owner && scope != NativeSessionPreparationScope::Session)
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
-        if (!discovery_ || discovery_->phase != DiscoveryPhase::Prepared)
+        if (validatingOwner_ || !discovery_ || discovery_->phase != DiscoveryPhase::Prepared)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         if (const auto current = CheckPreparation(request); current.HasError())
             return current;
@@ -150,6 +152,8 @@ namespace Horo::XR::OpenXRInternal {
         using Outcome = Result<NativeSessionBorrow>;
         if (controlThread_ != std::this_thread::get_id())
             return Outcome::Failure(MakeError(XRErrors::OperationIncompatible, "XR discovery requires its control thread"));
+        if (validatingOwner_)
+            return Outcome::Failure(MakeError(XRErrors::OperationUnavailable));
         if (!discovery_ || discovery_->phase != DiscoveryPhase::SessionPrepared || session_ == XR_NULL_HANDLE)
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
         if (const auto current = CheckPreparation(request); current.HasError())
@@ -160,6 +164,10 @@ namespace Horo::XR::OpenXRInternal {
 
     /** @copydoc OpenXRNativeSession::PreparedSystem */
     Result<XRSystemId> OpenXRNativeSession::PreparedSystem(const NativeSessionPreparation &request) const {
+        if (controlThread_ != std::this_thread::get_id())
+            return Result<XRSystemId>::Failure(MakeError(XRErrors::OperationIncompatible));
+        if (validatingOwner_)
+            return Result<XRSystemId>::Failure(MakeError(XRErrors::OperationUnavailable));
         if (const auto current = CheckPreparation(request); current.HasError())
             return Result<XRSystemId>::Failure(current.ErrorValue());
         if (!nativeSystemIncarnation_)
