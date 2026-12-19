@@ -217,13 +217,20 @@ namespace Horo::Tests::FullEditorActions {
             ui.Yield();
         }
 
+        /** @brief The unnamed scalar shares its ID with the scope containing both step buttons. */
+        void InputNumericSetting(ImGuiTestContext &ui, const char *incrementPath, const char *value) {
+            const auto increment = ui.ItemInfo(incrementPath);
+            IM_CHECK(increment.ParentID != 0);
+            ui.ItemInputValue(increment.ParentID, value);
+        }
+
         void ExerciseSettingsNetworkAndPackages(ImGuiTestContext &ui) {
             SelectSettingsTab(ui, Editor::SettingsModalInternal::SettingsTab::Network);
             ui.Yield();
-            ui.ItemInputValue("//**/##max-clients", "6");
+            InputNumericSetting(ui, "//**/##max-clients/+", "6");
             SelectSettingsTab(ui, Editor::SettingsModalInternal::SettingsTab::Packages);
             ui.Yield();
-            ui.ItemInputValue("//**/##download-threads", "3");
+            InputNumericSetting(ui, "//**/##download-threads/+", "3");
         }
 
         void AddSettingsStep(UiScenarioPipe &pipeline, FullEditorUiTestHost &editor) {
@@ -258,15 +265,15 @@ namespace Horo::Tests::FullEditorActions {
                 ui.ItemClick("//**/Combo#####audio-device");
                 ui.ItemClick("//**/###combo_option_1");
                 ui.ItemClick("//**/audio-enabled/toggle");
-                ExerciseSettingsNetworkAndPackages(ui);
                 RevealSettingsTools(ui);
+                ExerciseSettingsNetworkAndPackages(ui);
                 SelectSettingsTab(ui, Editor::SettingsModalInternal::SettingsTab::Diagnostics);
                 ui.Yield();
                 ui.ItemClick("//**/Combo#####log-level");
                 ui.ItemClick("//**/###combo_option_2");
                 ui.ItemClick("//**/write-log/toggle");
                 ui.ItemClick("//**/capture-stutter/toggle");
-                ui.ItemInputValue("//**/##stutter", "24.5");
+                InputNumericSetting(ui, "//**/##stutter/+", "24.5");
                 SelectSettingsTab(ui, Editor::SettingsModalInternal::SettingsTab::Plugins);
                 ui.Yield();
                 ui.ItemClick("//**/Restore Defaults");
