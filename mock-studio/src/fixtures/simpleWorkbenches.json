@@ -18,7 +18,8 @@
       { "title": "Replication", "blocks": [
         {"type": "table", "title": "Replication", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Replication", "—", "Published 2"]], "searchable": true},
         {"type": "table", "title": "Inspector · Behavior (separate panel, read only)", "headers": ["Replication schema 7182 · 2.3", "game.fixture · Script"], "rows": [["Accepted versions", "2.1–2.4"], ["Field 463", "Required · Server writes · Owner only"], ["Retired field ID", "459"]], "searchable": false},
-        {"type": "table", "title": "Inspector · Project replication", "headers": ["Blocking", "Declaration"], "rows": [["Missing module", "Replication schema 9123 · game.absent · Expected 1.1"]], "searchable": false}
+        {"type": "table", "title": "Inspector · Project replication", "headers": ["Blocking", "Declaration"], "rows": [["Missing module", "Replication schema 9123 · game.absent · Expected 1.1"]], "searchable": false},
+        {"type": "table", "title": "Inspector · Project checks for the rejected Lua update", "headers": ["Incompatible field", "Declaration"], "rows": [["Field 888", "Replication schema 7182 · game.fixture · Expected 2.1 · Registered 2.3"]], "searchable": false}
       ] },
       { "title": "RPC", "blocks": [
         {"type": "table", "title": "RPC", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "RPC", "—", "Succeeded 1"]], "searchable": true}

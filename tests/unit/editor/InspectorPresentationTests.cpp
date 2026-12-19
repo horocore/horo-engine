@@ -492,6 +492,23 @@ TEST_CASE("Project diagnostics distinguish blocking failures from optional omiss
         CHECK(stale.find(view.Label("stale")) != std::string::npos);
         CHECK(stale.find("7182") == std::string::npos);
         CHECK(stale.find("9123") == std::string::npos);
+        CHECK(stale.find(view.Label("rejected_lua")) == std::string::npos);
+
+        projection.rejectedLuaCandidate = true;
+        projection.schemas.front().scripted = true;
+        projection.schemas.front().scriptSource = ProjectPath::Parse("assets/scripts/Rejected.horo_script").Value();
+        const auto rejected = view.Render(&projection);
+        CHECK(rejected.find(view.Label("stale")) != std::string::npos);
+        CHECK(rejected.find(view.Label("rejected_lua")) != std::string::npos);
+        CHECK(rejected.find(view.Label("overflow")) != std::string::npos);
+        CHECK(rejected.find(view.Label("wrong_field")) != std::string::npos);
+        CHECK(rejected.find("888") != std::string::npos);
+        CHECK(rejected.find("2.1") != std::string::npos);
+        CHECK(rejected.find("2.3") != std::string::npos);
+        CHECK(rejected.find(view.Label("open_script")) == std::string::npos);
+        CHECK(rejected.find("Rejected.horo_script") == std::string::npos);
+        CHECK(rejected.find(view.Label("codec")) == std::string::npos);
+        CHECK_FALSE(view.openScript);
         CHECK(view.Render(&view.projection).find("7182") != std::string::npos);
     }
 }

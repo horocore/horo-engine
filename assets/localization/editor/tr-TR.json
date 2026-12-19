@@ -3538,6 +3538,7 @@
     "workspace.play.stop": {"text": "Durdur"},
     "workspace.inspector.replication.project": {"text": "Proje çoğaltması"},
     "workspace.inspector.replication.stale": {"text": "Çoğaltma bilgileri güncel değil. Yenilemek için projeyi yeniden yükleyin."},
+    "workspace.inspector.replication.rejected_lua": {"text": "Reddedilen Lua güncellemesi için proje denetimleri"},
     "workspace.inspector.replication.failed": {"text": "Projenin çoğaltma denetimleri başarısız oldu."},
     "workspace.inspector.replication.overflow": {"text": "Tanı listesinin yalnızca bir bölümü gösteriliyor."},
     "workspace.inspector.replication.malformed": {"text": "Geçersiz bildirim"},

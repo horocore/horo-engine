@@ -52,5 +52,6 @@ namespace Horo::Editor {
         bool overflow{};  /**< Inspection diagnostics were truncated. */
         std::vector<ReplicationInspectorSchema> schemas;
         std::vector<Network::ReplicationDeclarationDiagnostic> diagnostics;
+        bool rejectedLuaCandidate{}; /**< Diagnostics belong to one rejected Lua replacement, never the active generation. */
     };
 }  // namespace Horo::Editor

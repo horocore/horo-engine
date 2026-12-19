@@ -3538,6 +3538,7 @@
     "workspace.play.stop": {"text": "Stop"},
     "workspace.inspector.replication.project": {"text": "Project replication"},
     "workspace.inspector.replication.stale": {"text": "Replication metadata is out of date. Reload the project to refresh it."},
+    "workspace.inspector.replication.rejected_lua": {"text": "Project checks for the rejected Lua update"},
     "workspace.inspector.replication.failed": {"text": "Project replication checks failed."},
     "workspace.inspector.replication.overflow": {"text": "Only part of the diagnostic list is available."},
     "workspace.inspector.replication.malformed": {"text": "Invalid declaration"},

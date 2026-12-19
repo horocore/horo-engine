@@ -236,8 +236,10 @@ namespace Horo::Editor {
             projection->overflow || std::ranges::any_of(diagnostics, &Network::ReplicationDeclarationDiagnostic::blocking);
         projection->failed = blocking;
         IncludeDiscoveryFailures(*projection, diagnostics_);
-        if (blocking && !initial)
+        if (blocking && !initial) {
+            projection->rejectedLuaCandidate = static_cast<bool>(replacement);
             return reject(MakeError(Network::NetworkErrors::ReplicationDescriptorIncompatible));
+        }
         const bool publishCapture =
             replacement || !replicationMetadata_ || replicationMetadata_->Fingerprint() != capture.Value()->Fingerprint();
         if (replacement) {

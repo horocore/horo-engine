@@ -158,6 +158,11 @@ namespace Horo::Editor::InspectorPanelDetail {
             return std::nullopt;
         }
 
+        /** @brief Healthy publications with no project-level warnings need no diagnostics card. */
+        bool HasDiagnostics(const ReplicationInspectorProjection &projection) noexcept {
+            return projection.stale || projection.failed || projection.duplicate || projection.overflow || !projection.diagnostics.empty();
+        }
+
         /** @brief Unresolved declarations belong to the project inventory and cannot identify the selected attachment. */
         void DrawDeclarationProblem(const Network::ReplicationDeclarationDiagnostic &diagnostic, const EditorGuiContext &context) {
             constexpr std::array problems{"malformed",   "duplicate",     "missing_module", "unknown_schema",
@@ -189,8 +194,7 @@ namespace Horo::Editor::InspectorPanelDetail {
 
     /** @copydoc DrawReplicationDiagnostics */
     void DrawReplicationDiagnostics(const ReplicationInspectorProjection *projection, const EditorGuiContext &context) {
-        if (!projection || (!projection->stale && !projection->failed && !projection->duplicate && !projection->overflow &&
-                            projection->diagnostics.empty()))
+        if (!projection || !HasDiagnostics(*projection))
             return;
         const auto &fonts = context.theme.fonts;
         Ui::Card card({.id = "##ProjectReplication"});
@@ -199,9 +203,10 @@ namespace Horo::Editor::InspectorPanelDetail {
             return;
         if (projection->stale) {
             Ui::ErrorText(ReplicationText.Text(context.localization, "stale").c_str(), fonts);
-            return;
-        }
-        if (projection->duplicate || projection->failed)
+            if (!projection->rejectedLuaCandidate)
+                return;
+            Ui::Hint(ReplicationText.Text(context.localization, "rejected_lua").c_str(), fonts);
+        } else if (projection->duplicate || projection->failed)
             Ui::ErrorText(ReplicationText.Text(context.localization, projection->duplicate ? "duplicate" : "failed").c_str(), fonts);
         if (projection->overflow)
             Ui::ErrorText(ReplicationText.Text(context.localization, "overflow").c_str(), fonts);

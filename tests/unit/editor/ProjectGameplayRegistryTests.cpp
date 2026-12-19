@@ -676,6 +676,7 @@ TEST_CASE("Lua replication replacement validates authored inventory before repla
     const auto previous = registry->ReplicationMetadata();
     std::ifstream input{source};
     const std::string original{std::istreambuf_iterator<char>{input}, {}};
+    input.close();
     auto changed = original;
     changed.replace(changed.find("maximum_bytes=8"), std::string_view{"maximum_bytes=8"}.size(), "maximum_bytes=16");
     Write(source, changed);
@@ -685,16 +686,39 @@ TEST_CASE("Lua replication replacement validates authored inventory before repla
     REQUIRE(conflict);
     CHECK(conflict->failed);
     CHECK(conflict->stale);
+    CHECK(conflict->rejectedLuaCandidate);
     CHECK(conflict->schemas.empty());
     REQUIRE_FALSE(conflict->diagnostics.empty());
     CHECK(conflict->diagnostics.front().problem == Network::ReplicationDeclarationProblem::FieldIncompatible);
     CHECK(registry->Registry().Find(Gameplay::BehaviorTypeId::Parse("game.script.replicated").Value()) != nullptr);
+    REQUIRE(registry->ReloadChangedLuaSources().empty());
+    CHECK(registry->ReplicationProjection() == conflict);
+
+    SECTION("a later parse failure no longer describes the rejected declaration") {
+        Write(source, "return {{");
+        REQUIRE_FALSE(registry->ReloadChangedLuaSources().empty());
+    }
+    SECTION("temporarily inaccessible source cannot restore old diagnostics from the same timestamp") {
+        const auto temporary = source.string() + ".paused";
+        std::filesystem::rename(source, temporary);
+        REQUIRE_FALSE(registry->ReloadChangedLuaSources().empty());
+        std::filesystem::rename(temporary, source);
+        REQUIRE(registry->ReloadChangedLuaSources().empty());
+    }
+    const auto unavailable = registry->ReplicationProjection();
+    REQUIRE(unavailable);
+    CHECK(unavailable->stale);
+    CHECK_FALSE(unavailable->rejectedLuaCandidate);
+    CHECK(unavailable->diagnostics.empty());
+    CHECK(unavailable->schemas.empty());
+    CHECK(registry->ReplicationMetadata() == previous);
     Write(source, original + " ");
     REQUIRE(registry->ReloadChangedLuaSources().empty());
     CHECK(registry->ReplicationMetadata()->Fingerprint() == previous->Fingerprint());
     const auto recovered = registry->ReplicationProjection();
     REQUIRE(recovered);
     CHECK_FALSE(recovered->stale);
+    CHECK_FALSE(recovered->rejectedLuaCandidate);
     REQUIRE(recovered->schemas.size() == 1);
     CHECK(conflict->stale);
 }
