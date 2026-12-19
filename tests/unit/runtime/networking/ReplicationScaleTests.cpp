@@ -36,6 +36,7 @@ namespace Horo::Network {
         struct Workload {
             std::uint32_t packetsPerTick;
             std::uint64_t worldWork;
+            bool overlap{};
         };
 
         /** @brief Pin a validated project policy, with one second of initial burst credit. */
@@ -148,41 +149,52 @@ namespace Horo::Network {
 
             /** @brief Move by half a metre per tick and teleport between the two rows at tick 65. */
             InterestPolicyResult Collect(const SpatialInterestIndex &world, const NetworkProjectSettings &settings, Scratch &work,
-                                         Sample &sample) {
+                                         Sample &sample, const bool overlap) {
                 auto prior = cut;
                 --prior.tick;
                 const auto offset = 40'000 + static_cast<std::int64_t>((cut.tick - 1) % (Ticks / 2)) * 500;
-                const auto viewer = Position(index, cut.tick > Ticks / 2, offset);
+                const auto stagger = overlap ? static_cast<std::int64_t>(index % 4) * 1'000 : 0;
+                const auto viewer = Position(overlap ? 0 : index, cut.tick > Ticks / 2, offset + stagger);
                 const auto projection = Checked(
                     SpatialInterest::Create(world, cut.recipient, viewer, {12'000, 13'000}, {prior, std::span(previous).first(members)}));
                 InterestProviders providers;
                 if (providers.Register(1, cut, projection) != InterestStatus::Complete)
                     FAIL("Spatial registration failed");
                 const auto spatial = providers.Query(cut, {MaxVisits}, {Capacity}, work.visible);
-                if (spatial.status != InterestStatus::Complete || spatial.objects.size() + 2 > Capacity)
+                if (spatial.status != InterestStatus::Complete)
                     FAIL("Spatial cut exceeded the workload envelope");
                 sample.visits += spatial.costs.front().visits;
                 members = spatial.objects.size();
                 std::ranges::copy(spatial.objects, previous.begin());
-                return Filter(spatial, settings, work);
+                return Filter(spatial, settings, work, overlap);
             }
 
-            /** @brief Merge two off-screen subscriptions with spatial candidates in stable slot order. */
-            InterestPolicyResult Filter(const InterestResult &spatial, const NetworkProjectSettings &settings, Scratch &work) const {
+            /** @brief Overlapping views receive the same complete owner roster and group before spatial candidates. */
+            InterestPolicyResult Filter(const InterestResult &spatial, const NetworkProjectSettings &settings, Scratch &work,
+                                        bool overlap) const {
                 const auto revision = Checked(ReplicationRoleRevision::Create(1));
                 const auto schema = Checked(ReplicationSchemaId::Create(1));
-                const auto count = members + 2;
+                const auto lane = overlap ? 0 : index;
+                const auto owners = overlap ? Peers : 1;
+                const auto count = members + owners + 1;
+                if (count > Capacity)
+                    FAIL("Owner and group subscriptions exceeded policy storage");
                 for (std::size_t i = 0; i < count; ++i) {
-                    const auto object = i < 2 ? Object(cut, index * Lane + i) : work.visible[i - 2];
-                    if ((object.Slot() - 1) / Lane != index)
-                        FAIL("Spatial query crossed a disjoint lane");
-                    work.facts[i] = {object, revision, InterestAccess::Eligible, {i == 1 ? 1u : 0u}};
+                    const auto object = i <= owners ? Object(cut, lane * Lane + i) : work.visible[i - owners - 1];
+                    if ((object.Slot() - 1) / Lane != lane)
+                        FAIL("Spatial query crossed the expected lane");
+                    work.facts[i] = {object, revision, InterestAccess::Eligible, {i == owners ? 1u : 0u}};
                     work.roles[i] = {revision, cut.session, object, schema, {1, 0}, ReplicationExecutionRole::AuthorityServer, {}, {}};
+                    if (i < owners)
+                        work.roles[i].autonomousOwner = overlap ? Checked(NetworkPeerId::Create(i + 1)) : cut.recipient;
                 }
-                work.roles[0].autonomousOwner = cut.recipient;
                 const ReplicationGroupMask subscriptions{((cut.tick - 1) / 16) % 2};
                 const InterestPolicySnapshot policy{cut, subscriptions, std::span(work.facts).first(count)};
-                return ApplyInterestPolicy(cut, spatial, policy, std::span(work.roles).first(count), settings, work.routes);
+                const auto result = ApplyInterestPolicy(cut, spatial, policy, std::span(work.roles).first(count), settings, work.routes);
+                if (result.routes.size() != members + 1 + subscriptions.bits || result.routes.front().reason != InterestReason::Owner ||
+                    result.routes.front().authority.autonomousOwner != cut.recipient)
+                    FAIL("Recipient did not retain its own off-screen object and exact subscriptions");
+                return result;
             }
 
             /** @brief Observe dirtiness every tick, including sleeping objects, and retain deferred eligibility. */
@@ -307,7 +319,7 @@ namespace Horo::Network {
             std::array<std::uint64_t, Ticks> cpuMicros{};
         };
 
-        Run Exercise(const NetworkProjectSettings &settings, const bool reverse) {
+        Run Exercise(const NetworkProjectSettings &settings, const bool reverse, const bool overlap) {
             Run run;
             InterestQuery cut{Checked(NetworkSessionGeneration::Create(1)), Checked(ReplicationAuthorityEpoch::Create(1)), {}, 1, 1};
             std::vector<SpatialInterestPoint> points(Objects);
@@ -334,7 +346,7 @@ namespace Horo::Network {
                 for (std::size_t p = 0; p < Peers; ++p) {
                     auto &peer = peers[reverse ? Peers - p - 1 : p];
                     peer.Drain(cut.tick);
-                    const auto selection = peer.Collect(world, settings, work, sample);
+                    const auto selection = peer.Collect(world, settings, work, sample, overlap);
                     const auto count = peer.Prepare(selection, settings, work, sample);
                     const auto accepted = peer.Dispatch(count, work, sample, cohort ? &cohort->shares[peer.index] : nullptr);
                     total += accepted;
@@ -378,6 +390,26 @@ namespace Horo::Network {
             }
         }
 
+        /** @brief Count spatial selections beyond the first recipient for each shared object before loss. */
+        std::uint64_t SharedSelections(const Sample &sample) {
+            std::array<std::size_t, Lane> lastPeer{};
+            std::uint64_t repeated{};
+            for (std::size_t p = 0; p < Peers; ++p) {
+                for (const auto slot : sample.selectedSlots[p]) {
+                    if (!slot)
+                        continue;
+                    if (slot > Lane || (slot <= Peers && slot != p + 1))
+                        FAIL("Overlapping viewers selected a foreign lane or private owner");
+                    if (lastPeer[slot - 1] == p + 1)
+                        FAIL("One recipient scheduled the same object twice");
+                    if (slot > Peers + 1 && lastPeer[slot - 1])
+                        ++repeated;
+                    lastPeer[slot - 1] = p + 1;
+                }
+            }
+            return repeated;
+        }
+
         /** @brief Nearest-rank percentiles across whole-world ticks. Timings are evidence only. */
         void Report(const char *label, std::array<std::uint64_t, Ticks> values) {
             std::ranges::sort(values);
@@ -394,12 +426,13 @@ namespace Horo::Network {
     }  // namespace
 
     TEST_CASE("Replication scale preserves peer budgets across movement, sleep, losses and teleport", "[network][qualification][scale]") {
-        for (const auto workload : {Workload{8, FullWork}, Workload{2, FullWork}, Workload{8, ContendedWork}}) {
+        for (const auto workload :
+             {Workload{8, FullWork}, Workload{2, FullWork}, Workload{8, ContendedWork}, Workload{8, ContendedWork, true}}) {
             const auto rate = workload.packetsPerTick;
-            CAPTURE(rate, workload.worldWork);
+            CAPTURE(rate, workload.worldWork, workload.overlap);
             const auto settings = Settings(workload);
-            const auto run = Exercise(settings, false);
-            const auto replay = Exercise(settings, true);
+            const auto run = Exercise(settings, false, workload.overlap);
+            const auto replay = Exercise(settings, true, workload.overlap);
             REQUIRE(run.samples == replay.samples);
             if (workload.worldWork == ContendedWork)
                 CheckRotation(run);
@@ -415,6 +448,10 @@ namespace Horo::Network {
             CHECK(std::ranges::any_of(run.samples, &Sample::losses));
             std::uint64_t bytes{}, losses{};
             for (const auto &sample : run.samples) {
+                if (workload.overlap) {
+                    const auto shared = SharedSelections(sample);
+                    REQUIRE(shared > 0);
+                }
                 bytes += sample.bytes;
                 losses += sample.losses;
                 REQUIRE(sample.schedulingMicros <= workload.worldWork);
@@ -425,7 +462,7 @@ namespace Horo::Network {
             const auto limit = Peers * (settings.Profile().burstBytesPerConnection.value + (Ticks - 1) * rate * Bytes);
             REQUIRE(bytes == std::min(limit, workload.worldWork * Ticks * Bytes));
             std::cout << "NET-006.9 packets_per_tick=" << rate << " world_work=" << workload.worldWork << " peers=" << Peers
-                      << " objects=" << Objects << " ticks=" << Ticks
+                      << " overlap=" << workload.overlap << " objects=" << Objects << " ticks=" << Ticks
                       << " fixture_bytes=" << Peers * sizeof(Peer) + Objects * sizeof(SpatialInterestPoint) + sizeof(Scratch)
                       << " cohort_bytes=" << sizeof(Cohort) << " total_bytes=" << bytes << " total_lost=" << losses
                       << " min_jain_ppm=" << std::ranges::min(run.samples, {}, &Sample::fairnessPpm).fairnessPpm
@@ -441,6 +478,8 @@ namespace Horo::Network {
             Report(run, "oldest_ticks", &Sample::oldest);
             Report(run, "jain_ppm", &Sample::fairnessPpm);
             Report(run, "deferred", &Sample::deferred);
+            if (workload.overlap)
+                Report(run, "shared_spatial_selections", SharedSelections);
             std::cout << '\n';
         }
     }
