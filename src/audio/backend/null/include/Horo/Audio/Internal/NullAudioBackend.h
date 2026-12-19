@@ -74,6 +74,12 @@ namespace Horo::Audio::Backend {
         [[nodiscard]] Result<void> AdvanceControl();
 
         /**
+         * @brief Pump a headless output once, leaving device loss for the control event consumer.
+         * @return Success when idle, awaiting loss reconciliation or advanced. Propagates render failures.
+         */
+        [[nodiscard]] Result<void> PumpCallback();
+
+        /**
          * @brief Execute one exact negotiated callback block and advance deterministic sample time.
          * @return New clock correlation, or a typed lifecycle/render failure without a false acknowledgement.
          */

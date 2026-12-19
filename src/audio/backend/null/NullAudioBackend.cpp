@@ -370,6 +370,18 @@ namespace Horo::Audio::Backend {
         return Result<void>::Success();
     }
 
+    /** @copydoc NullAudioBackend::PumpCallback */
+    Result<void> NullAudioBackend::PumpCallback() {
+        using enum NullAudioBackendState;
+        // A lost epoch still needs a final callback to acknowledge explicit quiescence.
+        if (state_ != Quiescing && (lost_ || (state_ != Priming && state_ != Rendering)))
+            return Result<void>::Success();
+        auto rendered = AdvanceCallback();
+        if (rendered.HasError())
+            return Result<void>::Failure(std::move(rendered).ErrorValue());
+        return Result<void>::Success();
+    }
+
     /** @copydoc NullAudioBackend::AdvanceCallback */
     Result<AudioClockCorrelationSnapshot> NullAudioBackend::AdvanceCallback() noexcept {
         using enum NullAudioBackendState;

@@ -282,13 +282,7 @@ namespace Horo::Editor {
         return Result<EditorAudioPreviewBackend>::Success({std::move(created).Value(), [backend] {
             return backend->AdvanceControl();
         }, [backend] {
-            using enum Audio::Backend::NullAudioBackendState;
-            if (backend->State() == Priming || backend->State() == Rendering || backend->State() == Quiescing) {
-                const auto rendered = backend->AdvanceCallback();
-                if (rendered.HasError())
-                    return Result<void>::Failure(rendered.ErrorValue());
-            }
-            return Result<void>::Success();
+            return backend->PumpCallback();
         }});
     }
 

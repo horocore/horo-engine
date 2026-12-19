@@ -110,13 +110,7 @@ namespace Horo::Editor::AudioPreviewTest {
         }
 
         Result<void> AdvanceCallback() {
-            using enum Audio::Backend::NullAudioBackendState;
-            if (output->State() == Priming || output->State() == Rendering || output->State() == Quiescing) {
-                auto rendered = output->AdvanceCallback();
-                if (rendered.HasError())
-                    return Result<void>::Failure(rendered.ErrorValue());
-            }
-            return Result<void>::Success();
+            return output->PumpCallback();
         }
     };
 

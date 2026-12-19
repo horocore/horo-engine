@@ -371,6 +371,9 @@ namespace Horo::Audio::Backend {
                 const auto calls = trace.count;
                 const auto frame = backend->SampleFrame();
                 REQUIRE(backend->InjectDeviceLoss(DeviceLossCause::Disconnected).HasValue());
+                REQUIRE(backend->PumpCallback().HasValue());
+                CHECK(trace.count == calls);
+                CHECK(backend->SampleFrame() == frame);
                 REQUIRE(backend->DrainEvents(events) == 1);
                 REQUIRE(std::get<DeviceLost>(events.front().fact).epoch == Epoch());
                 const auto result = backend->AdvanceCallback();
