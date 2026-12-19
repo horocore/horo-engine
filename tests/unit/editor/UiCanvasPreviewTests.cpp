@@ -692,6 +692,48 @@ TEST_CASE("Canvas preview preserves runtime localized asset fallback policies", 
     }
 }
 
+TEST_CASE("Canvas preview skips missing optional locale variants in the pinned registry", "[ui_canvas][preview][localization]") {
+    using enum UiLocalizedAssetFallbackPolicy;
+    const auto policy = GENERATE(Required, UseNeutral, Omit);
+    const auto regional = UiLocaleTag::Parse("fr-CA").Value();
+    const auto parent = UiLocaleTag::Parse("fr").Value();
+    const auto missing = Assets::AssetId::FromBytes(Id<UiDocumentId>(7).Bytes());
+    const auto available = Assets::AssetId::FromBytes(Id<UiDocumentId>(8).Bytes());
+    const auto neutral = Assets::AssetId::FromBytes(Id<UiDocumentId>(9).Bytes());
+    const auto type = Assets::AssetTypeId::Parse("game.ui.image").Value();
+    const auto reference = UiLocalizedAssetReference::Create(type, policy, {{regional, missing}, {parent, available}},
+                                                             policy == UseNeutral ? std::optional{neutral} : std::nullopt)
+                               .Value();
+    const auto document = Document(false, nullptr, {}, &reference);
+    UiCanvasPreviewState state;
+    state.assetLocales = std::make_shared<const UiLocaleFallbackChain>(UiLocaleFallbackChain::Create({regional, parent}).Value());
+    Assets::AssetRegistry registry;
+    const Assets::AssetRecord fallback{neutral, type, ProjectPath::Parse("Assets/base.horoasset").Value(),
+                                       ProjectPath::Parse("Assets/base.horoasset.horo").Value()};
+    const Assets::AssetRecord french{available, type, ProjectPath::Parse("Assets/fr.horoasset").Value(),
+                                     ProjectPath::Parse("Assets/fr.horoasset.horo").Value()};
+    REQUIRE(registry.Publish(std::vector{fallback, french}).status == Assets::AssetRegistryBuildStatus::Complete);
+    const UiInspectorResourceSnapshot pinned{.assets = registry.Snapshot()};
+    REQUIRE(registry.Publish(std::vector{fallback}).status == Assets::AssetRegistryBuildStatus::Complete);
+    const UiInspectorResourceSnapshot replaced{.assets = registry.Snapshot()};
+    std::optional<UiDiagnosticRecord> problem;
+    const auto preview = BuildUiCanvasPreview(document, state, Instance(), &pinned, &problem);
+    if (policy == Required) {
+        REQUIRE(preview.HasError());
+        REQUIRE(problem);
+        CHECK(problem->code.Value() == UiErrors::AssetMissing.code.Value());
+        return;
+    }
+    REQUIRE(preview.HasValue());
+    REQUIRE(preview.Value().localizedAssets.size() == 1);
+    CHECK(preview.Value().localizedAssets.front() == available);
+    const auto refreshed = BuildUiCanvasPreview(document, state, Instance(), &replaced, &problem);
+    REQUIRE(refreshed.HasValue());
+    CHECK_FALSE(problem);
+    REQUIRE(refreshed.Value().localizedAssets.size() == 1);
+    CHECK(refreshed.Value().localizedAssets.front() == (policy == UseNeutral ? std::optional{neutral} : std::nullopt));
+}
+
 TEST_CASE("Canvas high contrast composes with authored availability without changing the document", "[ui_canvas][preview][styles]") {
     UiElementPresentation presentation;
     presentation.state.enabled = false;
