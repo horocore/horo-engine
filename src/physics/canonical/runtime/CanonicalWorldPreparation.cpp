@@ -35,18 +35,21 @@ namespace Horo::Physics::Detail {
             }
             return Result<void>::Success();
         }
+
+        /** @brief Reserve only after ownership is established so partial reservations unwind through the world owner. */
+        void ReserveWorldStorage(CanonicalWorld &world) {
+            world.query.fixtures.reserve(world.query.maximumFixtures);
+            world.scene.shapes.reserve(world.scene.maximumShapes);
+            world.scene.bodies.reserve(world.scene.maximumBodies);
+            world.scene.constraints.reserve(world.scene.maximumConstraints);
+            world.scene.disabledJointCollisionPairs.reserve(world.scene.maximumConstraints);
+        }
     }  // namespace
 
     CanonicalWorld::CanonicalWorld(CanonicalRuntime &runtime, const std::uint32_t maximumBodies, const std::uint32_t maximumFixtures,
                                    const std::uint32_t maximumShapes, const std::uint32_t maximumConstraints)
         : owner(runtime), objectVsBroadPhase(simulation), objectPairs(simulation), contactListener(*this),
           scene(maximumBodies, maximumShapes, maximumConstraints), query(maximumFixtures, maximumBodies) {
-        query.fixtures.reserve(query.maximumFixtures);
-        scene.shapes.reserve(scene.maximumShapes);
-        scene.bodies.reserve(scene.maximumBodies);
-        scene.constraints.reserve(scene.maximumConstraints);
-        scene.disabledJointCollisionPairs.reserve(scene.maximumConstraints);
-        // A throwing reservation skips this object's destructor and cannot release a resource count.
         ++owner.resources.worlds;
     }
 
@@ -68,6 +71,7 @@ namespace Horo::Physics::Detail {
         auto world = std::make_unique<CanonicalWorld>(*static_cast<CanonicalRuntime *>(runtime.value), values.maximumBodies,
                                                       settings.Values().budgets.maximumShapes, settings.Values().budgets.maximumShapes,
                                                       settings.Values().world.capacity.maximumConstraints);
+        ReserveWorldStorage(*world);
         world->settingsIdentity = settings.Identity();
         if (const auto compiled = CompileSimulationTable(*world, simulation); compiled.HasError())
             return Result<CanonicalWorldHandle>::Failure(compiled.ErrorValue());
