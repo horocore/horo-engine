@@ -329,7 +329,11 @@ namespace Horo::Audio {
 
     /** @copydoc CoreStereoSpatialRenderer::EmitStereo */
     void CoreStereoSpatialRenderer::EmitStereo(const AudioResamplerOutput output, AudioResamplerProgress &progress) noexcept {
-        if (remaining_ != 0) {
+        if (remaining_ == 1) {
+            // Subtracting the previous gain can round away a quiet endpoint.
+            matrix_ = target_.matrix;
+            remaining_ = 0;
+        } else if (remaining_ > 1) {
             const auto remaining = static_cast<float>(remaining_);
             for (std::size_t coefficient = 0; coefficient < matrix_.size(); ++coefficient)
                 matrix_[coefficient] += (target_.matrix[coefficient] - matrix_[coefficient]) / remaining;
