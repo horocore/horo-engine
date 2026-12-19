@@ -51,6 +51,10 @@ disagree. It cannot evict evidence, consume a capture entry or advance the
 capture sequence.
 Additional fields or categories for the same retained receipt must agree on both
 sequence endpoints and the latest neutral tick. Contradictions consume no entry.
+For one retained stream the difference between tick and cumulative sequence
+stays constant. Intervals at different ticks cannot overlap. A reported loss
+persists until a later decision replaces it with a newer loss. The checks use
+simulation order, so late observations and unreported matching ticks are valid.
 Eviction, clear or source replacement removes the corresponding duplicate
 check. The debugger retains no separate index of past simulation ticks.
 

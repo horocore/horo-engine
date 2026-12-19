@@ -295,9 +295,10 @@ TEST_CASE("Budget and divergence views follow exact source and locale", "[unit][
     REQUIRE(published.firstDivergence);
     auto later = *published.firstDivergence;
     later.comparison.correctionMicrounits = 16;
-    later.latestMissingTick = 0;
     for (std::size_t index = 0; index < published.divergence.records.size(); ++index) {
         ++later.comparison.tick;
+        ++later.lastSequence;
+        later.firstSequence = later.lastSequence;
         REQUIRE(producer.Observe(source, later));
     }
     REQUIRE(service.Publish(source));

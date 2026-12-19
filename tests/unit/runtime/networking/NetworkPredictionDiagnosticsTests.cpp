@@ -295,6 +295,55 @@ namespace Horo::Network {
         REQUIRE(debugger.Observe(Source, prefix));
     }
 
+    TEST_CASE("Retained divergence receipts agree across ticks regardless of observation order", "[network][debugger][prediction]") {
+        NetworkDebugger debugger;
+        REQUIRE(debugger.Begin(Source, true));
+        const auto first = Scenario(true).divergence.records.front();  // Tick 43 retires [1,3], including a gap at 41.
+        auto later = first;
+        later.comparison = Comparison(46);
+        later.firstSequence = 5;  // No mismatch was reported for sequence 4.
+        later.lastSequence = 6;
+        SECTION("later comparisons follow earlier evidence") {
+            REQUIRE(debugger.Observe(Source, first));
+            auto invalid = later;
+            --invalid.comparison.tick;
+            CHECK_FALSE(debugger.Observe(Source, invalid));
+            invalid = later;
+            invalid.firstSequence = first.lastSequence;
+            CHECK_FALSE(debugger.Observe(Source, invalid));
+            invalid = later;
+            invalid.latestMissingTick = 0;
+            CHECK_FALSE(debugger.Observe(Source, invalid));
+            invalid.latestMissingTick = first.comparison.tick;
+            CHECK_FALSE(debugger.Observe(Source, invalid));
+            REQUIRE(debugger.Observe(Source, later));
+        }
+        SECTION("a delayed comparison precedes the retained tick") {
+            REQUIRE(debugger.Observe(Source, later));
+            auto invalid = first;
+            invalid.latestMissingTick = 42;
+            CHECK_FALSE(debugger.Observe(Source, invalid));
+            REQUIRE(debugger.Observe(Source, first));
+        }
+        auto next = later;
+        next.comparison = Comparison(47);
+        next.firstSequence = 7;
+        next.lastSequence = 7;
+        next.latestMissingTick = 47;
+        REQUIRE(debugger.Observe(Source, next));
+        auto independent = first;
+        ++independent.inputStream;
+        independent.comparison = Comparison(47);
+        independent.latestMissingTick = 0;
+        REQUIRE(debugger.Observe(Source, independent));
+        REQUIRE(debugger.Publish(Source, 1));
+        const auto saved = debugger.Snapshot();
+        CHECK(saved.divergence.size == 4);
+        CHECK(saved.divergence.dropped == 0);
+        REQUIRE(saved.capture.size == 4);
+        CHECK(saved.capture.records[3].sequence == 4);
+    }
+
     TEST_CASE("Direct divergence observations cannot retire more than one input window", "[network][debugger][prediction]") {
         NetworkDebugger debugger;
         REQUIRE(debugger.Begin(Source, true));
@@ -343,6 +392,7 @@ namespace Horo::Network {
         variants[6].comparison.category = NetworkPredictionCategory::Scene;
         ++variants[7].comparison.tick;
         ++variants[7].lastSequence;
+        variants[7].firstSequence = variants[7].lastSequence;
         for (const auto &variant : variants)
             REQUIRE(debugger.Observe(Source, variant));
 

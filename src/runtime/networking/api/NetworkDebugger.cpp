@@ -25,16 +25,26 @@ namespace Horo::Network {
             return !record.latestMissingTick || (record.latestMissingTick > tick - record.lastSequence && record.latestMissingTick <= tick);
         }
 
-        /** @brief All fields at one confirmed tick share the exact client stream and role publication. */
-        auto ReceiptOccurrence(const NetworkPredictionDivergence &record) noexcept {
-            return std::tie(record.session, record.object, record.ownership, record.schema, record.schemaVersion, record.inputStream,
-                            record.comparison.tick);
+        /** @brief One autonomous owner holds a stream for an exact object and role publication. */
+        auto InputStreamIdentity(const NetworkPredictionDivergence &record) noexcept {
+            return std::tie(record.session, record.object, record.ownership, record.schema, record.schemaVersion, record.inputStream);
         }
 
-        /** @brief A sibling field may add a comparison, never a conflicting account of the accepted input prefix. */
+        /** @brief Intermediate receipts may have no mismatches. Their decisions still advance the same cumulative prefix. */
+        bool CompatibleReceipts(const NetworkPredictionDivergence &earlier, const NetworkPredictionDivergence &later) noexcept {
+            return earlier.comparison.tick - earlier.lastSequence == later.comparison.tick - later.lastSequence &&
+                   earlier.lastSequence < later.firstSequence &&
+                   (earlier.latestMissingTick == later.latestMissingTick || later.latestMissingTick > earlier.comparison.tick);
+        }
+
+        /** @brief Check in simulation order even when comparisons are reported late. */
         bool CompatibleObservation(const NetworkPredictionDivergence &retained, const NetworkPredictionDivergence &candidate) noexcept {
-            if (ReceiptOccurrence(retained) != ReceiptOccurrence(candidate))
+            if (InputStreamIdentity(retained) != InputStreamIdentity(candidate))
                 return true;
+            if (retained.comparison.tick < candidate.comparison.tick)
+                return CompatibleReceipts(retained, candidate);
+            if (candidate.comparison.tick < retained.comparison.tick)
+                return CompatibleReceipts(candidate, retained);
             const bool distinct =
                 retained.comparison.field != candidate.comparison.field || retained.comparison.category != candidate.comparison.category;
             return distinct && retained.firstSequence == candidate.firstSequence && retained.lastSequence == candidate.lastSequence &&
