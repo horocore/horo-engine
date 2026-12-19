@@ -96,6 +96,44 @@ namespace Horo::Network {
         }
     }
 
+    TEST_CASE_METHOD(SpatialFixture, "Spatial teleport skips distant coincident subtrees without losing a nearby object",
+                     "[network][spatial]") {
+        std::vector<SpatialInterestPoint> points;
+        for (std::uint64_t id = 1; id <= 2048; ++id)
+            points.emplace_back(Object(id), Position{});
+        const auto viewer = Position::FromMillimeters(0, 1'000'000, 0);
+        points.emplace_back(Object(2049), viewer);
+        // Keep the viewer on the root split plane while the old cluster is far away on another axis.
+        points.emplace_back(Object(2050), Position::FromMillimeters(4'000'000, 0, 0));
+        auto previous = query;
+        --previous.tick;
+        const std::array members{Object(1)};
+        for (int pass = 0; pass < 2; ++pass) {
+            std::ranges::reverse(points);
+            const auto index = Build(points);
+            const auto projection = SpatialInterest::Create(index, query.recipient, viewer, {1, 2}, {previous, members}).Value();
+            InterestProviders providers;
+            const auto result = Run(providers, projection, 32);
+            REQUIRE(result.status == InterestStatus::Complete);
+            CHECK(std::ranges::equal(result.objects, std::array{Object(2049)}));
+            CHECK(result.costs.front().visits <= 32u);
+        }
+    }
+
+    TEST_CASE_METHOD(SpatialFixture, "A coincident cluster at the exit radius keeps only exact prior members", "[network][spatial]") {
+        std::array points{SpatialInterestPoint{Object(1), {}}, SpatialInterestPoint{Object(2), {}}, SpatialInterestPoint{Object(3), {}}};
+        const auto index = Build(points);
+        auto previous = query;
+        --previous.tick;
+        const std::array members{Object(1), Object(3)};
+        const auto viewer = Position::FromMillimeters(0, 0, 2);
+        const auto projection = SpatialInterest::Create(index, query.recipient, viewer, {1, 2}, {previous, members}).Value();
+        InterestProviders providers;
+        const auto result = Run(providers, projection);
+        REQUIRE(result.status == InterestStatus::Complete);
+        CHECK(std::ranges::equal(result.objects, members));
+    }
+
     TEST_CASE_METHOD(SpatialFixture, "Dense spatial saturation never publishes a partial neighbourhood or steals a peer budget",
                      "[network][spatial]") {
         std::vector<SpatialInterestPoint> points;

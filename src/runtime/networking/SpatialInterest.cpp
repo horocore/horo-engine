@@ -7,6 +7,7 @@
 namespace Horo::Network {
     namespace {
         using Position = std::array<std::int64_t, 3>;
+        constexpr std::size_t Coincident = Position{}.size();  // No split axis when every coordinate is identical.
 
         /** @brief Unsigned subtraction represents even the full signed coordinate span exactly. */
         [[nodiscard]] std::uint64_t Distance(const std::int64_t a, const std::int64_t b) noexcept {
@@ -69,7 +70,7 @@ namespace Horo::Network {
                 return a.position_[axis] < b.position_[axis];
             return a.object_ < b.object_;
         });
-        points[middle].axis_ = axis;
+        points[middle].axis_ = widest == 0 ? Coincident : axis;
         Partition(points.first(middle));
         Partition(points.subspan(middle + 1));
     }
@@ -118,12 +119,18 @@ namespace Horo::Network {
             return false;
         const auto middle = points.size() / 2;
         const auto &point = points[middle];
+        // Only retained members can qualify beyond the entry sphere.
+        const auto radius = previous_.empty() ? radii_.enter : radii_.exit;
+        if (point.axis_ == Coincident) {
+            if (!Inside(point.position_, viewer_, radius))
+                return true;
+            // Each in-range occurrence still consumes its own visit and membership checks.
+            return Consider(point, writer) && Visit(points.first(middle), writer) && Visit(points.subspan(middle + 1), writer);
+        }
         if (!Consider(point, writer))
             return false;
         const auto viewer = viewer_[point.axis_];
         const auto split = point.position_[point.axis_];
-        // Only retained members can qualify beyond the entry sphere.
-        const auto radius = previous_.empty() ? radii_.enter : radii_.exit;
         const bool overlap = Distance(viewer, split) <= radius;
         if ((viewer < split || overlap) && !Visit(points.first(middle), writer))
             return false;

@@ -962,6 +962,10 @@ visit and emission stops the write. Revoking any contributor invalidates the
 whole union, including completed contributions. The next provider is skipped and
 actual work remains charged.
 
+A spatial subtree with identical coordinates can be rejected in one visit beyond
+the active radius. With previous membership, pruning uses the exit radius.
+In-range points still incur individual visit costs and membership checks.
+
 ### World reservations
 
 For a multi-peer authority, activate one `ReplicationWorldBudget` alongside
