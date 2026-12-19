@@ -812,6 +812,7 @@ if(UNIX)
         COMMAND /bin/sh "${PROJECT_SOURCE_DIR}/tests/integration/network_product_interrupt.sh"
             "$<TARGET_FILE:horo-engine>" ${_interrupt_mode})
     set_tests_properties(HoroNetworkProductInterrupt PROPERTIES TIMEOUT 25 LABELS "integration;network;headless;product"
+        ENVIRONMENT "HORO_TEST_PYTHON=${Python3_EXECUTABLE}"
         RESOURCE_LOCK horo-gns-native-loopback)
     unset(_interrupt_mode)
 endif()
