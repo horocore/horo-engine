@@ -317,10 +317,21 @@ namespace Horo::Runtime::Ui {
     Result<UiRenderSnapshot> UiRenderExtractor::PublishSnapshot(const UiElementTree &tree, const UiRenderSnapshotDescriptor &descriptor,
                                                                 const UiRenderProjection &projection, const Purpose purpose,
                                                                 const UiAnimationFrameLease *sourceFrame) {
-        if (!storage_)
-            return Failure<UiRenderSnapshot>(UiErrors::RenderSnapshotLifecycleUnavailable);
-        UiCpuWorkProbe work{storage_->cpuWork};
-        if (storage_->lifecycle != UiRenderExtractorState::Active)
+        UiCpuWorkStatistics disabled{};
+        UiCpuWorkProbe work{storage_ ? storage_->cpuWork : disabled};
+        if (sourceFrame) {
+            if (!sourceFrame->MatchesSourceTree(tree))
+                return Failure<UiRenderSnapshot>(UiErrors::HandleOwnerMismatch);
+            const auto geometry = sourceFrame->FindViewGeometry(descriptor.view);
+            if (!geometry)
+                return Failure<UiRenderSnapshot>(UiErrors::HandleOwnerMismatch);
+            if (const auto &layout = geometry->layout.Descriptor();
+                sourceFrame->Clocks().updateSequence == 0 || layout.instance != descriptor.instance || layout.canvas != descriptor.canvas ||
+                layout.document != descriptor.document || layout.sources.document != descriptor.documentRevision ||
+                layout.sources.tree != descriptor.treeRevision || layout.interaction != descriptor.interactionRevision)
+                return Failure<UiRenderSnapshot>(UiErrors::RevisionStale);
+        }
+        if (!storage_ || storage_->lifecycle != UiRenderExtractorState::Active)
             return Failure<UiRenderSnapshot>(UiErrors::RenderSnapshotLifecycleUnavailable);
         if (const auto validated = storage_->Validate(tree, descriptor, projection); validated.HasError())
             return Result<UiRenderSnapshot>::Failure(validated.ErrorValue());
@@ -351,16 +362,6 @@ namespace Horo::Runtime::Ui {
     /** @copydoc UiRenderExtractor::Extract */
     Result<UiRenderSnapshot> UiRenderExtractor::Extract(const UiElementTree &tree, const UiRenderSnapshotDescriptor &descriptor,
                                                         const UiRenderProjection &projection, const UiAnimationFrameLease &frame) {
-        if (!frame.MatchesSourceTree(tree))
-            return Failure<UiRenderSnapshot>(UiErrors::HandleOwnerMismatch);
-        const auto geometry = frame.FindViewGeometry(descriptor.view);
-        if (!geometry)
-            return Failure<UiRenderSnapshot>(UiErrors::HandleOwnerMismatch);
-        if (const auto &layout = geometry->layout.Descriptor();
-            frame.Clocks().updateSequence == 0 || layout.instance != descriptor.instance || layout.canvas != descriptor.canvas ||
-            layout.document != descriptor.document || layout.sources.document != descriptor.documentRevision ||
-            layout.sources.tree != descriptor.treeRevision || layout.interaction != descriptor.interactionRevision)
-            return Failure<UiRenderSnapshot>(UiErrors::RevisionStale);
         return PublishSnapshot(tree, descriptor, projection, Purpose::Presentation, &frame);
     }
 
