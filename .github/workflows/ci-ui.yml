@@ -18,16 +18,12 @@ jobs:
     permissions:
       contents: read
       actions: read
-    outputs:
-      commit_list: ${{ steps.commits.outputs.commit_list }}
-      since_sha:   ${{ steps.commits.outputs.since_sha }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
           fetch-depth: 0
 
       - name: Find commits since last successful run
-        id: commits
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -45,462 +41,91 @@ jobs:
           if [ -z "$LAST_SHA" ]; then
             echo "No previous successful run found — showing last 10 commits."
             COMMITS=$(git log --oneline -10)
-            LAST_SHA="$(git rev-list --max-parents=0 HEAD)"
           else
             echo "Last successful run was at: $LAST_SHA"
             COMMITS=$(git log --oneline "${LAST_SHA}..HEAD" 2>/dev/null || git log --oneline -10)
           fi
-
-          # Escape newlines for GITHUB_OUTPUT multiline value
-          COMMITS_ESCAPED="${COMMITS//$'\n'/'%0A'}"
-          echo "commit_list=$COMMITS_ESCAPED" >> "$GITHUB_OUTPUT"
-          echo "since_sha=$LAST_SHA"          >> "$GITHUB_OUTPUT"
 
           echo "### Commits to test" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           echo "$COMMITS" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
-  build-linux:
-    name: Build · Linux / GCC
-    runs-on: ubuntu-24.04
+  ui:
+    name: UI · ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    needs: report-commits
     permissions:
       contents: read
-    timeout-minutes: 25
-    needs: report-commits
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-
-      - name: Restore compiler cache
-        uses: hendrikmuhs/ccache-action@33522472633dbd32578e909b315f5ee43ba878ce
-        with:
-          key: ui-build-linux
-          save: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Install system dependencies
-        run: |
-          if ! sudo apt-get update; then
-            sudo rm -f /etc/apt/sources.list.d/azure-cli.list /etc/apt/sources.list.d/microsoft-prod.list
-            sudo apt-get update
-          fi
-          sudo apt-get install -y --no-install-recommends \
-            ninja-build \
-            xvfb \
-            ffmpeg \
-            libwayland-dev \
-            wayland-protocols \
-            libxkbcommon-dev \
-            libx11-dev \
-            libxrandr-dev \
-            libxinerama-dev \
-            libxcursor-dev \
-            libxi-dev \
-            libxext-dev \
-            libxss-dev \
-            libxtst-dev \
-            libxxf86vm-dev \
-            libgl1-mesa-dev \
-            libglu1-mesa-dev
-
-      - name: Cache FetchContent dependencies
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-        id: dependency_cache
-        with:
-          path: ${{ github.workspace }}/.cmake/fetchcontent
-          key: fetchcontent-ui-linux-${{ hashFiles('**/CMakeLists.txt', '**/CMakePresets.json') }}
-          restore-keys: fetchcontent-ui-linux-
-
-      - name: Configure
-        run: >
-          cmake --preset debug
-          -DCMAKE_C_COMPILER_LAUNCHER=ccache
-          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-        env:
-          FETCHCONTENT_BASE_DIR: ${{ github.workspace }}/.cmake/fetchcontent
-
-      - name: Build UI Automation Target
-        run: cmake --build --preset debug --target HoroEditorUiTest --parallel
-
-      - name: Stage artifact
-        run: |
-          mkdir -p artifact/bin/renderer/shaders artifact/bin/assets
-          cp build/debug/bin/HoroEditorUiTest artifact/bin/
-          cp build/debug/sdk/renderer/shaders/* artifact/bin/renderer/shaders/
-          cp build/debug/sdk/assets/editor_schema.json artifact/bin/assets/
-
-      - name: Upload binary artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: ui-binary-linux
-          path: artifact/bin/
-          retention-days: 1
-
-      - name: Save dependency cache on main
-        if: ${{ success() && github.ref == 'refs/heads/main' && steps.dependency_cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: ${{ github.workspace }}/.cmake/fetchcontent
-          key: ${{ steps.dependency_cache.outputs.cache-primary-key }}
-
-  build-macos:
-    name: Build · macOS / Clang
-    runs-on: macos-latest
-    permissions:
-      contents: read
-    timeout-minutes: 25
-    needs: report-commits
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-
-      - name: Restore compiler cache
-        uses: hendrikmuhs/ccache-action@33522472633dbd32578e909b315f5ee43ba878ce
-        with:
-          key: ui-build-macos
-          save: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Install ffmpeg
-        run: brew install ffmpeg ninja
-
-      - name: Cache FetchContent dependencies
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-        id: dependency_cache
-        with:
-          path: ~/.cmake/fetchcontent
-          key: fetchcontent-ui-macos-${{ hashFiles('**/CMakeLists.txt', '**/CMakePresets.json') }}
-          restore-keys: fetchcontent-ui-macos-
-
-      - name: Configure
-        run: >
-          cmake --preset debug
-          -DCMAKE_C_COMPILER_LAUNCHER=ccache
-          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-        env:
-          FETCHCONTENT_BASE_DIR: ~/.cmake/fetchcontent
-
-      - name: Build UI Automation Target
-        run: cmake --build --preset debug --target HoroEditorUiTest --parallel
-
-      - name: Stage artifact
-        run: |
-          mkdir -p artifact/bin/renderer/shaders artifact/bin/assets
-          cp build/debug/bin/HoroEditorUiTest artifact/bin/
-          cp build/debug/sdk/renderer/shaders/* artifact/bin/renderer/shaders/
-          cp build/debug/sdk/assets/editor_schema.json artifact/bin/assets/
-
-      - name: Upload binary artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: ui-binary-macos
-          path: artifact/bin/
-          retention-days: 1
-
-      - name: Save dependency cache on main
-        if: ${{ success() && github.ref == 'refs/heads/main' && steps.dependency_cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: ~/.cmake/fetchcontent
-          key: ${{ steps.dependency_cache.outputs.cache-primary-key }}
-
-  # ── 2c. Build — Windows ──────────────────────────────────────────────────
-  build-windows:
-    name: Build · Windows / MSVC
-    runs-on: windows-latest
-    permissions:
-      contents: read
-    timeout-minutes: 30
-    needs: report-commits
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux / GCC
+            os: ubuntu-24.04
+            preset: ci-linux-debug
+            cc: gcc
+            cxx: g++
+            launcher: ccache
+          - name: macOS / Clang
+            os: macos-latest
+            preset: ci-macos-debug
+            cc: clang
+            cxx: clang++
+            launcher: ccache
+          - name: Windows / MSVC
+            os: windows-2022
+            preset: ci-windows-debug
+            cc: cl
+            cxx: cl
+            launcher: sccache
     env:
-      SCCACHE_GHA_ENABLED: 'false'
-      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+      HORO_COMPILER_LAUNCHER: ${{ matrix.launcher }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-
-      - name: Setup sccache
-        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad
-
-      - name: Cache sccache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-        id: compiler_cache
+      - uses: ./.github/actions/setup-build-tools
+      - name: Restore instrumented editor build caches
+        id: cache
+        uses: ./.github/actions/restore-native-cache
         with:
-          path: ${{ env.SCCACHE_DIR }}
-          key: sccache-ui-windows-${{ hashFiles('**/CMakeLists.txt', '**/CMakePresets.json') }}
-          restore-keys: sccache-ui-windows-
+          profile: native-ui-v1
+          mode: Debug
+          max-size: 2G
 
-      - name: Cache FetchContent dependencies
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-        id: dependency_cache
+      - name: Configure editor with ImGui Test Engine
+        run: >-
+          cmake --preset "${{ matrix.preset }}"
+          -DHORO_BUILD_EDITOR_GUI=ON -DHORO_BUILD_RENDER_OPENGL=ON
+          -DHORO_ENABLE_IMGUI_UI_TESTS=ON
+      - name: Build UI automation
+        run: cmake --build build/ci --target HoroEditorUiAutomationTests --parallel 2
+      - name: Save instrumented editor build caches
+        uses: ./.github/actions/save-native-cache
         with:
-          path: ${{ github.workspace }}/.cmake/fetchcontent
-          key: fetchcontent-ui-windows-${{ hashFiles('**/CMakeLists.txt', '**/CMakePresets.json') }}
-          restore-keys: fetchcontent-ui-windows-
+          compiler-profile: native-ui-v1
+          compiler-key: ${{ steps.cache.outputs.compiler-key }}
+          dependency-key: ${{ steps.cache.outputs.dependency-key }}
+          dependency-hit: ${{ steps.cache.outputs.dependency-hit }}
 
-      - name: Configure
-        run: >
-          cmake --preset debug-msvc
-          -DCMAKE_C_COMPILER_LAUNCHER=sccache
-          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
-          -DCMAKE_EXE_LINKER_FLAGS_DEBUG=/DEBUG:FASTLINK
-          -DCMAKE_SHARED_LINKER_FLAGS_DEBUG=/DEBUG:FASTLINK
-          -DCMAKE_MODULE_LINKER_FLAGS_DEBUG=/DEBUG:FASTLINK
-        env:
-          FETCHCONTENT_BASE_DIR: ${{ github.workspace }}/.cmake/fetchcontent
-
-      - name: Build UI Automation Target
-        run: cmake --build build/debug-msvc --config Debug --target HoroEditorUiTest --parallel
-
-      - name: Install Mesa3D (software OpenGL for headless CI)
-        shell: pwsh
-        run: |
-          $ver = "25.3.6"
-          $url = "https://github.com/pal1000/mesa-dist-win/releases/download/$ver/mesa3d-$ver-release-msvc.7z"
-          Invoke-WebRequest -Uri $url -OutFile mesa3d.7z -UseBasicParsing
-          7z x mesa3d.7z -omesa3d -y | Out-Null
-          $dest = "build\debug-msvc\bin\Debug"
-          Copy-Item "mesa3d\x64\*.dll" $dest -Force
-
-      - name: Stage artifact
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path artifact/bin/renderer/shaders, artifact/bin/assets | Out-Null
-          Copy-Item build/debug-msvc/bin/Debug/HoroEditorUiTest.exe artifact/bin/
-          Copy-Item build/debug-msvc/bin/Debug/*.dll artifact/bin/ -ErrorAction SilentlyContinue
-          Copy-Item build/debug-msvc/bin/sdk/renderer/shaders/* artifact/bin/renderer/shaders/
-          Copy-Item build/debug-msvc/bin/sdk/assets/editor_schema.json artifact/bin/assets/
-
-      - name: Upload binary artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: ui-binary-windows
-          path: artifact/bin/
-          retention-days: 1
-
-      - name: Save compiler cache on main
-        if: ${{ success() && github.ref == 'refs/heads/main' && steps.compiler_cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: ${{ env.SCCACHE_DIR }}
-          key: ${{ steps.compiler_cache.outputs.cache-primary-key }}
-
-      - name: Save dependency cache on main
-        if: ${{ success() && github.ref == 'refs/heads/main' && steps.dependency_cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: ${{ github.workspace }}/.cmake/fetchcontent
-          key: ${{ steps.dependency_cache.outputs.cache-primary-key }}
-
-  # ── 3a. UI suites — Linux ─────────────────────────────────────────────────
-  ui-linux:
-    name: "UI · Linux / ${{ matrix.suite }}"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    needs: build-linux
-    strategy:
-      fail-fast: false
-      matrix:
-        suite:
-          - launcher-basic
-          - properties-workflows
-          - mcp-project
-          - modals-mcp
-          - properties-close
-    steps:
-      - name: Install runtime dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            xvfb ffmpeg \
-            libwayland-dev libxkbcommon-dev \
-            libx11-dev libxrandr-dev libxinerama-dev \
-            libxcursor-dev libxi-dev libxext-dev libxss-dev libxtst-dev libxxf86vm-dev \
-            libgl1-mesa-dev libglu1-mesa-dev
-
-      - name: Download binary artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: ui-binary-linux
-          path: bin
-
-      - name: Make binary executable
-        run: chmod +x bin/HoroEditorUiTest
-
-      - name: Run suite
-        run: |
-          mkdir -p ui_test_output
-          xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" \
-            bin/HoroEditorUiTest --run-ui-tests
-        env:
-          HORO_UI_TEST_SUITE: ${{ matrix.suite }}
-          HORO_UI_TEST_CAPTURE: "1"
-          HORO_UI_TEST_VIDEO: "1"
-          HORO_UI_TEST_RECORDING: "1"
-          HORO_UI_TEST_DELAY_MS: "0"
-          HORO_UI_TEST_OUTPUT_DIR: ${{ github.workspace }}/ui_test_output
-          HORO_UI_TEST_FFMPEG_PATH: "/usr/bin/ffmpeg"
-          HORO_LOG_LEVEL: "debug"
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: "llvmpipe"
-          HORO_GLFW_SAMPLES: "0"
-
-      - name: Upload suite artifacts
+      # Full editor journeys use the checkout, generated gameplay SDK and host compiler.
+      # Keep each discovered scenario in a separate process on the original build host.
+      - name: Run editor UI scenarios
+        run: >-
+          ctest --test-dir build/ci -R '^HoroEditorUiAutomationTests::'
+          --no-tests=error --output-on-failure --parallel 2 --output-junit ui-results.xml
+      - name: Upload UI test results and diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ui-results-linux-${{ matrix.suite }}
-          path: ui_test_output/
-          if-no-files-found: ignore
+          name: ui-results-${{ runner.os }}
+          path: |
+            build/ci/ui-results.xml
+            build/ci/Testing/Temporary/LastTest.log
+            build/ci/CMakeFiles/CMakeConfigureLog.yaml
           retention-days: 30
-
-  # ── 3b. UI suites — macOS ─────────────────────────────────────────────────
-  ui-macos:
-    name: "UI · macOS / ${{ matrix.suite }}"
-    runs-on: macos-latest
-    timeout-minutes: 15
-    needs: build-macos
-    strategy:
-      fail-fast: false
-      matrix:
-        suite:
-          - launcher-basic
-          - properties-workflows
-          - mcp-project
-          - modals-mcp
-          - properties-close
-    steps:
-      - name: Install ffmpeg
-        run: brew install ffmpeg
-
-      - name: Download binary artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: ui-binary-macos
-          path: bin
-
-      - name: Make binary executable
-        run: chmod +x bin/HoroEditorUiTest
-
-      - name: Resolve ffmpeg path
-        run: echo "FFMPEG_PATH=$(which ffmpeg)" >> "$GITHUB_ENV"
-
-      - name: Run suite
-        run: |
-          mkdir -p ui_test_output
-          bin/HoroEditorUiTest --run-ui-tests
-        env:
-          HORO_UI_TEST_SUITE: ${{ matrix.suite }}
-          HORO_UI_TEST_CAPTURE: "1"
-          HORO_UI_TEST_VIDEO: "1"
-          HORO_UI_TEST_RECORDING: "1"
-          HORO_UI_TEST_DELAY_MS: "0"
-          HORO_UI_TEST_OUTPUT_DIR: ${{ github.workspace }}/ui_test_output
-          HORO_UI_TEST_FFMPEG_PATH: ${{ env.FFMPEG_PATH }}
-          HORO_LOG_LEVEL: "debug"
-          HORO_GLFW_SAMPLES: "0"
-
-      - name: Upload suite artifacts
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: ui-results-macos-${{ matrix.suite }}
-          path: ui_test_output/
-          if-no-files-found: ignore
-          retention-days: 30
-
-  # ── 3c. UI suites — Windows ───────────────────────────────────────────────
-  ui-windows:
-    name: "UI · Windows / ${{ matrix.suite }}"
-    runs-on: windows-latest
-    timeout-minutes: 15
-    needs: build-windows
-    strategy:
-      fail-fast: false
-      matrix:
-        suite:
-          - launcher-basic
-          - properties-workflows
-          - mcp-project
-          - modals-mcp
-          - properties-close
-    steps:
-      - name: Install ffmpeg
-        run: choco install ffmpeg -y --no-progress
-        shell: pwsh
-
-      - name: Download binary artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: ui-binary-windows
-          path: bin
-
-      - name: Resolve ffmpeg path
-        shell: pwsh
-        run: |
-          $ffmpeg = (Get-Command ffmpeg).Source
-          echo "FFMPEG_PATH=$ffmpeg" >> $env:GITHUB_ENV
-
-      - name: Run suite
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path ui_test_output | Out-Null
-          .\bin\HoroEditorUiTest.exe --run-ui-tests
-          exit $LASTEXITCODE
-        env:
-          HORO_UI_TEST_SUITE: ${{ matrix.suite }}
-          HORO_UI_TEST_CAPTURE: "1"
-          HORO_UI_TEST_VIDEO: "1"
-          HORO_UI_TEST_RECORDING: "1"
-          HORO_UI_TEST_DELAY_MS: "0"
-          HORO_UI_TEST_OUTPUT_DIR: ${{ github.workspace }}\ui_test_output
-          HORO_UI_TEST_FFMPEG_PATH: ${{ env.FFMPEG_PATH }}
-          HORO_LOG_LEVEL: "debug"
-          HORO_GLFW_SAMPLES: "0"
-          LIBGL_DEBUG: "verbose"
-          MESA_DEBUG: "1"
-
-      - name: Upload suite artifacts
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: ui-results-windows-${{ matrix.suite }}
-          path: ui_test_output\
-          if-no-files-found: ignore
-          retention-days: 30
-
-  # ── 4. Summary ─────────────────────────────────────────────────────────────
-  summary:
-    name: UI Test Summary
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    if: always()
-    needs:
-      - report-commits
-      - ui-linux
-      - ui-macos
-      - ui-windows
-    steps:
-      - name: Write summary
-        env:
-          COMMIT_LIST: ${{ needs.report-commits.outputs.commit_list }}
-          RESULT_LINUX:   ${{ needs.ui-linux.result }}
-          RESULT_MACOS:   ${{ needs.ui-macos.result }}
-          RESULT_WINDOWS: ${{ needs.ui-windows.result }}
-        run: |
-          icon() { [ "$1" = "success" ] && echo "✅" || echo "❌"; }
-
-          {
-            echo "## UI Automation — $(date -u '+%Y-%m-%d %H:%M UTC')"
-            echo ""
-            echo "### Commits tested"
-            echo '```'
-            echo "${COMMIT_LIST//%0A/$'\n'}"
-            echo '```'
-            echo ""
-            echo "### Platform results"
-            echo ""
-            echo "| Platform | Result |"
-            echo "|----------|--------|"
-            echo "| Linux / GCC   | $(icon "$RESULT_LINUX") $RESULT_LINUX |"
-            echo "| macOS / Clang | $(icon "$RESULT_MACOS") $RESULT_MACOS |"
-            echo "| Windows / MSVC | $(icon "$RESULT_WINDOWS") $RESULT_WINDOWS |"
-            echo ""
-            echo "> Artifacts: per-suite videos and screenshots are attached to this run."
-          } >> "$GITHUB_STEP_SUMMARY"

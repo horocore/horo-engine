@@ -20,9 +20,8 @@ if(HORO_ENABLE_IMGUI_UI_TESTS)
     FetchContent_Declare(
         imgui_test_engine
         BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/imgui_test_engine-build"
-        GIT_REPOSITORY https://github.com/ocornut/imgui_test_engine.git
-        GIT_TAG "${HORO_IMGUI_TEST_ENGINE_REVISION}"
-        GIT_SHALLOW TRUE
+        URL https://codeload.github.com/ocornut/imgui_test_engine/tar.gz/${HORO_IMGUI_TEST_ENGINE_REVISION}
+        URL_HASH SHA256=f1000a41eb9daf48f4d75091254304db017b49ead5f10a43d8942c46bcce5575
     )
     FetchContent_MakeAvailable(imgui_test_engine)
 endif()
