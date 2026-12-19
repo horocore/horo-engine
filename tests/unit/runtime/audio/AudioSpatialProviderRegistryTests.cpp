@@ -1,5 +1,6 @@
 #include "AllocationProbe.h"
 #include "AudioSpatialTestFixture.h"
+#include "Horo/Audio/AudioErrors.h"
 #include "Horo/Audio/AudioExtensionLifetime.h"
 #include "Horo/Audio/AudioSpatialProviderRegistry.h"
 
@@ -72,6 +73,22 @@ namespace Horo::Audio {
         REQUIRE(f.registry.Prepare(1).HasError());
         REQUIRE(f.registry.Remove(1) == SpatialRemoval::Stale);
         REQUIRE(f.registry.Prepare(2).HasValue());
+    }
+
+    TEST_CASE("A spatial-only registration cannot retain a null alias of an acoustic activation", "[audio][spatial][registration]") {
+        SpatialFixture f;
+        auto lifetime = AudioExtensionLifetime::Create(1, std::make_shared<int>(17)).Value();
+        f.offer.acousticOwner = std::shared_ptr<const void>{lifetime.Pin(1).Value(), nullptr};
+        {
+            const auto result = f.registry.Register(f.offer, f.profile);
+            CHECK(result.HasError());
+            if (result.HasError())
+                CHECK(result.ErrorValue().code.Value() == AudioErrors::CapabilityUnavailable.code.Value());
+        }
+        f.offer.acousticOwner.reset();
+        CHECK(lifetime.TryUnload(1) == AudioExtensionUnload::Retired);
+        CHECK(f.registry.Prepare(1).HasError());
+        CHECK(f.registry.Register(f.offer, f.profile).HasValue());
     }
 
     TEST_CASE("Spatial loss gates both paths and retires only after voice detachment and job join", "[audio][spatial][registration]") {
