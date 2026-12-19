@@ -186,6 +186,29 @@ namespace Horo::Runtime::Ui {
             CHECK(rejected.ErrorValue().code.Value() == UiErrors::CookedPayloadMalformed.code.Value());
         }
 
+        TEST_CASE("Locale variants require an owning payload lease before publication", "[runtime_ui][asset_loading][localization]") {
+            using Payload = std::vector<std::uint8_t>;
+            using Lease = std::shared_ptr<const Payload>;
+            const auto create = [](const Lease &variant) {
+                auto cooked = CookedUiDocument::Cook(LocalizedDocument("fr")).Value();
+                std::vector<UiRuntimeAsset> assets;
+                for (const auto &dependency : cooked.Dependencies())
+                    assets.push_back({dependency, dependency.asset == Asset(7) ? variant : std::make_shared<const Payload>(1, 8)});
+                return UiRuntimeInstance::Create(std::move(cooked), {UiOwnershipGeneration::Create(1).Value(), 1, 1}, std::move(assets));
+            };
+            const Payload bytes{7};
+            const auto rejected = create(Lease{Lease{}, &bytes});
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == UiErrors::DependencyInvalid.code.Value());
+
+            const auto prepared = create(std::make_shared<const Payload>(bytes));
+            REQUIRE(prepared.HasValue());
+            const auto french = UiLocaleFallbackChain::Create({UiLocaleTag::Parse("fr").Value()}).Value();
+            std::array<std::optional<Assets::AssetId>, 1> selection{};
+            REQUIRE(ResolveUiLocalizedAssets(prepared.Value(), french, selection).HasValue());
+            CHECK(selection.front() == Asset(7));
+        }
+
         TEST_CASE("Locale switches publish only complete sets of resident assets", "[runtime_ui][asset_loading][localization]") {
             UiDocumentBuilder builder{UiId<UiDocumentId>(1), Revision(3)};
             REQUIRE(builder.AddCanvas({UiId<UiCanvasId>(2), UiId<UiElementId>(3)}).HasValue());

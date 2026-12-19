@@ -24,8 +24,9 @@ namespace Horo::Runtime::Ui {
 
         [[nodiscard]] Result<void> ValidateRuntimeAssets(const CookedUiDocument &document, const std::vector<UiRuntimeAsset> &assets) {
             for (const UiRuntimeAsset &asset : assets) {
+                // An alias of an empty shared_ptr can point at bytes without retaining their lifetime.
                 if (!asset.dependency.asset.IsValid() || asset.dependency.expectedType.Value().empty() || !asset.payload ||
-                    asset.payload->empty() || !HasDependency(document.Dependencies(), asset))
+                    asset.payload.use_count() == 0 || asset.payload->empty() || !HasDependency(document.Dependencies(), asset))
                     return Failure(UiErrors::DependencyInvalid);
             }
             for (std::size_t index = 0; index < assets.size(); ++index)
