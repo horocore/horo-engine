@@ -50,9 +50,17 @@ namespace Horo::Runtime::Ui {
 
         /** @brief Actual focus audience and geometry must belong to the same prepared composition. */
         inline bool FocusMatches(const UiReloadCanvas &canvas, const UiOverlayLayerDescriptor &binding) noexcept {
-            return canvas.focus && canvas.focus->State() == UiFocusGraphState::Active &&
-                   canvas.focus->Owner().scope.player == binding.player && canvas.layout &&
-                   canvas.focus->Owner().interaction == canvas.layout->Descriptor().interaction;
+            if (!canvas.focus || canvas.focus->State() != UiFocusGraphState::Active || !canvas.layout ||
+                canvas.tree.State() != UiElementTreeState::Active)
+                return false;
+            const auto &owner = canvas.focus->Owner();
+            const auto &layout = canvas.layout->Descriptor();
+            return owner.scope.player == binding.player && owner.instance == canvas.tree.Instance() &&
+                   owner.canvas == canvas.tree.Canvas() && owner.document == canvas.tree.SourceDocument() &&
+                   owner.documentRevision == canvas.tree.SourceDocumentRevision() && owner.treeRevision == canvas.tree.Revision() &&
+                   owner.instance == layout.instance && owner.canvas == layout.canvas && owner.document == layout.document &&
+                   owner.documentRevision == layout.sources.document && owner.treeRevision == layout.sources.tree &&
+                   owner.interaction == layout.interaction;
         }
 
         /** @brief Checks actual retained ownership and admitted view before any layer mutation. */
@@ -171,8 +179,7 @@ namespace Horo::Runtime::Ui {
         /** @brief Fail closed when an outside owner operation invalidates the admitted composition. */
         [[nodiscard]] static bool Live(const Layer &layer) noexcept {
             const auto *canvas = Canvas(layer);
-            if (!canvas || canvas->tree.State() != UiElementTreeState::Active || !canvas->focus ||
-                canvas->focus->State() != UiFocusGraphState::Active)
+            if (!canvas || !OverlayDetail::FocusMatches(*canvas, layer.binding))
                 return false;
             const auto *route = OverlayDetail::Route(*canvas, layer.binding.route);
             return route && route->id == layer.route.id && route->metadata == layer.route.metadata;
@@ -187,6 +194,8 @@ namespace Horo::Runtime::Ui {
             const auto canvas = std::ranges::find(canvases, layer.binding.canvas, &UiReloadCanvas::id);
             if (canvas == canvases.end() || !canvas->focus)
                 return OverlayDetail::Failure<UiOverlayLayerSnapshot>(UiErrors::HandleStale);
+            if (!OverlayDetail::FocusMatches(*canvas, layer.binding))
+                return OverlayDetail::Failure<UiOverlayLayerSnapshot>(UiErrors::FocusScopeMismatch);
             const auto focus = canvas->focus->CurrentFocus();
             if (focus.HasError())
                 return Result<UiOverlayLayerSnapshot>::Failure(focus.ErrorValue());
@@ -220,14 +229,15 @@ namespace Horo::Runtime::Ui {
         void ReconcileLayer(Layer &layer) const noexcept {
             const bool blocked = Blocked(layer);
             auto *canvas = Canvas(layer);
-            if (!canvas || !canvas->focus)
+            if (blocked && !layer.blocked)
+                CancelCapture(layer, UiPointerCaptureCancellationReason::ModalOpened);
+            if (!canvas || !OverlayDetail::FocusMatches(*canvas, layer.binding))
                 return;
             if (blocked && !layer.blocked) {
                 if (const auto saved = canvas->focus->CaptureRestoration(); saved.HasValue()) {
                     layer.restoration = saved.Value();
                     (void)canvas->focus->ClearFocus();
                 }
-                CancelCapture(layer, UiPointerCaptureCancellationReason::ModalOpened);
             } else if (!blocked && layer.blocked && layer.restoration) {
                 (void)canvas->focus->Restore(*layer.restoration);
                 layer.restoration.reset();
