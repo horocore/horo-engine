@@ -82,7 +82,7 @@ namespace Horo::Runtime::Ui {
         /** @brief Creates a complete guard for one observed stack state. */
         [[nodiscard]] static Result<UiRouteStackGuard> Create(UiRouteStackId stack, UiRouteStackRevision revision,
                                                               std::optional<UiRouteInstanceId> top = {});
-        /** @brief Reports whether no guard was supplied. @return True when every field is invalid or absent. */
+        /** @brief Reports whether no guard was supplied. @return True only for a default-constructed guard with no supplied identity. */
         [[nodiscard]] bool IsEmpty() const noexcept;
         /** @brief Reports whether the guard representation is complete. @return True for a usable guard. */
         [[nodiscard]] bool IsValid() const noexcept;

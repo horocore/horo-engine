@@ -85,6 +85,24 @@ namespace Horo::Runtime::Ui {
             ExpectError(UiScreenStack::Create({owner, Stack(Owner(74)), definitions, 1}), UiErrors::RouteStackInvalid);
         }
 
+        TEST_CASE("Partial stack identities cannot silently disable guarded navigation", "[runtime_ui][screen_stack][identity]") {
+            auto stack = MakeStack();
+            RequireCommitted(stack.Push(Route(1).id), UiRouteOperationKind::Push);
+            const auto prior = stack.Guard().Value();
+            UiRouteStackGuard partial;
+            partial.stack = Stack();
+            SECTION("missing generation") {
+                partial.stack.generation = 0;
+            }
+            SECTION("missing ownership") {
+                partial.stack.ownership = {};
+            }
+            CHECK_FALSE(partial.IsEmpty());
+            ExpectError(stack.Clear(partial), UiErrors::RouteOperationInvalid);
+            CHECK(stack.Guard().Value() == prior);
+            RequireCommitted(stack.Clear(), UiRouteOperationKind::Clear);
+        }
+
         TEST_CASE("Push, pop, replace, back, clear, and guarded navigation commit atomically", "[runtime_ui][screen_stack][operations]") {
             auto stack = MakeStack();
             const auto first = stack.Push(AuthoredId<UiRouteId>(1));

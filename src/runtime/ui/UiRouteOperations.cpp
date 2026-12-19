@@ -17,10 +17,6 @@ namespace Horo::Runtime::Ui {
             return route.id.IsValid() && IsKnown(route.band, UiPresentationBand::Count);
         }
 
-        [[nodiscard]] bool HasGuardField(const UiRouteStackGuard &guard) noexcept {
-            return guard.stack.IsValid() || guard.revision.IsValid() || guard.top.has_value();
-        }
-
     }  // namespace
 
     /** @copydoc UiRouteStackGuard::Create */
@@ -34,7 +30,7 @@ namespace Horo::Runtime::Ui {
 
     /** @copydoc UiRouteStackGuard::IsEmpty */
     bool UiRouteStackGuard::IsEmpty() const noexcept {
-        return !stack.IsValid() && !revision.IsValid() && !top.has_value();
+        return *this == UiRouteStackGuard{};
     }
 
     /** @copydoc UiRouteStackGuard::IsValid */
@@ -97,7 +93,7 @@ namespace Horo::Runtime::Ui {
             return Failure(UiErrors::RouteOperationInvalid);
         if (kind == UiRouteOperationKind::Navigate && guard.IsEmpty())
             return Failure(UiErrors::RouteOperationInvalid);
-        if (HasGuardField(guard) && !guard.IsValid())
+        if (!guard.IsEmpty() && !guard.IsValid())
             return Failure(UiErrors::RouteOperationInvalid);
         return Result<void>::Success();
     }
