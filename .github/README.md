@@ -90,5 +90,5 @@ structural improvement; elapsed-time savings need hosted measurements.
   Its legacy `debug`/`debug-msvc` presets and `HoroEditorUiTest` target are absent
   from the current tree; that migration needs separate UI qualification work.
 - Release workflows package and publish deliverables.
-- `cancel-closed-pr.yml` cancels remaining PR runs after merge or closure, using
-  the trusted base workflow without checking out PR source.
+- `cancel-closed-pr.yml` cancels active runs for same-repository PRs after
+  merge or closure. It skips forks and does not check out PR source.

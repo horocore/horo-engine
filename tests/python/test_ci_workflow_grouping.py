@@ -1450,12 +1450,21 @@ def test_required_checks_and_sdl_composition_are_preserved() -> None:
     assert "ctest --preset sonar" in sonar
     assert not re.search(r"^\s+build/sonar/tests/", sonar, re.M)
     assert preset("configurePresets", "sonar")["cacheVariables"]["HORO_CI_SONAR_COVERAGE"] == "ON"
+
+
+def test_closed_pr_cleanup_is_scoped_to_same_repository_runs() -> None:
     cleanup = (ROOT / ".github/workflows/cancel-closed-pr.yml").read_text(encoding="utf-8")
-    assert "pull_request_target:" in cleanup
+    assert "pull_request_target:" not in cleanup
+    assert "pull_request:" in cleanup
+    assert "if: github.event.pull_request.head.repo.id == github.event.repository.id" in cleanup
+    assert "permissions: {}" in cleanup
     assert "types: [closed]" in cleanup
     assert "actions: write" in cleanup
     assert "actions/checkout" not in cleanup
     assert "contents: read" not in cleanup
+    assert "run.id !== context.runId" in cleanup
+    assert "run.created_at <= pr.closed_at" in cleanup
+    assert "run.event === 'pull_request'" in cleanup
     assert "await cancelClosedPrRuns" in cleanup
 
 
