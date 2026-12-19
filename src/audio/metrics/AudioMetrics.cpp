@@ -28,7 +28,7 @@ namespace Horo::Audio {
         [[nodiscard]] bool Monotonic(const AudioEventQueueStats &next, const AudioEventQueueStats &previous) noexcept {
             return next.terminalEvents >= previous.terminalEvents && next.deviceEvents >= previous.deviceEvents &&
                    next.droppedTelemetry >= previous.droppedTelemetry && next.criticalRetries >= previous.criticalRetries &&
-                   next.duplicateTerminals >= previous.duplicateTerminals;
+                   next.duplicateTerminals >= previous.duplicateTerminals && next.depth <= MaximumAudioEventSlots;
         }
 
         [[nodiscard]] bool Monotonic(const AudioExtractionStats &next, const AudioExtractionStats &previous) noexcept {
@@ -140,10 +140,9 @@ namespace Horo::Audio {
     bool AudioMetrics::ObserveCommandQueue(const AudioCommandStagingStats &stats) noexcept {
         if (!IsCollecting())
             return false;
-        const std::uint64_t depth = static_cast<std::uint64_t>(stats.ingressDepth) + stats.callbackDepth;
-        if (depth > MaximumAudioCommandSlots * 2ULL)
+        if (stats.ingressDepth > MaximumAudioCommandSlots || stats.callbackDepth > MaximumAudioCommandSlots)
             return Invalid();
-        SetGauge(AudioMetricGauge::CommandQueueDepth, static_cast<double>(depth));
+        SetGauge(AudioMetricGauge::CommandQueueDepth, static_cast<double>(stats.ingressDepth) + stats.callbackDepth);
         return true;
     }
 
