@@ -29,7 +29,7 @@ namespace Horo::Runtime::Ui {
         }
 
         bool ValidImageReference(const UiRenderResourceReference &resource) noexcept {
-            if (resource.role != UiRenderResourceRole::Image)
+            if (resource.role != UiRenderResourceRole::Image && resource.role != UiRenderResourceRole::Mask)
                 return true;
             using enum UiImageResidencyState;
             const bool validColorSpace =
