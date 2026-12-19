@@ -757,6 +757,8 @@ namespace Horo::Editor {
         m_viewModel->primarySelectionPreviewWorldTransform.reset();
         m_viewModel->primarySelectionParentWorldTransform.reset();
         m_viewModel->primarySelectionWorldBounds.reset();
+        m_viewModel->primarySnapBounds.reset();
+        m_viewModel->snapTargets.clear();
         if (const std::optional<Runtime::RuntimeSceneView> active = ReadAuthoredRuntimeScene();
             selection.primary && active && viewportScene.runtimeSceneId == active->RuntimeId()) {
             const Result<SceneObjectWorldTransforms> transforms = ResolveSceneObjectWorldTransforms(*active, *selection.primary);
@@ -778,7 +780,10 @@ namespace Horo::Editor {
                                                                                : Render::RenderInstancePresentation{};
             if (std::ranges::find(selection.objects, viewportScene.instanceObjects[index]) != selection.objects.end())
                 instance.presentation = {{0.12F, 0.72F, 1.0F}, 0.65F};
+            else if (selection.primary && selection.objects.size() == 1)
+                m_viewModel->snapTargets.emplace_back(instance.localBounds, instance.localToWorld);
             if (selection.primary == viewportScene.instanceObjects[index]) {
+                m_viewModel->primarySnapBounds = instance.localBounds;
                 const Result<Math::Aabb> bounds = Math::TransformAabb(instance.localBounds, instance.localToWorld);
                 if (bounds.HasValue())
                     m_viewModel->primarySelectionWorldBounds = bounds.Value();

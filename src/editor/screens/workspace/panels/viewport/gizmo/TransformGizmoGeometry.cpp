@@ -987,4 +987,22 @@ namespace Horo::Editor {
             return Result<std::optional<Math::Vec3>>::Failure(vector.ErrorValue());
         return Result<std::optional<Math::Vec3>>::Success(vector.Value());
     }
+
+    /** @copydoc DrawSnapGuide */
+    void DrawSnapGuide(ImDrawList &draw, const EditorViewportCamera &camera, Math::Vec3 source, Math::Vec3 target, ImVec2 origin,
+                       float width, float height, Math::ClipDepthRange depth, bool engaged) {
+        const auto a = ProjectToViewport(camera, source, origin, width, height, depth);
+        const auto b = ProjectToViewport(camera, target, origin, width, height, depth);
+        if (!a.HasValue() || !b.HasValue() || !a.Value() || !b.Value())
+            return;
+        const auto color = Theme::U32(Theme::Text());
+        draw.PushClipRect(origin, {origin.x + width, origin.y + height}, true);
+        draw.AddLine(*a.Value(), *b.Value(), color, 1.5F);
+        draw.AddCircle(*b.Value(), 8.F, Theme::U32(Theme::Bg0()), 24, 4.F);
+        draw.AddCircle(*b.Value(), 8.F, color, 24, 2.F);
+        draw.AddCircleFilled(*a.Value(), 3.F, color);
+        if (engaged)
+            draw.AddCircleFilled(*b.Value(), 4.F, color);
+        draw.PopClipRect();
+    }
 }  // namespace Horo::Editor

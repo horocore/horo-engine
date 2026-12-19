@@ -145,4 +145,7 @@ namespace Horo::Editor {
      */
     [[nodiscard]] Result<std::optional<Math::Vec3>> ProjectTransformGizmoPlanePoint(
         const TransformGizmoPlaneProjectionRequest &request) noexcept;
+    /** @brief Project the requested and matching anchor into the active viewport. */
+    void DrawSnapGuide(ImDrawList &draw, const EditorViewportCamera &camera, Math::Vec3 source, Math::Vec3 target, ImVec2 origin,
+                       float width, float height, Math::ClipDepthRange depth, bool engaged);
 }  // namespace Horo::Editor
