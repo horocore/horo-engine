@@ -1688,6 +1688,24 @@ TEST_CASE("Shared controls require meaningful accessible names after framework s
     CHECK(frame.Text(frame.controls[3].name) == "\u2068Aç\u2069");
 }
 
+TEST_CASE("Invisible fillers and variation selectors do not name a shared editor control", "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    RenderMetadataFrame([] {
+        static_cast<void>(Ui::Button({.label = "\u115F\u1160##hangul"}));
+        static_cast<void>(Ui::Button({.label = "\u3164\uFFA0##fillers"}));
+        static_cast<void>(Ui::Button({.label = "\u034F\u180B\u180E##selectors"}));
+        static_cast<void>(Ui::Button({.label = "\u034F열기##visible"}));
+    });
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == 4);
+    CHECK(frame.missingNames == 3);
+    CHECK(frame.Text(frame.controls.back().name) == "\u034F열기");
+}
+
 TEST_CASE("Invalid control metadata text rejects the frame without inspecting redacted fields",
           "[unit][editor][gui][accessibility][metadata]") {
     using namespace Horo::Editor;
