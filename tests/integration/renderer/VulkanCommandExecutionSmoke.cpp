@@ -107,8 +107,12 @@ namespace {
             VkPhysicalDeviceProperties actual{};
             properties(physical, &actual);
             const bool admitted = std::strcmp(required, actual.deviceName) == 0;
-            if (admitted)
-                std::cout << "VFX native adapter=" << actual.deviceName << " driverRaw=" << actual.driverVersion << '\n';
+            if (admitted) {
+                const bool physicalGpu = actual.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
+                                         actual.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+                std::cout << "VFX native adapter=" << actual.deviceName << " driverRaw=" << actual.driverVersion
+                          << " physicalGpu=" << (physicalGpu ? "yes" : "no") << '\n';
+            }
             return Result<bool>::Success(admitted);
         }
 

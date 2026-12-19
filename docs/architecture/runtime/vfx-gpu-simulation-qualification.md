@@ -81,6 +81,44 @@ measurements. A missing package or native device remains a visible evidence gap.
 
 ## Collecting a native adapter report
 
+### Windows Vulkan
+
+Open a Visual Studio Developer PowerShell with CMake, Ninja, the Vulkan SDK
+and the Khronos validation layer available. From the repository root,
+configure a separate Release directory once. Select the exact `deviceName`
+printed by the driver. Change the example value for another adapter.
+
+```powershell
+vulkaninfo --summary | Select-String deviceName
+$env:HORO_VULKAN_TEST_DEVICE = 'NVIDIA GeForce RTX 5080'
+cmake -S . -B build/gpu -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DHORO_BUILD_RENDER_VULKAN=ON -DHORO_ENABLE_GPU_SMOKE_TESTS=ON -DHORO_BUILD_EDITOR_GUI=OFF -DHORO_BUILD_RENDER_OPENGL=OFF -DHORO_BUILD_AUDIO_SDL3=OFF
+cmake --build build/gpu --target HoroVulkanVfxGpuQualification --parallel 4
+```
+
+Repeat the device assignment and final command for each installed adapter.
+The target builds the smoke executable and runs both force parity and the
+65,536-particle budget. It does not qualify sorted draws or visual parity.
+
+### macOS Metal
+
+In a Metal build with GPU smoke tests enabled, export
+`HORO_VFX_GPU_ASSET_ROOT` pointing to the authenticated cooked family.
+Run `cmake --build build/gpu --config Release --target HoroMetalVfxGpuQualification`
+using the corresponding build directory.
+
+### Reports
+
+Both targets write a fresh `vfx-gpu-*.zip` in the build directory, including
+when a case fails or skips. Keep the ZIP with the test result. It contains
+the logs, available JUnit files, executable digest, checkout revision,
+configuration and backend. A modified checkout is marked with `-modified`
+when tracked files differ from HEAD. A ZIP alone does not establish a pass.
+The Vulkan target requires the driver to report an integrated or discrete
+GPU. CPU and virtual devices cannot qualify physical hardware. Use the individual CTest
+cases for software coverage.
+
+### Running an existing binary
+
 Run the following command from a writable build directory with a freshly
 built smoke executable. Set `SMOKE` to the absolute path of
 `HoroVulkanCommandExecutionSmoke` or `HoroMetalGraphExecutionSmoke`.
