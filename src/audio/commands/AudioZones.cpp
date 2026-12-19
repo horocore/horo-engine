@@ -74,6 +74,25 @@ namespace Horo::Audio {
             return 1.0 - distance / sample.region.blendMetres;
         }
 
+        /** @brief A shape can serve multiple zones, but only one generation of its runtime slot is live. */
+        AudioZoneStatus CheckRegionReferences(const std::span<const AudioZoneSample> zones, const std::size_t index,
+                                              std::size_t &parent) noexcept {
+            using enum AudioZoneStatus;
+            const auto &region = zones[index].region;
+            parent = zones.size();
+            for (std::size_t j = 0; j < zones.size(); ++j) {
+                const auto &other = zones[j].region;
+                if (j != index && region.id == other.id)
+                    return InvalidRegion;
+                // Earlier samples have already passed the same runtime owner check.
+                if (j < index && region.shape.slot == other.shape.slot && region.shape.generation != other.shape.generation)
+                    return StaleObservation;
+                if (region.parent.IsValid() && region.parent == other.id && region.subject == other.subject)
+                    parent = j;
+            }
+            return region.parent.IsValid() && parent == zones.size() ? InvalidHierarchy : Ok;
+        }
+
         /** @brief Resolve each reference once. An index equal to the layer count denotes a root. */
         AudioZoneStatus IndexRegions(const AudioZoneTransition &transition, const std::span<Layer> layers,
                                      const std::span<std::size_t> parents) noexcept {
@@ -84,16 +103,8 @@ namespace Horo::Audio {
                     return status;
                 const auto &region = sample.region;
                 layers[i] = {&region, 0, Coverage(sample)};
-                parents[i] = layers.size();
-                for (std::size_t j = 0; j < layers.size(); ++j) {
-                    const auto &other = transition.zones[j].region;
-                    if (i != j && region.id == other.id)
-                        return InvalidRegion;
-                    if (region.parent.IsValid() && region.parent == other.id && region.subject == other.subject)
-                        parents[i] = j;
-                }
-                if (region.parent.IsValid() && parents[i] == layers.size())
-                    return InvalidHierarchy;
+                if (const auto status = CheckRegionReferences(transition.zones, i, parents[i]); status != Ok)
+                    return status;
             }
             return Ok;
         }
