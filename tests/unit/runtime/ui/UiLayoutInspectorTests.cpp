@@ -54,6 +54,36 @@ namespace Horo::Runtime::Ui {
             REQUIRE(snapshot->Scrolls().front() == canvas.clipped->Scrolls().front());
         }
 
+        TEST_CASE("Reusing an inspection slot clears optional clipping without changing a retained snapshot",
+                  "[runtime_ui][inspection][snapshot]") {
+            auto allocator = std::move(UiElementSlotAllocator::Create(ReloadTests::Owner())).Value();
+            auto generation = Generation(allocator, 1);
+            const auto &canvas = generation.Canvases().front();
+            auto inspector = Inspector(generation);
+            inspector.Enable(true);
+            REQUIRE(inspector.Capture(canvas.tree, *canvas.layout, &*canvas.clipped).status == UiLayoutInspectionStatus::Captured);
+            const auto retained = inspector.Latest();
+            REQUIRE(retained.has_value());
+            REQUIRE_FALSE(retained->Scrolls().empty());
+            const auto scroll = retained->Scrolls().front();
+            REQUIRE(inspector.Capture(canvas.tree, *canvas.layout, &*canvas.clipped).status == UiLayoutInspectionStatus::Captured);
+            REQUIRE_FALSE(inspector.Latest()->Scrolls().empty());
+            REQUIRE(inspector.Capture(canvas.tree, *canvas.layout).status == UiLayoutInspectionStatus::Captured);
+            const auto plain = inspector.Latest();
+            REQUIRE(plain.has_value());
+            CHECK_FALSE(plain->Descriptor().clipping);
+            CHECK(plain->Clipping().empty());
+            CHECK(plain->Scrolls().empty());
+            CHECK(plain->Clips().empty());
+            REQUIRE(plain->Records().size() == retained->Records().size());
+            for (std::size_t index = 0; index < plain->Records().size(); ++index) {
+                CHECK(plain->Records()[index].id == retained->Records()[index].id);
+                CHECK(plain->Records()[index].layout.constraints == retained->Records()[index].layout.constraints);
+            }
+            REQUIRE_FALSE(retained->Scrolls().empty());
+            CHECK(retained->Scrolls().front() == scroll);
+        }
+
         TEST_CASE("Inspection slot exhaustion drops only optional copied evidence", "[runtime_ui][inspection]") {
             auto allocator = std::move(UiElementSlotAllocator::Create(ReloadTests::Owner())).Value();
             auto generation = Generation(allocator, 1);
