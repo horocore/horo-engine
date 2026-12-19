@@ -45,16 +45,16 @@ namespace Horo::Network {
                    record.wire.size() <= MaximumRecordBytes;
         }
 
-        /** @brief Admits the exact sorted object inventory and computes the non-overflowing wire total. */
+        /** @brief Require a single live generation per slot in ascending slot order and compute the bounded wire total. */
         Result<std::size_t> InventoryBytes(const ReplicationInitialStateSnapshot &snapshot) {
             std::size_t total{};
-            NetworkObjectId previous;
+            std::uint64_t previousSlot{};
             for (const auto &record : snapshot.records) {
-                if (!ValidRecord(snapshot, record) || (previous.IsValid() && previous >= record.ownership.object))
+                if (!ValidRecord(snapshot, record) || record.ownership.object.Slot() <= previousSlot)
                     return Reject<std::size_t>();
                 if (record.wire.size() > MaximumNetworkInitialStateWireBytes - total)
                     return Reject<std::size_t>(NetworkErrors::MessageEnvelopeCapacityExceeded);
-                previous = record.ownership.object;
+                previousSlot = record.ownership.object.Slot();
                 total += record.wire.size();
             }
             return Result<std::size_t>::Success(total);
@@ -381,7 +381,7 @@ namespace Horo::Network {
     Result<void> NetworkInitialStateInbox::StartRecord(const ReplicationInitialOwnership &ownership, std::size_t bytes) {
         if (snapshot_.records.size() >= expectedRecords_ || bytes > remainingBytes_)
             return Reject<void>();
-        if (!snapshot_.records.empty() && snapshot_.records.back().ownership.object >= ownership.object)
+        if (!snapshot_.records.empty() && snapshot_.records.back().ownership.object.Slot() >= ownership.object.Slot())
             return Reject<void>();
         const auto remainingRecords = expectedRecords_ - snapshot_.records.size() - 1;
         if (!ValidRecordBudget(remainingRecords, remainingBytes_ - bytes))

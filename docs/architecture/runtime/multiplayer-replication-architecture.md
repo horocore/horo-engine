@@ -73,6 +73,11 @@ An authored object identity is retained as provenance. Clients do not derive
 network identities from local object order and require the authenticated
 initial state synchronization path for receiving mappings.
 
+A complete initial inventory has strictly increasing object slots. The manifest
+producer and inbox reject repeated slots even across object generations. A
+rejected record cannot spend the remaining receive budget or publish a partial
+ownership set.
+
 The initial field snapshot uses a reliable Control manifest followed by
 contiguous record segments. The manifest declares the authoritative tick,
 record count, and total wire bytes. The inbox checks the authenticated
