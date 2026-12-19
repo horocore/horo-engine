@@ -132,6 +132,63 @@ namespace Horo::Audio {
             CHECK(group.Render(1).output.planes[0][0] == 4.5F);
         }
 
+        TEST_CASE("An in-flight stem fill cannot acknowledge realization after a paused group seek", "[audio][music][stems]") {
+            StemRig rig({4, 4});
+            auto &second = rig.stems[1];
+            second.begin = 5;
+            second.end = 8;
+            {
+                auto group = rig.Prepare();
+                REQUIRE(group.Apply(rig.timeline, Start) == Status::Ok);
+                {
+                    // Only the second stem reaches decoder EOF. Hold its old loop's final frame after the initial seek.
+                    struct ReleaseDecode final {
+                        StreamingTests::PackageFixture &package;
+
+                        ~ReleaseDecode() {
+                            package.holdFinalDecode.store(false);
+                        }
+                    } release{rig.package};
+
+                    rig.package.holdFinalDecode.store(true);
+                    REQUIRE(StreamingTests::Until([&] {
+                        rig.service->Pump();
+                        return rig.package.finalDecodeEntered.load();
+                    }));
+                    REQUIRE(rig.service->Snapshot(second.stream).Value().bufferedFrames == 2);
+                    REQUIRE(group.SetStem(rig.timeline, second.stream, second.gain, true) == Status::Ok);
+                    REQUIRE(group.Apply(rig.timeline, Pause) == Status::Ok);
+                    REQUIRE(group.Apply(rig.timeline, Seek, 1) == Status::Ok);
+                    REQUIRE(group.SetStem(rig.timeline, second.stream, second.gain, false) == Status::Ok);
+                    REQUIRE(group.Apply(rig.timeline, Resume) == Status::Ok);
+                }
+
+                // Wait for that exact stale publication without pumping either replacement fill.
+                REQUIRE(StreamingTests::Until([&] {
+                    const auto jobs = rig.jobs.SnapshotIfChanged(0);
+                    return jobs && std::ranges::all_of(jobs->jobs, [](const auto &job) {
+                        return job.state == JobState::Succeeded;
+                    });
+                }));
+                CHECK(rig.service->Snapshot(second.stream).Value().bufferedFrames == 0);
+                const auto waiting = group.Render(2);
+                REQUIRE(waiting.status == Status::Waiting);
+                CHECK(waiting.produced == 0);
+                CHECK(waiting.cursor.frame == 1);
+                rig.Fill();
+                const auto resumed = group.Render(3);
+                REQUIRE(resumed.status == Status::Ok);
+                CHECK(resumed.cursor.frame == 4);
+                constexpr std::array expected{6.5F, 8.0F, 5.0F};
+                for (const auto *plane : resumed.output.planes)
+                    CHECK(std::ranges::equal(std::span(plane, 3), expected));
+                REQUIRE(group.Apply(rig.timeline, Stop) == Status::Ok);
+                CHECK(group.Render(1).terminal);
+                CHECK_FALSE(group.Render(1).terminal);
+            }
+            rig.Retire();
+        }
+
         TEST_CASE("Stem gains and seeks preserve all layers through mute and paused worker positioning", "[audio][music][stems]") {
             StemRig rig;
             auto group = rig.Prepare();
