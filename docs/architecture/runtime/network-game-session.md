@@ -37,3 +37,19 @@ The first terminal cause is retained. The owner creates no threads or sockets.
 `NetworkGameSessionTests.cpp` uses activated peers, real replication mappings
 and deterministic ticks to cover admission, receipt identity, replacement,
 timeout, cancellation, travel, callback shutdown and final release.
+
+## Graceful shutdown
+
+On the owner thread, stop external admission and call `BeginDrain(now, deadline)`
+before releasing services. Both values use the same monotonic tick as `Join`.
+The game immediately declines joins and reconnects, releases incomplete initial
+streams and lets synchronized players finish. Repeating the request cannot
+extend the deadline. Continue calling `Advance` even with no traffic.
+
+The last departing player completes the drain. At the deadline the game cancels
+remaining work before admitting another action. Read `Terminal()` and `Drain()`
+on the owner thread for the first cause, absolute deadline and forced player
+count. World retirement takes precedence when observed at the same tick.
+An explicit `Stop` can still terminate early. These facts cover this game only.
+A supervisor must independently check the listener, policy and committed
+scene before advertising process readiness.

@@ -2,6 +2,7 @@
 
 #include "Horo/Network/NetworkErrors.h"
 
+#include <algorithm>
 #include <limits>
 #include <new>
 #include <utility>
@@ -46,7 +47,11 @@ namespace Horo::Network {
             return false;
         }
         now_ = now;
-        return true;
+        if (drain_ && now >= drain_->deadline) {
+            Reap();
+            CheckDrain();
+        }
+        return !terminal_;
     }
 
     /** @copydoc NetworkGameSession::Matches */
@@ -58,7 +63,7 @@ namespace Horo::Network {
     NetworkGameAdmission NetworkGameSession::Join(AdmissionEndpoint endpoint, std::shared_ptr<PeerSessionLifecycle> peer,
                                                   NetworkOperationGeneration generation, std::uint64_t now,
                                                   std::optional<NetworkPlayerTicket> reconnect) {
-        if (!peer || limits_.initialTicks > std::numeric_limits<std::uint64_t>::max() - now || !Enter(now))
+        if (!peer || limits_.initialTicks > std::numeric_limits<std::uint64_t>::max() - now || !Enter(now) || drain_)
             return {};
         // Allocate before admission. No allocation or callback can split roster and game publication.
         std::optional<CancellationSource> jobs;
@@ -97,7 +102,10 @@ namespace Horo::Network {
         if (!Enter(now) || !Matches(world))
             return nullptr;
         auto *entry = Find(player);
-        return entry && Retain(*entry) ? entry : nullptr;
+        if (entry && Retain(*entry))
+            return entry;
+        CheckDrain();
+        return nullptr;
     }
 
     /** @copydoc NetworkGameSession::Retain */
@@ -151,7 +159,7 @@ namespace Horo::Network {
     void NetworkGameSession::Retire(Player &player) noexcept {
         player.jobs.RequestCancellation();
         const auto ticket = player.binding.ticket;
-        if (!player.confirmed || !limits_.reconnectTicks || !roster_->Disconnect(ticket, now_, limits_.reconnectTicks))
+        if (drain_ || !player.confirmed || !limits_.reconnectTicks || !roster_->Disconnect(ticket, now_, limits_.reconnectTicks))
             (void)roster_->Release(ticket);
         players_[ticket.slot - 1].reset();
     }
@@ -164,6 +172,7 @@ namespace Horo::Network {
         if (!entry)
             return false;
         Retire(*entry);
+        CheckDrain();
         return true;
     }
 
@@ -173,7 +182,38 @@ namespace Horo::Network {
             return false;
         roster_->Expire(now);
         Reap();
+        CheckDrain();
+        return !terminal_;
+    }
+
+    /** @copydoc NetworkGameSession::BeginDrain */
+    bool NetworkGameSession::BeginDrain(std::uint64_t now, std::uint64_t deadline) noexcept {
+        if (deadline < now || !Enter(now))
+            return false;
+        if (drain_)
+            return drain_->deadline == deadline;
+        drain_ = NetworkGameDrain{deadline};
+        for (auto &entry : players_)
+            if (entry && !entry->confirmed)
+                Retire(*entry);
+        Reap();
+        CheckDrain();
         return true;
+    }
+
+    /** @copydoc NetworkGameSession::CheckDrain */
+    void NetworkGameSession::CheckDrain() noexcept {
+        if (!drain_)
+            return;
+        const auto remaining = std::ranges::count_if(players_, [](const auto &entry) {
+            return entry.has_value();
+        });
+        if (!remaining) {
+            Finish(NetworkGameEnd::Drained);
+        } else if (now_ >= drain_->deadline) {
+            drain_->forced = static_cast<std::size_t>(remaining);
+            Finish(NetworkGameEnd::DrainExpired);
+        }
     }
 
     /** @copydoc NetworkGameSession::Finish */

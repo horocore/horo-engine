@@ -92,25 +92,11 @@ namespace Horo::Network {
                 return Result<std::size_t>::Failure(added.ErrorValue());
             }
         }
-        if (auto activated = ActivateTravelServices(std::span{prepared}.first(count)); activated.HasError()) {
+        if (auto activated = ActivateServices(std::span{prepared}.first(count)); activated.HasError()) {
             DiscardTravelEntries(prepared, count);
             return Result<std::size_t>::Failure(std::move(activated).ErrorValue());
         }
         return Result<std::size_t>::Success(count);
-    }
-
-    /** @copydoc NetworkModeComposition::ActivateTravelServices */
-    Result<void> NetworkModeComposition::ActivateTravelServices(std::span<Entry> entries) {
-        for (const auto step : {&INetworkModeService::Prepare, &INetworkModeService::Activate}) {
-            for (auto &entry : entries) {
-                auto result = std::invoke(step, entry.service);
-                if (stopped_)
-                    return Result<void>::Failure(TravelStopped());
-                if (result.HasError())
-                    return result;
-            }
-        }
-        return Result<void>::Success();
     }
 
     void NetworkModeComposition::CommitTravelEntries(const std::span<const NetworkModeWorld> replacements, std::array<Entry, 5> &prepared,

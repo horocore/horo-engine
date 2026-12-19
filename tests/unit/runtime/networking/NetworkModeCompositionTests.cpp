@@ -62,7 +62,7 @@ namespace Horo::Network {
             std::vector<NetworkModeServiceRequest> activated;
             std::vector<NetworkModeServiceRequest> stopped;
             std::vector<Runtime::RuntimePhase> phases;
-            std::function<void()> onCreate, onPrepare, onActivate;
+            std::function<void()> onCreate, onPrepare, onActivate, onCapture;
             NetworkModeServiceKind failPrepare{NetworkModeServiceKind::Count};
             NetworkModeServiceKind failActivate{NetworkModeServiceKind::Count};
         };
@@ -87,6 +87,12 @@ namespace Horo::Network {
                 if (calls_->failActivate == request_.service)
                     return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeUnavailable, "Injected activate failure."));
                 return Result<void>::Success();
+            }
+
+            Result<NetworkAuthoredSceneProjection> CaptureAuthoredScene() const override {
+                if (calls_->onCapture)
+                    calls_->onCapture();
+                return INetworkModeService::CaptureAuthoredScene();
             }
 
             Result<void> RunPhase(const Runtime::RuntimePhase phase) override {
@@ -203,6 +209,59 @@ namespace Horo::Network {
             CHECK(calls->stopped.size() == calls->created.size());
             RequireError(host.Role(world[0].kind, world[0].scene), NetworkErrors::NetworkModeUnavailable);
         }
+    }
+
+    TEST_CASE("Shutdown during dedicated startup retires each service after its callback returns", "[unit][network][mode][headless]") {
+        const std::array worlds{World(NetworkModeWorldKind::AuthorityServer, 1)};
+        const auto calls = std::make_shared<Calls>();
+        auto host = Compose(Fixture(NetworkProjectRole::DedicatedServer).Plan(worlds).Value(), Factories(calls), calls).Value();
+        const auto stop = [&] {
+            host.Shutdown();
+            CHECK(calls->stopped.empty());
+            CHECK_FALSE(host.Active());
+            CHECK_FALSE(host.ServicesStarted());
+        };
+        SECTION("factory") {
+            calls->onCreate = stop;
+        }
+        SECTION("prepare") {
+            calls->onPrepare = stop;
+        }
+        SECTION("activate") {
+            calls->onActivate = stop;
+        }
+        SECTION("capture") {
+            calls->onCapture = stop;
+        }
+        RequireError(host.Start(), NetworkErrors::NetworkModeShuttingDown);
+        CHECK_FALSE(host.ServicesStarted());
+        CHECK_FALSE(host.Active());
+        CHECK(calls->created.size() == (calls->onCreate ? 1U : 5U));
+        CHECK(calls->prepared.size() == (calls->onCreate ? 0U : calls->onPrepare ? 1U : 5U));
+        CHECK(calls->activated.size() == (calls->onCapture ? 5U : calls->onActivate ? 1U : 0U));
+        host.Shutdown();
+        RequireError(host.Start(), NetworkErrors::NetworkModeShuttingDown);
+        REQUIRE(calls->stopped.size() == calls->created.size());
+        for (std::size_t i = 0; i < calls->created.size(); ++i)
+            CHECK(calls->stopped[i].service == calls->created[calls->created.size() - i - 1].service);
+    }
+
+    TEST_CASE("Dedicated startup rejects a nested start without disturbing the outer transaction", "[unit][network][mode][headless]") {
+        const std::array worlds{World(NetworkModeWorldKind::AuthorityServer, 1)};
+        const auto calls = std::make_shared<Calls>();
+        auto host = Compose(Fixture(NetworkProjectRole::DedicatedServer).Plan(worlds).Value(), Factories(calls), calls).Value();
+        bool attempted = false;
+        calls->onCreate = [&] {
+            if (!attempted) {
+                attempted = true;
+                RequireError(host.Start(), NetworkErrors::NetworkModeInvalid);
+            }
+        };
+        REQUIRE(host.Start().HasValue());
+        REQUIRE(attempted);
+        CHECK(host.ServicesStarted());
+        CHECK(calls->created.size() == 5);
+        CHECK(calls->stopped.empty());
     }
 
     TEST_CASE("Mode startup fails atomically and reverses every constructed participant", "[unit][network][mode][failure]") {

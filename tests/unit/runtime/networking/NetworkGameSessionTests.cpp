@@ -209,4 +209,65 @@ namespace Horo::Network {
         CHECK_FALSE(game->Join(Server, first, Session(7), 22).player);
         CHECK(weak.expired());
     }
+
+    TEST_CASE_METHOD(GameFixture, "Draining closes admission before the last synchronized player leaves", "[network][game]") {
+        const auto player = Play();
+        const auto jobs = game->AdmitPlay(player, lease, 23);
+        REQUIRE(jobs);
+        CHECK_FALSE(game->BeginDrain(22, 30));
+        CHECK_FALSE(game->BeginDrain(23, 22));
+        REQUIRE(game->BeginDrain(23, 30));
+        CHECK(game->BeginDrain(24, 30));
+        CHECK_FALSE(game->BeginDrain(24, 31));
+        policy->callback = [] {
+            FAIL("Admission policy must not run while draining");
+        };
+        CHECK_FALSE(game->Join(Server, first, Session(7), 24).player);
+        CHECK_FALSE(game->Join(Server, first, Session(7), 24, player.ticket).player);
+        CHECK(game->AdmitPlay(player, lease, 29));
+        CHECK_FALSE(jobs->IsCancellationRequested());
+        REQUIRE(game->Disconnect(player, 29));
+        CHECK(jobs->IsCancellationRequested());
+        CHECK(game->Terminal() == NetworkGameEnd::Drained);
+        REQUIRE(game->Drain());
+        CHECK(game->Drain()->forced == 0);
+        CHECK(game->Drain()->deadline == 30);
+    }
+
+    TEST_CASE_METHOD(GameFixture, "Drain deadline cancels remaining work even without an intervening idle tick", "[network][game]") {
+        const auto player = Play();
+        const auto jobs = game->AdmitPlay(player, lease, 23);
+        REQUIRE(jobs);
+        REQUIRE(game->BeginDrain(23, 24));
+        CHECK_FALSE(game->AdmitPlay(player, lease, 24));
+        CHECK(jobs->IsCancellationRequested());
+        game->Stop();
+        CHECK(game->Terminal() == NetworkGameEnd::DrainExpired);
+        REQUIRE(game->Drain());
+        CHECK(game->Drain()->forced == 1);
+    }
+
+    TEST_CASE_METHOD(GameFixture, "Draining drops incomplete streams and observes world retirement first", "[network][game]") {
+        SECTION("waiting for receipt") {
+            const auto player = Join();
+            REQUIRE(game->StageInitial(player, lease, stamp, 22));
+            REQUIRE(game->BeginDrain(22, 22));
+            CHECK_FALSE(game->ConfirmInitial(player, lease, stamp, 22));
+            CHECK(game->Terminal() == NetworkGameEnd::Drained);
+        }
+        SECTION("world revoked") {
+            Play();
+            REQUIRE(game->BeginDrain(23, 24));
+            world.BeginShutdown();
+            CHECK_FALSE(game->Advance(24));
+            CHECK(game->Terminal() == NetworkGameEnd::WorldRetired);
+        }
+        SECTION("callback cannot change admission") {
+            policy->callback = [&] {
+                CHECK_FALSE(game->BeginDrain(22, 23));
+            };
+            Join();
+            CHECK_FALSE(game->Drain());
+        }
+    }
 }  // namespace Horo::Network

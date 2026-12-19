@@ -39,7 +39,15 @@ namespace Horo::Network {
     /** @brief First terminal cause retained after all game-owned child work has been cancelled. */
     enum class NetworkGameEnd : std::uint8_t {
         Stopped,
-        WorldRetired
+        WorldRetired,
+        Drained,
+        DrainExpired
+    };
+
+    /** @brief Fixed owner evidence. Forced counts synchronized slots still held when the deadline elapsed. */
+    struct NetworkGameDrain final {
+        std::uint64_t deadline{};
+        std::size_t forced{};
     };
 
     /** @brief One non-seamless game generation. Peer and replication owners remain external. */
@@ -110,6 +118,20 @@ namespace Horo::Network {
          * @return False after retirement or on an invalid clock, thread or callback.
          */
         [[nodiscard]] bool Advance(std::uint64_t now);
+        /** @brief Close joins and reconnects before retiring incomplete streams. The deadline cannot move.
+         * @param now Current positive admission tick.
+         * @param deadline Absolute last tick, at or after now. Remaining play is cancelled at this tick.
+         * @return True when started or repeated with the same deadline while still active.
+         */
+        [[nodiscard]] bool BeginDrain(std::uint64_t now, std::uint64_t deadline) noexcept;
+
+        /** @brief Read owner evidence, retained through termination.
+         * @return Deadline and forced slot count if draining started on this owner.
+         */
+        [[nodiscard]] std::optional<NetworkGameDrain> Drain() const noexcept {
+            return std::this_thread::get_id() == owner_ ? drain_ : std::nullopt;
+        }
+
         /** @brief End all game-owned work on the owner thread. Repeated stops preserve the first reason. */
         void Stop() noexcept;
 
@@ -144,6 +166,8 @@ namespace Horo::Network {
         void Reap() noexcept;
         /** @brief Cancel a departing player's work and apply grace only to a synchronized slot. */
         void Retire(Player &player) noexcept;
+        /** @brief Complete at an owner safe point, outside any traversal of the slot array. */
+        void CheckDrain() noexcept;
         /** @brief Latch one terminal reason before releasing children. */
         void Finish(NetworkGameEnd reason) noexcept;
 
@@ -155,6 +179,7 @@ namespace Horo::Network {
         std::vector<std::optional<Player>> players_;
         std::uint64_t now_{};
         std::optional<NetworkGameEnd> terminal_;
+        std::optional<NetworkGameDrain> drain_;
         bool admitting_{};
     };
 }  // namespace Horo::Network
