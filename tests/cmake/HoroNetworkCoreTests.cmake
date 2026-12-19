@@ -38,6 +38,7 @@ add_test(NAME HoroReplicationDeclarationPublicHeaderConsumer COMMAND HoroReplica
 set_tests_properties(HoroReplicationDeclarationPublicHeaderConsumer PROPERTIES LABELS "unit;network;headless;public_headers")
 add_executable(HoroNetworkTransportNullTests
         support/AllocationProbe.cpp
+        unit/runtime/networking/NetworkTraceTests.cpp
         unit/runtime/networking/DeterministicTransportTests.cpp
         unit/runtime/networking/DeterministicTransportQualificationTests.cpp
 )

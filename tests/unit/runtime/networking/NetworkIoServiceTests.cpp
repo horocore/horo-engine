@@ -102,6 +102,24 @@ namespace Horo::Network {
             std::vector<Consumed> records;
         };
 
+        struct TracedConsumer final : INetworkIoCompletionConsumer {
+            NetworkTraceContext job;
+            std::size_t ordinary{};
+            std::size_t traced{};
+            ConnectionHandle connection{};
+
+            void Consume(NetworkIoCompletion completion) noexcept override {
+                ++ordinary;
+                connection = completion.Connection();
+            }
+
+            void ConsumeTraced(NetworkIoCompletion completion, const NetworkTraceContext &context) noexcept override {
+                ++traced;
+                connection = completion.Connection();
+                job = context;
+            }
+        };
+
         struct ServiceFixture final {
             std::unique_ptr<NetworkIoService> service;
             ScriptedPollSource *source;
@@ -116,6 +134,80 @@ namespace Horo::Network {
             return {std::move(created).Value(), sourcePointer};
         }
     }  // namespace
+
+    TEST_CASE("An I/O worker hands tick and connection lineage to the owner and queued jobs", "[unit][network][io][trace]") {
+        auto fixture = MakeService(ScriptedPollSource::Script::Success, {2, 2, 2, true});
+        auto &service = *fixture.service;
+        bool polled{};
+        std::jthread producer([&] {
+            polled = service.PollBackendAtTick(43, 2).HasValue();
+        });
+        producer.join();
+        REQUIRE(polled);
+        TracedConsumer consumer;
+        REQUIRE(service.DrainOwnerThread(consumer, 1).Value() == 1);
+        REQUIRE(consumer.traced == 1);
+        REQUIRE(consumer.connection == Connection());
+        std::jthread worker([context = consumer.job] {
+            NetworkTraceScope decode{context, NetworkTraceStage::Decode};
+            (void)decode.Finish(Telemetry::SpanStatus::Succeeded);
+        });
+        worker.join();
+        // Reusing queue slot zero must not overwrite the second record's correlation.
+        REQUIRE(service.PollBackendAtTick(44, 1).HasValue());
+        REQUIRE(service.DrainOwnerThread(consumer, 2).Value() == 2);
+        REQUIRE(consumer.traced == 3);
+        CHECK(consumer.ordinary == 0);
+        std::array<NetworkTraceRecord, 5> rows{};
+        REQUIRE(service.DrainTrace(rows).copied == 4);
+        CHECK(rows[0].stage == NetworkTraceStage::OwnerDispatch);
+        CHECK(rows[0].connection == Connection());
+        CHECK(rows[0].tick == 43);
+        CHECK(rows[0].offset.count() >= 0);
+        CHECK(rows[1].offset >= rows[0].offset + rows[0].duration);
+        CHECK(rows[1].stage == NetworkTraceStage::Decode);
+        CHECK(rows[1].connection == rows[0].connection);
+        CHECK(rows[1].tick == 43);
+        CHECK(rows[1].parent == rows[0].operation);
+        CHECK(rows[1].correlation == rows[0].correlation);
+        CHECK(rows[2].correlation != rows[0].correlation);
+        CHECK(rows[2].connection == Connection(2));
+        CHECK(rows[2].tick == 43);
+        CHECK(rows[3].tick == 44);
+        CHECK(rows[3].connection == Connection());
+        CHECK(consumer.job.Active());
+        service.Shutdown();
+        CHECK_FALSE(consumer.job.Active());
+        CHECK(service.DrainTrace(rows).copied == 0);
+    }
+
+    TEST_CASE("Tracing cannot suppress or duplicate ordinary I/O delivery", "[unit][network][io][trace]") {
+        bool enabled = true;
+        bool untimed{};
+        CancellationSource stop;
+        SECTION("disabled by default") {
+            enabled = false;
+        }
+        SECTION("no tick attribution requested") {
+            untimed = true;
+        }
+        SECTION("cancelled after enqueue") {}
+        auto fixture = MakeService(ScriptedPollSource::Script::Success, {1, 1, 1, enabled});
+        auto &service = *fixture.service;
+        if (untimed)
+            REQUIRE(service.PollBackend(1).HasValue());
+        else
+            REQUIRE(service.PollBackendAtTick(13, 1, stop.Token()).HasValue());
+        if (enabled && !untimed)
+            stop.RequestCancellation();
+        TracedConsumer consumer;
+        REQUIRE(service.DrainOwnerThread(consumer, 1).Value() == 1);
+        CHECK(consumer.traced == 0);
+        CHECK(consumer.ordinary == 1);
+        CHECK(consumer.connection == Connection());
+        std::array<NetworkTraceRecord, 1> rows{};
+        CHECK(service.DrainTrace(rows).copied == 0);
+    }
 
     TEST_CASE("Network I/O service publishes immutable FIFO records only through owner drain", "[unit][network][io]") {
         auto fixture = MakeService(ScriptedPollSource::Script::Success);

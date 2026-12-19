@@ -1638,6 +1638,14 @@ cover this [opt-in adapter](../runtime/network-input-history.md#canonical-predic
 Hosts supply immutable global coordinates at a committed cut. The opt-in provider
 has no renderer dependencies. The mode header consumer and runtime tests cover it.
 
+## NET-010.4 Network trace boundary
+
+`HoroEngine::NetworkApi` owns `Horo/Network/NetworkTrace.h`. Its optional
+I/O integration uses only Foundation timing and operation identities.
+Rebuild consumers of the service limits and callback interface together.
+Tracing is disabled by default. The API tests and standalone header
+consumer exercise this boundary.
+
 ## NET-005.8 Prediction diagnostics boundary
 
 `HoroEngine::NetworkInputHistory` owns `Horo/Network/NetworkPredictionDiagnostics.h`.

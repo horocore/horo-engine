@@ -1252,6 +1252,47 @@ The new observer parameters on existing network factories default to null;
 existing callers keep their behavior and need no migration. Hosts opting in
 must enforce the documented owner and shutdown order.
 
+### Optional network work tracing
+
+Enable `NetworkIoServiceLimits::traceEnabled` at service construction and
+use `PollBackendAtTick` with the positive network tick. The default remains
+off. Rebuild consumers of the limits and completion consumer interface
+together. Existing consumers keep their ordinary callback through the
+default `ConsumeTraced` implementation. A zero tick or a cancelled job uses
+ordinary delivery. Tracing cannot make a rejected completion admissible.
+
+The producer assigns a process-local correlation at successful FIFO admission
+and stores a context beside the completion. Owner dispatch records the
+elapsed queue time as its offset and the callback cost as its duration.
+The connection generation and tick always refer to the original admission.
+Copy the context into jobs to time later session, capture, encode, schedule,
+decode, apply, replay and Gameplay work. These additional scopes are explicit
+host instrumentation. Independent pipelines can use a session-owned
+`NetworkTrace` and start a root with `Begin`.
+
+```cpp
+NetworkTraceScope decode{context, NetworkTraceStage::Decode};
+auto result = DecodeRecord();
+if (result.HasValue())
+    QueueApply(result.Value(), decode.Context());
+(void)decode.Finish(result.HasValue() ? Telemetry::SpanStatus::Succeeded
+                                      : Telemetry::SpanStatus::Failed);
+```
+
+Nested work uses Foundation operation IDs and the parent's numeric ID.
+Children may finish first. No ambient logging fields, packet bytes, names,
+addresses or application objects are recorded. The local connection handle
+is for in-process correlation. Keep these records out of diagnostic exports.
+The root token propagates cancellation. Unfinished scopes cancel on destruction.
+Closing the owner fences later publication. Job contexts hold only weak
+trace ownership and cannot keep the service alive.
+
+Drain into caller storage with `DrainTrace` or `NetworkTrace::Drain`.
+The fixed FIFO retains up to 256 terminal stages. Producers drop new evidence
+on contention or overflow. A drain reports saturating drops since the last
+drain and preserves unread rows. Drain once after shutdown for final evidence.
+Disabled services allocate no side queue and never sample a profiling clock.
+
 ### Full updates after confirmed initial state
 
 Hosts using world binding may opt in to `NetworkStateUpdatePolicy` and supply
