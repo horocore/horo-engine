@@ -30,7 +30,7 @@
         {"type": "table", "title": "Interest", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Interest", "—", "Recipient 15 · 23:56:9 · Spatial match"]], "searchable": true}
       ] },
       { "title": "Divergence", "blocks": [
-        {"type": "table", "title": "Divergence", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Divergence", "—", "23:56:9 · Physics · Acknowledged sequences 1–3 · Correction (millionths) 2500"]], "searchable": true}
+        {"type": "table", "title": "Divergence", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Divergence", "—", "Recipient 15 · 23:56:9 · Physics · Acknowledged sequences 1–3 · Correction (millionths) 2500"]], "searchable": true}
       ] },
       { "title": "Budget", "blocks": [
         {"type": "table", "title": "Budget", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Budget", "—", "Recipient 15 · 23:56:9 · Byte limit"]], "searchable": true}

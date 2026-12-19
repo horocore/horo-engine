@@ -1537,7 +1537,11 @@ estimate. A measured age of zero remains a valid observation.
 Divergence shows the localized state category, accepted input range, schema,
 field, ownership revision and absolute correction in millionths without retaining
 input values or exposing state hashes. A search can match the epoch, slot and
-generation together. A peer identifier is independent of the transport handle.
+generation together. The accepted autonomous grant supplies the recipient
+peer for filtering and inspection. Missing attribution stays unavailable.
+Conflicting known peer identities for one input stream are rejected against
+the retained history and the pinned first mismatch. Rebuild consumers of
+`NetworkPredictionDivergence` and debugger snapshots together.
 
 `NetworkDebuggerService` in the dedicated `NetworkDebuggerApplication` target
 exposes narrow immutable query and typed capture-command capabilities. Only owner

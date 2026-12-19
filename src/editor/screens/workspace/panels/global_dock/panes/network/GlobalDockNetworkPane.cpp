@@ -103,9 +103,17 @@ namespace Horo::Editor {
         constexpr std::array PredictionCategories{"unavailable",        "category.gameplay",  "category.scene", "category.physics",
                                                   "category.character", "category.animation", "category.clock", "category.random_stream"};
 
-        /** @brief Searchable object, receipt interval and measured absolute error. */
+        /** @brief A missing grant cannot identify a client from its transport connection. */
+        std::string RecipientLabel(Network::NetworkPeerId recipient, const EditorGuiContext &context) {
+            return recipient.IsValid() ? std::to_string(recipient.Value())
+                                       : GlobalDockNetworkPane::kTextScope.Text(context.localization, "unavailable");
+        }
+
+        /** @brief Searchable recipient, object, receipt interval and measured absolute error. */
         std::string DescribeRecord(const Network::NetworkPredictionDivergence &record, const EditorGuiContext &context) {
-            return std::format("{} · {} · {} {}–{} · {} {}", Occurrence(record.object),
+            return std::format("{} {} · {} · {} · {} {}–{} · {} {}",
+                               GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.recipient"),
+                               RecipientLabel(record.recipient, context), Occurrence(record.object),
                                EnumLabel(record.comparison.category, PredictionCategories, context),
                                GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.ack"), record.firstSequence,
                                record.lastSequence, GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.correction"),
@@ -302,6 +310,58 @@ namespace Horo::Editor {
             }
             ImGui::EndDisabled();
             ImGui::PopID();
+        }
+
+        /** @brief Render timing, interest and scheduling evidence using the selected record's own attribution. */
+        template <typename T> void DrawSimulationFields(const T &r, const EditorGuiContext &context, const auto &text, const auto &field) {
+            if constexpr (std::is_same_v<T, Network::NetworkPredictionRecord>) {
+                field("field.local_tick", r.localTick);
+                if (r.hasMapping && !r.stale)
+                    field("field.server_tick", r.serverTick);
+                if (r.hasMapping)
+                    field("field.sample_age", r.sampleAgeTicks);
+                field("field.mapping", text(!r.hasMapping ? "unavailable" : r.stale ? "timing.stale" : "timing.measured"));
+            } else if constexpr (std::is_same_v<T, Network::NetworkInterestRecord>) {
+                field("field.considered", r.considered);
+                field("field.relevant", r.relevant);
+                if (r.outcome == Network::NetworkInterestOutcome::Aggregate) {
+                    field("field.deferred", r.deferred);
+                } else {
+                    field("field.session", r.session.Value());
+                    field("field.recipient", r.recipient.Value());
+                    field("field.object", Occurrence(r.object));
+                    field("field.server_tick", r.tick);
+                    field("interest", InterestReason(r.outcome, context));
+                }
+            } else if constexpr (std::is_same_v<T, Network::NetworkPredictionDivergence> ||
+                                 std::is_same_v<T, Network::NetworkScheduleRecord>) {
+                field("field.session", r.session.Value());
+                field("field.object", Occurrence(r.object));
+                if constexpr (std::is_same_v<T, Network::NetworkPredictionDivergence>) {
+                    field("field.recipient", RecipientLabel(r.recipient, context));
+                    field("field.category", EnumLabel(r.comparison.category, PredictionCategories, context));
+                    field("field.server_tick", r.comparison.tick);
+                    field("field.ownership", r.ownership.Value());
+                    field("field.schema", std::format("{}:{}.{}:{}", r.schema.Value(), r.schemaVersion.major, r.schemaVersion.minor,
+                                                      r.comparison.field.Value()));
+                    field("field.stream", r.inputStream);
+                    field("field.ack", std::format("{}–{}", r.firstSequence, r.lastSequence));
+                    field("field.correction", r.comparison.correctionMicrounits);
+                    if (r.latestMissingTick)
+                        field("field.missing", r.latestMissingTick);
+                } else {
+                    field("field.recipient", r.recipient.Value());
+                    field("field.server_tick", r.tick);
+                    field("field.bytes", r.bytes);
+                    field("field.age", r.age);
+                    field("field.priority", r.priority);
+                    field("field.relevance", r.relevance);
+                    field("field.decision", BudgetReason(r.reason, context));
+                }
+            } else {
+                field("field.sequence", r.sequence);
+                field("field.amount", r.amount);
+            }
         }
     }  // namespace
 
@@ -750,6 +810,17 @@ namespace Horo::Editor {
         return rowsUsed_ != 0;
     }
 
+    /** @brief Resolve only the selected RPC occurrence and revalidate the source at activation. */
+    void GlobalDockNetworkPane::DrawRpcSource(const EditorGuiContext &context, const Network::NetworkRpcEvent &r) const {
+        auto *navigation = endpoints_.empty() ? nullptr : endpoints_[endpointIndex_].rpcNavigation;
+        const Application::NetworkRpcSelection target{selection_->source, selection_->revision, selection_->ordinal, r};
+        if (navigation && target.Matches(projection_) &&
+            Ui::TextLink("NetworkRpcSource", kTextScope.Text(context.localization, "call.source").c_str(), context.theme.fonts.sansCompact,
+                         Theme::TextPx::Label()) &&
+            target.Matches(query_->Query()))
+            (void)navigation->Reveal(target);
+    }
+
     /** @brief Shows named typed fields from the selected immutable record, never a mutable runtime owner. */
     void GlobalDockNetworkPane::DrawDetails(const float width, const EditorGuiContext &context) {
         if (!selection_)
@@ -786,13 +857,7 @@ namespace Horo::Editor {
             } else if constexpr (std::is_same_v<T, Network::NetworkObjectRecord>) {
                 DrawObjectDetails(width, context, r);
             } else if constexpr (std::is_same_v<T, Network::NetworkRpcEvent>) {
-                auto *navigation = endpoints_.empty() ? nullptr : endpoints_[endpointIndex_].rpcNavigation;
-                const Application::NetworkRpcSelection target{selection_->source, selection_->revision, selection_->ordinal, r};
-                if (navigation && target.Matches(projection_) &&
-                    Ui::TextLink("NetworkRpcSource", text("call.source").c_str(), context.theme.fonts.sansCompact,
-                                 Theme::TextPx::Label()) &&
-                    target.Matches(query_->Query()))
-                    (void)navigation->Reveal(target);
+                DrawRpcSource(context, r);
                 field("field.session", r.peerSessionGeneration);
                 field("field.sender", r.sender.Value());
                 field("field.destination", RpcDestination(r, context));
@@ -809,52 +874,8 @@ namespace Horo::Editor {
                 field("field.succeeded", r.succeeded);
                 field("field.failed", r.failed);
                 field("field.cancelled", r.cancelled);
-            } else if constexpr (std::is_same_v<T, Network::NetworkPredictionRecord>) {
-                field("field.local_tick", r.localTick);
-                if (r.hasMapping && !r.stale)
-                    field("field.server_tick", r.serverTick);
-                if (r.hasMapping)
-                    field("field.sample_age", r.sampleAgeTicks);
-                field("field.mapping", text(!r.hasMapping ? "unavailable" : r.stale ? "timing.stale" : "timing.measured"));
-            } else if constexpr (std::is_same_v<T, Network::NetworkInterestRecord>) {
-                field("field.considered", r.considered);
-                field("field.relevant", r.relevant);
-                if (r.outcome == Network::NetworkInterestOutcome::Aggregate) {
-                    field("field.deferred", r.deferred);
-                } else {
-                    field("field.session", r.session.Value());
-                    field("field.recipient", r.recipient.Value());
-                    field("field.object", Occurrence(r.object));
-                    field("field.server_tick", r.tick);
-                    field("interest", InterestReason(r.outcome, context));
-                }
-            } else if constexpr (std::is_same_v<T, Network::NetworkPredictionDivergence> ||
-                                 std::is_same_v<T, Network::NetworkScheduleRecord>) {
-                field("field.session", r.session.Value());
-                field("field.object", Occurrence(r.object));
-                if constexpr (std::is_same_v<T, Network::NetworkPredictionDivergence>) {
-                    field("field.category", EnumLabel(r.comparison.category, PredictionCategories, context));
-                    field("field.server_tick", r.comparison.tick);
-                    field("field.ownership", r.ownership.Value());
-                    field("field.schema", std::format("{}:{}.{}:{}", r.schema.Value(), r.schemaVersion.major, r.schemaVersion.minor,
-                                                      r.comparison.field.Value()));
-                    field("field.stream", r.inputStream);
-                    field("field.ack", std::format("{}–{}", r.firstSequence, r.lastSequence));
-                    field("field.correction", r.comparison.correctionMicrounits);
-                    if (r.latestMissingTick)
-                        field("field.missing", r.latestMissingTick);
-                } else {
-                    field("field.recipient", r.recipient.Value());
-                    field("field.server_tick", r.tick);
-                    field("field.bytes", r.bytes);
-                    field("field.age", r.age);
-                    field("field.priority", r.priority);
-                    field("field.relevance", r.relevance);
-                    field("field.decision", BudgetReason(r.reason, context));
-                }
             } else {
-                field("field.sequence", r.sequence);
-                field("field.amount", r.amount);
+                DrawSimulationFields(r, context, text, field);
             }
         }, selection_->record);
         ImGui::Spacing();

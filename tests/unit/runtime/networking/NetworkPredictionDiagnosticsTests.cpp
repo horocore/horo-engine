@@ -113,6 +113,8 @@ namespace Horo::Network {
         REQUIRE(record.object == InputGrant(true).binding.object);
         REQUIRE(record.schema == Id<ReplicationSchemaId>(15));
         REQUIRE(record.ownership == Id<ReplicationRoleRevision>(5));
+        CHECK(record.recipient == Id<NetworkPeerId>(3));
+        CHECK(record.recipient != InputGrant(true).remote);
         REQUIRE(record.firstSequence == 1);
         REQUIRE(record.lastSequence == 3);
         REQUIRE(record.latestMissingTick == 41);
@@ -249,6 +251,39 @@ namespace Horo::Network {
         REQUIRE(producer.Observe(link.local, 0, ack, original));
         REQUIRE(debugger.Publish(Source, 4));
         REQUIRE(debugger.Snapshot().capture.records.front().sequence == 3);
+    }
+
+    TEST_CASE("A prediction stream retains its autonomous recipient across eviction", "[network][debugger][prediction]") {
+        NetworkDebugger debugger;
+        REQUIRE(debugger.Begin(Source, true));
+        const auto initial = Scenario(true).divergence.records.front();
+        REQUIRE(debugger.Observe(Source, initial));
+        auto other = initial;
+        other.recipient = {};
+        CHECK_FALSE(debugger.Observe(Source, other));
+        other.comparison.field = FieldId::Create(24).Value();
+        other.recipient = Id<NetworkPeerId>(13);
+        CHECK_FALSE(debugger.Observe(Source, other));
+
+        auto replacement = other;
+        replacement.ownership = Id<ReplicationRoleRevision>(6);
+        for (std::uint32_t field = 1; field <= 32; ++field) {
+            replacement.comparison.field = FieldId::Create(field).Value();
+            REQUIRE(debugger.Observe(Source, replacement));
+        }
+        auto conflicting = replacement;
+        conflicting.comparison.field = FieldId::Create(33).Value();
+        conflicting.recipient = initial.recipient;
+        CHECK_FALSE(debugger.Observe(Source, conflicting));
+
+        // Only the pinned first mismatch still identifies the original recipient.
+        CHECK_FALSE(debugger.Observe(Source, other));
+        REQUIRE(debugger.Observe(Source, initial));
+        REQUIRE(debugger.Publish(Source, 1));
+        const auto saved = debugger.Snapshot();
+        CHECK(saved.firstDivergence == initial);
+        CHECK(saved.divergence.dropped == 2);
+        CHECK(saved.capture.size == 34);
     }
 
     TEST_CASE("A retained receipt has one retired interval and gap across all compared fields", "[network][debugger][prediction]") {
@@ -480,6 +515,7 @@ namespace Horo::Network {
         CHECK(saved.firstDivergence->comparison == first);
         CHECK(saved.firstDivergence->firstSequence == 1);
         CHECK(saved.firstDivergence->lastSequence == 1);
+        CHECK(saved.firstDivergence->recipient == Id<NetworkPeerId>(3));
         REQUIRE(saved.divergence.records.front().comparison.tick == 309);
         REQUIRE(saved.divergence.records.back().comparison.correctionMicrounits == 1500);
         REQUIRE(saved.capture.records.front().amount == 41);

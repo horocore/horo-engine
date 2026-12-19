@@ -14,6 +14,7 @@ namespace Horo::Network {
             return false;
         return debugger_.Observe(source_, NetworkPredictionDivergence{comparison, role.session, role.object, role.revision, role.schema,
                                                                       role.schemaVersion, grant_.stream.Value(), previousSequence + 1,
-                                                                      receipt.sequence, receipt.latestMissingTick});
+                                                                      receipt.sequence, receipt.latestMissingTick,
+                                                                      role.localPeer.value_or(NetworkPeerId{})});
     }
 }  // namespace Horo::Network

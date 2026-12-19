@@ -89,6 +89,7 @@ namespace Horo::Editor {
         };
 
         void RefreshObjectSelection(const Network::NetworkDebuggerSnapshot &next);
+        void DrawRpcSource(const EditorGuiContext &context, const Network::NetworkRpcEvent &r) const;
         void DrawObjectDetails(float width, const EditorGuiContext &context, const Network::NetworkObjectRecord &record) const;
         void DrawPageControls(float width, const EditorGuiContext &context);
         void DrawOverview(float width, const EditorGuiContext &context) const;

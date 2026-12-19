@@ -301,11 +301,14 @@ TEST_CASE("Budget and divergence views follow exact source and locale", "[unit][
     CHECK(harness.visibleText.find("Oynanış") != std::string::npos);
     harness.SelectLastRow(pane);
     CHECK(harness.visibleText.find("Durum kategorisi: Oynanış") != std::string::npos);
+    const auto unavailable = harness.localization.Get("editor", "workspace.global_dock.network.unavailable");
+    CHECK(harness.visibleText.find("Alıcı: " + unavailable) != std::string::npos);
     CHECK(harness.visibleText.find("sha256:") == std::string::npos);
     const auto &published = pane.Projection().snapshot;
     REQUIRE(published.firstDivergence);
     auto later = *published.firstDivergence;
     later.comparison.correctionMicrounits = 16;
+    later.recipient = NetworkPeerId::Create(98416).Value();
     for (std::size_t index = 0; index < published.divergence.records.size(); ++index) {
         ++later.comparison.tick;
         ++later.lastSequence;
@@ -316,9 +319,20 @@ TEST_CASE("Budget and divergence views follow exact source and locale", "[unit][
     harness.Draw(pane);
     REQUIRE(pane.Projection().snapshot.divergence.dropped == 1);
     CHECK(harness.visibleText.find("İlk sapma") != std::string::npos);
+    CHECK(harness.visibleText.find("Alıcı 98416") != std::string::npos);
     CHECK(harness.visibleText.find("73569") != std::string::npos);
     harness.Draw(pane, 180);
     REQUIRE(harness.Toolbar()->ScrollMax.x > 0);
+    harness.Draw(pane);
+    auto *root = ImGui::FindWindowByName("Network test");
+    REQUIRE(root);
+    ImGui::ActivateItemByID(root->GetID("##NetworkSearch"));
+    harness.Draw(pane);
+    ImGui::GetIO().AddInputCharactersUTF8("98416");
+    harness.Draw(pane);
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Alıcı 98416") != std::string::npos);
+    CHECK(harness.visibleText.find("İlk sapma") == std::string::npos);
     producer.Detach();
     REQUIRE(service.Begin(18, 7, true));
     REQUIRE(service.Publish(producer.Source()));

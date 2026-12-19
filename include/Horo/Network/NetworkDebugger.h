@@ -146,6 +146,7 @@ namespace Horo::Network {
         std::uint64_t inputStream{};
         std::uint64_t firstSequence{}, lastSequence{}; /**< Inclusive newly retired range, at most one input window. */
         std::uint64_t latestMissingTick{};             /**< Most recent neutral server decision, zero if none. */
+        NetworkPeerId recipient{};                     /**< Autonomous client from the accepted grant, invalid when unavailable. */
 
         bool operator==(const NetworkPredictionDivergence &) const noexcept = default;
     };

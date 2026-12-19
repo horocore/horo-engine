@@ -37,10 +37,24 @@ namespace Horo::Network {
                    (earlier.latestMissingTick == later.latestMissingTick || later.latestMissingTick > earlier.comparison.tick);
         }
 
+        /** @brief A diagnostic mismatch requires a known field, category and two distinct measured digests. */
+        bool MeasuredMismatch(const NetworkPredictionComparison &state) noexcept {
+            return state.field.IsValid() && state.category != NetworkPredictionCategory::Unavailable &&
+                   state.category < NetworkPredictionCategory::Count && state.predicted != Sha256Digest{} &&
+                   state.authoritative != Sha256Digest{} && state.predicted != state.authoritative;
+        }
+
+        /** @brief An unlabelled observation cannot establish or override a stream's recipient. */
+        bool CompatibleRecipient(const NetworkPredictionDivergence &retained, const NetworkPredictionDivergence &candidate) noexcept {
+            return !retained.recipient.IsValid() || !candidate.recipient.IsValid() || retained.recipient == candidate.recipient;
+        }
+
         /** @brief Check in simulation order even when comparisons are reported late. */
         bool CompatibleObservation(const NetworkPredictionDivergence &retained, const NetworkPredictionDivergence &candidate) noexcept {
             if (InputStreamIdentity(retained) != InputStreamIdentity(candidate))
                 return true;
+            if (!CompatibleRecipient(retained, candidate))
+                return false;
             if (retained.comparison.tick < candidate.comparison.tick)
                 return CompatibleReceipts(retained, candidate);
             if (candidate.comparison.tick < retained.comparison.tick)
@@ -49,6 +63,18 @@ namespace Horo::Network {
                 retained.comparison.field != candidate.comparison.field || retained.comparison.category != candidate.comparison.category;
             return distinct && retained.firstSequence == candidate.firstSequence && retained.lastSequence == candidate.lastSequence &&
                    retained.latestMissingTick == candidate.latestMissingTick;
+        }
+
+        /** @brief The first mismatch pins ownership without extending the rolling duplicate window. */
+        bool CompatibleHistory(const NetworkDebuggerSnapshot &snapshot, const NetworkPredictionDivergence &record) noexcept {
+            const auto &first = snapshot.firstDivergence;
+            if (first && InputStreamIdentity(*first) == InputStreamIdentity(record) && !CompatibleRecipient(*first, record))
+                return false;
+            const auto &history = snapshot.divergence;
+            for (std::size_t i = 0; i < history.size; ++i)
+                if (!CompatibleObservation(history.records[i], record))
+                    return false;
+            return true;
         }
 
         /** @brief Retains a finite prefix; excess incoming records never grow storage. */
@@ -305,19 +331,13 @@ namespace Horo::Network {
             !record.schema.IsValid() || !record.schemaVersion.IsValid() || !record.inputStream)
             return false;
         const auto &state = record.comparison;
-        if (!state.field.IsValid() || state.category == NetworkPredictionCategory::Unavailable ||
-            state.category >= NetworkPredictionCategory::Count || state.predicted == Sha256Digest{} ||
-            state.authoritative == Sha256Digest{} || state.predicted == state.authoritative)
+        if (!MeasuredMismatch(state))
             return false;
-        if (!ValidInterval(record))
+        if (!ValidInterval(record) || !CompatibleHistory(current_, record))
             return false;
-        auto &history = current_.divergence;
-        for (std::size_t i = 0; i < history.size; ++i)
-            if (!CompatibleObservation(history.records[i], record))
-                return false;
         if (!current_.firstDivergence)
             current_.firstDivergence = record;
-        Recent(history, record);
+        Recent(current_.divergence, record);
         Capture(NetworkCaptureKind::Prediction, {}, state.tick);
         return true;
     }
