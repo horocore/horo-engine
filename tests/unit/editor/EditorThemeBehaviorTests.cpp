@@ -131,6 +131,28 @@ TEST_CASE("Visual accessibility stays active across theme reload and restores bo
     CHECK(style.Colors[ImGuiCol_Text].x == 170.0F / 255.0F);
 }
 
+TEST_CASE("High contrast overrides invisible links and plots only while enabled", "[unit][editor][gui][theme]") {
+    using namespace Horo::Editor;
+    Tests::HeadlessEditorGuiFixture imgui;
+    const Horo::Tests::OwnedTestDirectory directory{"theme plot contrast"};
+    auto &style = ImGui::GetStyle();
+    Theme::Apply(style, nullptr, directory.Path().string().c_str());
+    Theme::ApplyVisualPreferences({});
+    constexpr ImGuiCol roles[]{ImGuiCol_TextLink, ImGuiCol_PlotLines, ImGuiCol_PlotHistogram, ImGuiCol_PlotLinesHovered,
+                               ImGuiCol_PlotHistogramHovered};
+    for (const auto role : roles)
+        style.Colors[role] = {0, 0, 0, 0};
+    Theme::ApplyVisualPreferences({.highContrast = true});
+    for (const auto role : roles) {
+        CHECK(style.Colors[role].w == 1.0F);
+        CHECK(style.Colors[role].x == 1.0F);
+    }
+    CHECK(style.Colors[ImGuiCol_PlotLinesHovered].z != style.Colors[ImGuiCol_PlotLines].z);
+    Theme::ApplyVisualPreferences({});
+    for (const auto role : roles)
+        CHECK(style.Colors[role].w == 0.0F);
+}
+
 TEST_CASE("Token-only editor themes restore the packaged palette after high contrast", "[unit][editor][gui][theme][reload]") {
     using namespace Horo::Editor;
     Tests::HeadlessEditorGuiFixture imgui;
