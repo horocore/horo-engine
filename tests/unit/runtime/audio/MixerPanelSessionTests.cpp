@@ -132,9 +132,26 @@ namespace Horo::Tests::VoiceRenderFixture {
                 CHECK(frontend.Snapshot().mixerGeneration == generation);
                 CHECK(std::abs(rig.output->left[8] - target) < 2e-6F);
             };
-            publish(2, 0.5F * full);
+            const auto rejected = panel.Publish(document, frontend, Identity(2), profile, 99, 4);
+            REQUIRE(rejected.HasValue());
+            CHECK(rejected.Value().status == AudioCommandStagingStatus::InvalidCommand);
+            REQUIRE(panel.Selection(original));
+            const auto edited = document.Snapshot().Value();
+            SECTION("An accepted revision expires older audition choices") {
+                publish(2, 0.5F * full);
+                CHECK_FALSE(panel.Selection(original));
+                CHECK_FALSE(panel.Audition(original, original.Asset().buses[2].id));
+                CHECK_FALSE(panel.Select(original, {music.id, music.id, true}));
+                CHECK_FALSE(panel.Selection(edited));
+            }
+            SECTION("Publishing an already selected revision keeps its choices") {
+                REQUIRE(panel.Select(edited, {music.id, music.id, true}));
+                publish(2, 0.5F * full);
+                CHECK(panel.Audition(edited, music.id));
+            }
             REQUIRE(document.Undo(document.Revision()).HasValue());
             publish(3, full);
+            CHECK_FALSE(panel.Select(edited, {music.id, music.id, true}));
             CHECK_FALSE(document.IsDirty());
         }
     }  // namespace

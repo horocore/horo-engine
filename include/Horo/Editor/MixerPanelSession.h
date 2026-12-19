@@ -39,6 +39,7 @@ namespace Horo::Editor {
                                      const Audio::MixerPlanIdentity &identity, Audio::MixerMeterReading &output) const noexcept;
 
         /** @brief Compile the current document and stage a compatible edit through the ordinary frontend.
+         * An accepted newer revision retires older presentation and audition choices.
          * @param document Live document. A closed, reopened or stale revision cannot publish.
          * @param frontend Active output owner.
          * @param identity Host-pinned destination graph with the expected document revision.
@@ -52,7 +53,7 @@ namespace Horo::Editor {
                                                                    const Audio::MixerPlanIdentity &identity,
                                                                    const Audio::MixerCompileProfile &profile,
                                                                    std::uint64_t sourceGeneration, std::uint32_t fadeFrames,
-                                                                   Audio::IMixerDSPFactory *factory = nullptr) const;
+                                                                   Audio::IMixerDSPFactory *factory = nullptr);
 
     private:
         DocumentIdentity document_;

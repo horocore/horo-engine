@@ -70,17 +70,24 @@ namespace Horo::Editor {
                                                                     const Audio::MixerPlanIdentity &identity,
                                                                     const Audio::MixerCompileProfile &profile,
                                                                     const std::uint64_t sourceGeneration, const std::uint32_t fadeFrames,
-                                                                    Audio::IMixerDSPFactory *factory) const {
+                                                                    Audio::IMixerDSPFactory *factory) {
         using Admission = Result<Audio::AudioCommandAdmission>;
         const auto source = document.Snapshot();
         if (source.HasError())
             return Admission::Failure(source.ErrorValue());
-        if (document_ != source.Value().Identity() || identity.assetRevision != source.Value().Revision())
+        if (document_ != source.Value().Identity() || identity.assetRevision != source.Value().Revision() ||
+            identity.assetRevision < revision_)
             return Admission::Failure(MakeError(Audio::AudioErrors::HandleStale));
         auto plan = Audio::CompileMixerGraph(source.Value().Asset(), identity, profile, factory);
         if (plan.HasError())
             return Admission::Failure(plan.ErrorValue());
         auto candidate = std::move(plan).Value();
-        return Admission::Success(frontend.PublishMixerReload(candidate, identity, sourceGeneration, fadeFrames));
+        auto admission = frontend.PublishMixerReload(candidate, identity, sourceGeneration, fadeFrames);
+        if (admission.status == Audio::AudioCommandStagingStatus::Ok && identity.assetRevision > revision_) {
+            revision_ = identity.assetRevision;
+            selection_.reset();
+            inputs_.clear();
+        }
+        return Admission::Success(std::move(admission));
     }
 }  // namespace Horo::Editor
