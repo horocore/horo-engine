@@ -189,6 +189,40 @@ namespace {
         REQUIRE(fixture.Assess().Admitted());
     }
 
+    TEST_CASE("Network role declarations require platform-qualified providers and matching host schemas", "[unit][network][target]") {
+        using Platform = NetworkTargetPlatform;
+        for (const auto platform : {Platform::Linux, Platform::MacOS, Platform::Windows, Platform::Android, Platform::IOS}) {
+            for (const auto role : {NetworkProjectRole::Client, NetworkProjectRole::ListenServer, NetworkProjectRole::DedicatedServer}) {
+                CAPTURE(platform, role);
+                Fixture fixture;
+                fixture.selection.role = role;
+                fixture.product.platform = fixture.inventory.platform = fixture.host.platform = platform;
+                const auto qualify = [&](const Platform supported) {
+                    const auto mask = NetworkTargetPlatformMask{1} << static_cast<std::uint8_t>(supported);
+                    fixture.product.providers[0].allowedPlatforms = mask;
+                    fixture.inventory.providers[0].allowedPlatforms = mask;
+                };
+                qualify(platform == Platform::Linux ? Platform::Windows : Platform::Linux);
+                const auto excluded = fixture.Assess();
+                CHECK(excluded.diagnostic.capability == NetworkTargetCapabilityKind::Platform);
+                CHECK(excluded.diagnostic.reason == NetworkTargetFailureReason::HostUnsupported);
+                CHECK(excluded.diagnostic.platform == platform);
+                CHECK(excluded.diagnostic.role == role);
+                CHECK(excluded.diagnostic.provider == fixture.selection.provider);
+
+                qualify(platform);
+                REQUIRE(fixture.Assess().Admitted());
+                ++fixture.host.protocol.schemaFingerprint;
+                const auto incompatible = fixture.Assess();
+                CHECK(incompatible.diagnostic.capability == NetworkTargetCapabilityKind::Protocol);
+                CHECK(incompatible.diagnostic.reason == NetworkTargetFailureReason::Incompatible);
+                CHECK(incompatible.diagnostic.role == role);
+                CHECK(incompatible.matrix.protocolPackaged);
+                CHECK_FALSE(incompatible.matrix.protocolHostSupported);
+            }
+        }
+    }
+
     TEST_CASE("Standalone package requires neither runtime nor provider and cannot claim client", "[unit][network][target]") {
         Fixture fixture;
         fixture.product.supportedRoles = NetworkProjectRoleSet::Standalone;
@@ -209,10 +243,34 @@ namespace {
         fixture.selection.provider = {};
         fixture.selection.protocolVersion = {};
         REQUIRE(fixture.Assess().Admitted());
-        fixture.selection.role = NetworkProjectRole::Client;
-        fixture.selection.provider = NetworkTransportProviderId::Create(7).Value();
-        fixture.selection.protocolVersion = {.major = 1, .minor = 0};
-        REQUIRE(fixture.Assess().diagnostic.reason == NetworkTargetFailureReason::NotPackaged);
+        SECTION("Disabled network facts survive a manifest round trip") {
+            const auto encoded = SerializeNetworkProductCapabilityManifest(fixture.product);
+            REQUIRE(encoded.HasValue());
+            const auto parsed = ParseNetworkProductCapabilityManifest(encoded.Value());
+            REQUIRE(parsed.HasValue());
+            fixture.product = parsed.Value();
+            CHECK(fixture.product.protocol == NetworkProjectProtocolPolicy{});
+            CHECK(fixture.Assess().Admitted());
+            CHECK(SerializeNetworkProductCapabilityManifest(fixture.product).Value() == encoded.Value());
+        }
+        SECTION("A disabled manifest cannot discard stale protocol or schema facts") {
+            for (const auto &protocol : {fixture.project.Protocol(), NetworkProjectProtocolPolicy{.schemaFingerprint = 1}}) {
+                fixture.product.protocol = protocol;
+                fixture.inventory.protocol = protocol;
+                CHECK(fixture.Assess().diagnostic.reason == NetworkTargetFailureReason::Invalid);
+                CHECK(SerializeNetworkProductCapabilityManifest(fixture.product).HasError());
+            }
+        }
+        SECTION("An invalid nonempty protocol version is not absent") {
+            fixture.selection.protocolVersion = {.major = 0, .minor = 1};
+            CHECK(fixture.Assess().diagnostic.reason == NetworkTargetFailureReason::Invalid);
+        }
+        SECTION("A standalone-only product cannot select a client") {
+            fixture.selection.role = NetworkProjectRole::Client;
+            fixture.selection.provider = NetworkTransportProviderId::Create(7).Value();
+            fixture.selection.protocolVersion = {.major = 1, .minor = 0};
+            REQUIRE(fixture.Assess().diagnostic.reason == NetworkTargetFailureReason::NotPackaged);
+        }
     }
 
     TEST_CASE("Network target reports missing project product and host roles", "[unit][network][target]") {
