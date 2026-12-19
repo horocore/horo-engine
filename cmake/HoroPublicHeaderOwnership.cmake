@@ -704,6 +704,7 @@ horo_configure_target_header_boundary(HoroNetworkRuntime PUBLIC_HEADERS
     Horo/Network/LocalCorrectionPresentation.h
     Horo/Network/ReplicationInspection.h
     Horo/Network/PeerSessionLifecycle.h
+    Horo/Network/NetworkPlayerRoster.h
     Horo/Network/ReplicationWorldLifecycle.h
     Horo/Network/ReplicationStateCapture.h
     Horo/Network/ReplicationStateCodec.h

@@ -26,7 +26,7 @@ namespace Horo::Network::ModeBindingTests {
 
     inline void CompleteAdmission(const std::shared_ptr<PeerSessionLifecycle> &owner, const NetworkOperationGeneration generation,
                                   ProtocolFeatureId additionalFeature = {}, ProtocolFeatureId snapshotFeature = {},
-                                  ProtocolFeatureId ownershipFeature = {}) {
+                                  ProtocolFeatureId ownershipFeature = {}, NetworkPrincipalId principal = Id<NetworkPrincipalId>(20)) {
         const auto connection = owner->Connection();
         HandshakeSelection selected;
         selected.connection = connection;
@@ -57,7 +57,7 @@ namespace Horo::Network::ModeBindingTests {
         authentication.sessionGeneration = generation;
         authentication.policy = Id<NetworkTrustPolicyId>(10);
         authentication.policyRevision = 4;
-        authentication.principal.principal = Id<NetworkPrincipalId>(20);
+        authentication.principal.principal = principal;
         authentication.principal.session.bytes = Bytes<NetworkSessionIdBytes>(0x80);
         authentication.principal.trustLevel = NetworkTrustLevel::ProductAnchor;
         authentication.principal.roles.values[0] = Id<NetworkRoleId>(30);

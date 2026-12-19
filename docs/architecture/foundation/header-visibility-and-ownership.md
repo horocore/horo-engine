@@ -1937,3 +1937,9 @@ and NetworkTransportPolicy. NetworkApi, gameplay and packet interfaces acquire
 no package dependency. The staged NetworkTransportPackage and NetworkTransportPolicy
 consumers cover the public boundaries. Recompile composition owners for the
 private activation guard in `TransportBackendComposition`.
+
+## NET-007.3 Player roster
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/NetworkPlayerRoster.h`.
+Hosts supply admission policy and activated peer lifetimes. The generated
+NetworkRuntime public header consumer covers this additive API.

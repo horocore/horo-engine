@@ -94,9 +94,9 @@ listen and dedicated worlds; dedicated selects no presentation or local-player
 factory. This built-in minimal Scene is not a general authored-project loader.
 The reference executable has no installed credential/trust authorities: native
 `Accepted` and `Connected` events are bounded by its transport poll and explicitly
-closed, never admitted as gameplay sessions. A policy-backed transport-to-session
-path and player roster belong to NET-007.3; typed project/map server launch
-configuration belongs to NET-007.4. Neither is implied by this reference path.
+closed, never admitted as gameplay sessions. Hosts that provide trust authorities
+can use the [player roster](network-player-roster.md) after peer activation
+(NET-007.3). Typed project/map launch belongs to NET-007.4.
 
 Client session exposure requires `PeerSessionLifecycle::AdmitGameplay` for the
 exact connection and generation; pre-Active transport connectivity is invisible
