@@ -777,6 +777,40 @@ def mr_claim(release):
     return row, record, capture
 
 
+@pytest.mark.parametrize(("capability", "scenario"), [
+    ("scenePlanes", "consentDenial"),
+    ("environmentHitTesting", "revocation"),
+    ("spatialAnchors", "relocalization"),
+    ("lightEstimation", "shutdown"),
+])
+def test_mixed_reality_requires_every_scenario_on_each_admitted_route(release, mr_claim, capability, scenario):
+    _, evidence = release
+    row, record, capture = mr_claim
+    cases = capture["capabilities"]
+    common = cases["passthrough"]
+    cases.update(scenePlanes=common.copy(), environmentHitTesting=common.copy(),
+                 spatialAnchors=dict(common, relocalization=True), lightEstimation=common.copy())
+    row["declaration"]["mixedRealityCapabilities"] = list(cases)
+    extensions = sorted(record["tuple"]["admittedExtensions"] + [
+        "XR_EXT_future", "XR_EXT_spatial_entity", "XR_EXT_spatial_plane_tracking", "XR_ANDROID_light_estimation",
+    ])
+    for identity in (record["tuple"], capture["tuple"], row["declaration"]["tuple"]):
+        identity["admittedExtensions"] = extensions.copy()
+    store_display_capture(evidence, record)
+    store_timing_capture(evidence, record)
+    store_physical_check_captures(evidence, record)
+    for passed in (True, False):
+        cases[capability][scenario] = passed
+        record["checks"]["optionalMR"]["evidenceSha256"] = store(evidence, json.dumps(capture).encode())
+        row["recordSha256"] = store(evidence, json.dumps(record).encode())
+        result = run_matrix(release)
+        if passed:
+            assert result.returncode == 0, result.stderr
+        else:
+            assert result.returncode == 1
+            assert f"Required {capability} scenario did not pass" in result.stderr
+
+
 def test_release_rejects_a_mixed_reality_claim_without_its_required_extensions(release, mr_claim):
     _, evidence = release
     row, record, capture = mr_claim
