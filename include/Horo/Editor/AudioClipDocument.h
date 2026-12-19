@@ -68,6 +68,15 @@ namespace Horo::Editor {
          * @return Success or stale or unavailable history.
          */
         [[nodiscard]] Result<void> Redo(DocumentInstanceId instance, std::uint64_t revision);
+        /** @brief Preview an unmarked source frame without changing annotations, revision or undo history.
+         * @param instance Expected document instance. @param revision Expected source revision.
+         * @param voice Host preview voice. The transport validates its live generation and active loop.
+         * @param frame Decoded source frame in the half-open clip range.
+         * @return Validated seek intent, or empty for a stale document, invalid voice or unrepresentable frame.
+         */
+        [[nodiscard]] std::optional<Audio::AudioVoiceControlRequest> Scrub(DocumentInstanceId instance, std::uint64_t revision,
+                                                                           Audio::AudioVoiceHandle voice,
+                                                                           std::uint64_t frame) const noexcept;
         /** @brief Resolve a marker or loop to the same source-frame intent consumed by AudioFrontend.
          * @param instance Expected instance. @param revision Expected source revision. @param voice Current host preview voice.
          * @param action Operation to perform. @param id Stable annotation in the selected table.
