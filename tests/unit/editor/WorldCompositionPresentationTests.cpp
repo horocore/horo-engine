@@ -56,8 +56,7 @@ namespace Horo::Editor::Tests {
             }
 
             WorldCompositionRequest Press(const WorldCompositionFrame &frame, const std::string_view key, const bool blocked = false) {
-                const auto label =
-                    key.starts_with("world_layers.") ? WorldCompositionView::kTextScope.Text(localization, key) : "###" + std::string{key};
+                const auto label = "###" + std::string{key};
                 Activate(label.c_str());
                 return Draw(frame, blocked);
             }
@@ -124,6 +123,53 @@ namespace Horo::Editor::Tests {
         }
     }
 
+    TEST_CASE("World layer movement retains keyboard focus and the unfiltered ordinal across locales",
+              "[unit][editor][world_browser][keyboard]") {
+        CompositionGui gui;
+        auto &io = ImGui::GetIO();
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        REQUIRE(gui.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/tr-TR.json"));
+        const WorldLayerOutlinerFilter filter{.name = "Gameplay"};
+        auto source = Publication(filter);
+        const auto layer = WorldStreaming::StreamingLayerId::Create(17).Value();
+        source.layers = std::make_shared<const std::vector<WorldStreaming::WorldLayerDescriptor>>(
+            std::vector<WorldStreaming::WorldLayerDescriptor>{{.id = WorldStreaming::StreamingLayerId::Create(0).Value(), .name = "Base"},
+                                                              {.id = layer, .name = "Gameplay"},
+                                                              {.id = WorldStreaming::StreamingLayerId::Create(21).Value(),
+                                                               .name = "Props"}});
+        const WorldBrowserQuery query;
+        const WorldCompositionFrame frame{.document = &source, .browserQuery = query};
+        gui.Draw(frame);
+        gui.Draw(frame);
+        auto *window = ImGui::FindWindowByName("World Composition view");
+        REQUIRE(window);
+        const auto row = window->GetID(static_cast<int>(layer.Value()));
+        const auto move = ImHashStr("###workspace.world_layers.move_down", 0, row);
+        ImGui::FocusWindow(window);
+        ImGui::SetFocusID(move, window);
+        ImGui::SetNavCursorVisible(true);
+        gui.Draw(frame);
+        const auto *context = ImGui::GetCurrentContext();
+        REQUIRE(context->NavId == move);
+        REQUIRE(context->NavIdIsAlive);
+        REQUIRE(gui.localization.Prepare(LocaleTag{"tr-TR"}));
+        REQUIRE(gui.localization.ActivatePrepared());
+        CHECK(std::holds_alternative<std::monostate>(gui.Draw(frame)));
+        CHECK(context->NavId == move);
+        CHECK(context->NavIdIsAlive);
+        io.AddKeyEvent(ImGuiKey_Space, true);
+        const auto intent = RequireRequest<WorldLayerIntent>(gui.Draw(frame));
+        CHECK(intent.action == WorldLayerAction::Execute);
+        CHECK(intent.expected == source.fence);
+        REQUIRE(intent.command);
+        const auto *reorder = std::get_if<ReorderWorldLayer>(&*intent.command);
+        REQUIRE(reorder);
+        CHECK(reorder->layer == layer);
+        CHECK(reorder->position == 2);
+        io.AddKeyEvent(ImGuiKey_Space, false);
+        CHECK(std::holds_alternative<std::monostate>(gui.Draw(frame)));
+    }
+
     TEST_CASE("World Composition captures source, filter, and preview requests from the displayed publication",
               "[unit][editor][world_browser]") {
         CompositionGui gui;
@@ -181,11 +227,11 @@ namespace Horo::Editor::Tests {
         CHECK(cancel.operation == *frame.bakeOperation);
         CHECK(cancel.expected == expected);
 
-        CHECK(std::holds_alternative<std::monostate>(gui.Press(frame, "world_layers.create", true)));
-        const auto create = RequireRequest<WorldLayerIntent>(gui.Press(frame, "world_layers.create"));
+        CHECK(std::holds_alternative<std::monostate>(gui.Press(frame, "workspace.world_layers.create", true)));
+        const auto create = RequireRequest<WorldLayerIntent>(gui.Press(frame, "workspace.world_layers.create"));
         CHECK(create.action == WorldLayerAction::Create);
         CHECK(create.expected == expected);
-        const auto undo = RequireRequest<WorldLayerIntent>(gui.Press(frame, "world_layers.undo"));
+        const auto undo = RequireRequest<WorldLayerIntent>(gui.Press(frame, "workspace.world_layers.undo"));
         CHECK(undo.action == WorldLayerAction::Undo);
         CHECK(undo.expected == expected);
         CHECK(source.layerUndoCount == 1);
