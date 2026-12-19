@@ -142,7 +142,8 @@ namespace Horo::Audio::Backend {
         RenderPort render_;
         AudioCallbackWatchdog watchdog_;
         bool ready_{};
-        bool lost_{}; /**< Control retains loss after event delivery until a successful Open admits a fresh epoch. */
+        bool faulted_{}; /**< A failed callback epoch may only enter the render port for quiescence. */
+        bool lost_{};    /**< Control retains loss after event delivery until a successful Open admits a fresh epoch. */
         ClockCursor clock_;
         std::vector<AudioSample> samples_;
         std::vector<AudioSample *> planes_;
