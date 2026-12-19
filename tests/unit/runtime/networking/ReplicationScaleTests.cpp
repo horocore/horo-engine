@@ -21,6 +21,8 @@ namespace Horo::Network {
         constexpr std::size_t Capacity = 48;
         constexpr std::uint32_t MaxVisits = 256;
         constexpr std::uint32_t Hertz = 20;
+        constexpr std::uint32_t LatencyTicks = 1;
+        constexpr std::uint32_t LossPerTenThousand = 200;
         constexpr std::uint64_t Bytes = 96;
         constexpr ReplicationAllowance Allowance{8, 8 * Bytes, 8, 8};
         constexpr std::uint64_t FullWork = Peers * Allowance.workMicros;
@@ -80,25 +82,28 @@ namespace Horo::Network {
         }
 
         DeterministicTransport Transport(const std::size_t peer, const ConnectionHandle link) {
-            auto transport = Checked(DeterministicTransport::Create(
-                {.mode = DeterministicTransportMode::Simulated,
-                 .maximumScheduledDeliveries = Allowance.messages,
-                 .maximumPayloadBytes = Bytes,
-                 .maximumChannels = 1,
-                 .budgetCapacity = {1, Allowance.messages, Allowance.bytes},
-                 .budgetPolicy = {.revision = 1,
-                                  .maximumActiveConnections = 1,
-                                  .maximumQueuedMessages = Allowance.messages,
-                                  .maximumQueuedBytes = Allowance.bytes,
-                                  .maximumQueuedMessagesPerConnection = Allowance.messages,
-                                  .maximumQueuedBytesPerConnection = Allowance.bytes,
-                                  .maximumMessagesPerTick = Allowance.messages,
-                                  .maximumBytesPerTick = Allowance.bytes,
-                                  .maximumMessagesPerConnectionPerTick = Allowance.messages,
-                                  .maximumBytesPerConnectionPerTick = Allowance.bytes,
-                                  .saturationGraceTicks = 2},
-                 .scenario =
-                     {.revision = 1, .seed = 1160 + peer, .latencyTicks = 1, .lossPerTenThousand = 200, .maximumFragmentBytes = Bytes}}));
+            auto transport =
+                Checked(DeterministicTransport::Create({.mode = DeterministicTransportMode::Simulated,
+                                                        .maximumScheduledDeliveries = Allowance.messages,
+                                                        .maximumPayloadBytes = Bytes,
+                                                        .maximumChannels = 1,
+                                                        .budgetCapacity = {1, Allowance.messages, Allowance.bytes},
+                                                        .budgetPolicy = {.revision = 1,
+                                                                         .maximumActiveConnections = 1,
+                                                                         .maximumQueuedMessages = Allowance.messages,
+                                                                         .maximumQueuedBytes = Allowance.bytes,
+                                                                         .maximumQueuedMessagesPerConnection = Allowance.messages,
+                                                                         .maximumQueuedBytesPerConnection = Allowance.bytes,
+                                                                         .maximumMessagesPerTick = Allowance.messages,
+                                                                         .maximumBytesPerTick = Allowance.bytes,
+                                                                         .maximumMessagesPerConnectionPerTick = Allowance.messages,
+                                                                         .maximumBytesPerConnectionPerTick = Allowance.bytes,
+                                                                         .saturationGraceTicks = 2},
+                                                        .scenario = {.revision = 1,
+                                                                     .seed = 1160 + peer,
+                                                                     .latencyTicks = LatencyTicks,
+                                                                     .lossPerTenThousand = LossPerTenThousand,
+                                                                     .maximumFragmentBytes = Bytes}}));
             if (transport.Open(link).HasError())
                 FAIL("Scale link failed to open");
             return transport;
@@ -317,6 +322,7 @@ namespace Horo::Network {
         struct Run final {
             std::array<Sample, Ticks> samples{};
             std::array<std::uint64_t, Ticks> cpuMicros{};
+            std::size_t clockSamples{};
         };
 
         Run Exercise(const NetworkProjectSettings &settings, const bool reverse, const bool overlap) {
@@ -354,8 +360,10 @@ namespace Horo::Network {
                 }
                 sample.fairnessPpm = squares == 0 ? 0 : 1'000'000 * total * total / (Peers * squares);
                 const auto stop = std::clock();
-                if (start != static_cast<std::clock_t>(-1) && stop != static_cast<std::clock_t>(-1) && stop >= start)
+                if (start != static_cast<std::clock_t>(-1) && stop != static_cast<std::clock_t>(-1) && stop >= start) {
+                    ++run.clockSamples;
                     run.cpuMicros[i] = static_cast<std::uint64_t>(stop - start) * 1'000'000 / CLOCKS_PER_SEC;
+                }
             }
             for (auto &peer : peers) {
                 peer.Drain(Ticks + 1);
@@ -462,7 +470,9 @@ namespace Horo::Network {
             const auto limit = Peers * (settings.Profile().burstBytesPerConnection.value + (Ticks - 1) * rate * Bytes);
             REQUIRE(bytes == std::min(limit, workload.worldWork * Ticks * Bytes));
             std::cout << "NET-006.9 packets_per_tick=" << rate << " world_work=" << workload.worldWork << " peers=" << Peers
-                      << " overlap=" << workload.overlap << " objects=" << Objects << " ticks=" << Ticks
+                      << " overlap=" << workload.overlap << " objects=" << Objects << " ticks=" << Ticks << " tick_hz=" << Hertz
+                      << " latency_ticks=" << LatencyTicks << " loss_per_10000=" << LossPerTenThousand
+                      << " clock_samples=" << run.clockSamples
                       << " fixture_bytes=" << Peers * sizeof(Peer) + Objects * sizeof(SpatialInterestPoint) + sizeof(Scratch)
                       << " cohort_bytes=" << sizeof(Cohort) << " total_bytes=" << bytes << " total_lost=" << losses
                       << " min_jain_ppm=" << std::ranges::min(run.samples, {}, &Sample::fairnessPpm).fairnessPpm

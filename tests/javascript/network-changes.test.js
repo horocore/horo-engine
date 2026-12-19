@@ -14,6 +14,7 @@ async function selected(files) {
 
 test('network checks cover application bindings and product composition including renames', async () => {
   for (const filename of [
+    'scripts/qualify_network_release.py', 'tests/python/test_qualify_network_release.py',
     'tests/cmake/HoroNetworkApplicationTests.cmake', 'tests/cmake/HoroNetworkCoreTests.cmake',
     'include/Horo/Application/NetworkSchemaRelease.h', 'src/application/network/NetworkTransportPackage.cpp',
     'tests/unit/application/NetworkTransportPackageTests.cpp', 'apps/horo-engine/NetworkProductLaunch.cpp',
