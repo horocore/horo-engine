@@ -7,6 +7,7 @@ add_library(HoroNetworkApi STATIC
         ${CMAKE_CURRENT_LIST_DIR}/api/NetworkTransportErrors.cpp
         ${CMAKE_CURRENT_LIST_DIR}/api/NetworkFailure.cpp
         ${CMAKE_CURRENT_LIST_DIR}/api/NetworkIoService.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/api/NetworkDiagnosticCapture.cpp
         ${CMAKE_CURRENT_LIST_DIR}/api/NetworkTrace.cpp
         ${CMAKE_CURRENT_LIST_DIR}/api/NetworkLifecycle.cpp
         ${CMAKE_CURRENT_LIST_DIR}/api/NetworkMetrics.cpp

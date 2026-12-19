@@ -5,6 +5,7 @@ add_executable(HoroNetworkApiTests
         unit/runtime/networking/NetworkHandleTests.cpp
         unit/runtime/networking/NetworkFailureTests.cpp
         unit/runtime/networking/NetworkIoServiceTests.cpp
+        unit/runtime/networking/NetworkDiagnosticCaptureTests.cpp
         unit/runtime/networking/NetworkLifecycleTests.cpp
         unit/runtime/networking/NetworkMetricsTests.cpp
         unit/runtime/networking/NetworkProjectSettingsTests.cpp

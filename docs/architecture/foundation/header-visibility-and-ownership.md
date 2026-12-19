@@ -1646,6 +1646,13 @@ Rebuild consumers of the service limits and callback interface together.
 Tracing is disabled by default. The API tests and standalone header
 consumer exercise this boundary.
 
+## NET-010.5 Network capture boundary
+
+`HoroEngine::NetworkApi` owns `Horo/Network/NetworkDiagnosticCapture.h`.
+The encoder consumes the existing debugger snapshot and caller storage.
+No persistence or platform dependency is required. Existing consumers
+need no changes. The API tests and standalone header consumer cover it.
+
 ## NET-005.8 Prediction diagnostics boundary
 
 `HoroEngine::NetworkInputHistory` owns `Horo/Network/NetworkPredictionDiagnostics.h`.
