@@ -348,21 +348,33 @@ namespace Horo::Network::Detail {
         const auto prior = NetworkWorldBindingDigest(current_[index]->binding);
         if (prior.HasError())
             return Result<void>::Failure(prior.ErrorValue());
-        if (record.expectedPriorBinding != prior.Value() || record.worldSession <= current_[index]->binding.worldSession ||
-            record.remoteEpoch <= current_[index]->binding.remoteEpoch)
+        if (record.expectedPriorBinding != prior.Value())
             return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeStale));
-        auto prepared = record;
-        prepared.kind = NetworkWorldBindingKind::PrepareTravel;
-        if (record.kind == NetworkWorldBindingKind::CommitTravel) {
-            if (!candidate_[index] || candidate_[index]->binding != prepared)
+        if (candidate_[index]) {
+            auto prepared = record;
+            prepared.kind = NetworkWorldBindingKind::PrepareTravel;
+            if (candidate_[index]->binding != prepared)
                 return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeStale));
-            remoteCommit_ = true;
+            if (record.kind == NetworkWorldBindingKind::CommitTravel)
+                remoteCommit_ = true;
             return Result<void>::Success();
         }
-        if (candidate_[index])
-            return candidate_[index]->binding == prepared ? Result<void>::Success()
-                                                          : Result<void>::Failure(MakeError(NetworkErrors::NetworkModeStale));
-        return StageClient(record, index, context.ownerTick);
+        if (record.kind != NetworkWorldBindingKind::PrepareTravel)
+            return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeStale));
+        return StageTravel(record, index, context.ownerTick);
+    }
+
+    /** @copydoc NetworkModeWorldState::StageTravel */
+    Result<void> NetworkModeWorldState::StageTravel(const NetworkWorldBindingRecord &record, std::size_t index, std::uint64_t nowTick) {
+        auto &published = *current_[index];
+        if (record.worldSession <= published.preparedSession || record.remoteEpoch <= published.preparedEpoch)
+            return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeStale));
+        auto staged = StageClient(record, index, nowTick);
+        if (staged.HasValue()) {
+            published.preparedSession = record.worldSession;
+            published.preparedEpoch = record.remoteEpoch;
+        }
+        return staged;
     }
 
     /** @copydoc NetworkModeWorldState::StageClient */

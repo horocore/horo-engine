@@ -153,6 +153,9 @@ namespace Horo::Network::Detail {
             std::uint64_t authoredDeadline{};
             std::optional<std::vector<ReplicationInitialOwnership>> initialOwnership;
             NetworkInitialStateTarget stateUpdates;
+            // Keep the latest accepted PREPARE on the published world so cancelling a candidate cannot reuse its identity.
+            NetworkSessionGeneration preparedSession{binding.worldSession};
+            ReplicationAuthorityEpoch preparedEpoch{binding.remoteEpoch};
         };
 
         [[nodiscard]] Result<void> CheckOwner() const;
@@ -163,6 +166,8 @@ namespace Horo::Network::Detail {
         /** @brief Validate the matching prepared travel occurrence without publishing client authority. */
         [[nodiscard]] Result<void> AcceptTravel(const NetworkWorldBindingRecord &record, const InboundMessageContext &context,
                                                 std::size_t index);
+        /** @brief Stage a fresh client occurrence and retain both generations only after successful preparation. */
+        [[nodiscard]] Result<void> StageTravel(const NetworkWorldBindingRecord &record, std::size_t index, std::uint64_t nowTick);
         /** @brief Stage only the host-selected local Scene, checking a listen server's exact occurrence first. */
         [[nodiscard]] Result<void> StageClient(const NetworkWorldBindingRecord &record, std::size_t index, std::uint64_t nowTick);
         [[nodiscard]] Result<std::unique_ptr<World>> PrepareClientWorld(Runtime::SceneRuntimeId scene,

@@ -346,6 +346,84 @@ namespace Horo::Network {
         }
     }
 
+    TEST_CASE("A client retry cannot revive a cancelled remote travel occurrence", "[unit][network][mode][travel]") {
+        constexpr auto client = NetworkModeWorldKind::Client;
+        constexpr auto phase = Runtime::RuntimePhase::CommitDeferredLifecycleChanges;
+        const std::array original{World(client, 1)};
+        const auto calls = std::make_shared<Calls>();
+        auto mode =
+            Compose(Fixture(NetworkProjectRole::Client).Plan(original, {.localPlayer = true}).Value(), Factories(calls), calls).Value();
+        REQUIRE(mode.Start().HasValue());
+        const auto owner = calls->binding->binding.lock();
+        REQUIRE(owner);
+        InboundMessageContext context{Connection(), Session(), ActiveSession(), 22, {}};
+        const auto &control = calls->binding->setup.policy.control;
+        const NetworkWorldBindingRecord initial{NetworkWorldBindingKind::Initial,
+                                                Id<NetworkSessionGeneration>(1),
+                                                Id<ReplicationAuthorityEpoch>(1),
+                                                42,
+                                                {}};
+        std::uint32_t sequence{};
+        const auto deliver = [&](const NetworkWorldBindingRecord &record) {
+            const auto payload = EncodeNetworkWorldBinding(record).Value();
+            return owner->HandleAdmitted(context, {control.protocol,
+                                                   control.id,
+                                                   control.schema,
+                                                   control.version,
+                                                   MessageSequenceNumber{++sequence},
+                                                   {},
+                                                   {},
+                                                   {payload.begin(), payload.end()}});
+        };
+        const auto admit = [&] {
+            REQUIRE(mode.AdmitClientSession(client, context.session, context.connection, context.generation, context.ownerTick).HasValue());
+            REQUIRE(deliver(initial).HasValue());
+            REQUIRE(mode.RunPhase(phase).HasValue());
+            REQUIRE(mode.Role(client, original.front().scene).HasValue());
+        };
+        admit();
+        const std::array first{World(client, 2)};
+        REQUIRE(mode.Travel(first, phase, context.generation).HasValue());
+        const NetworkWorldBindingRecord cancelled{NetworkWorldBindingKind::PrepareTravel, Id<NetworkSessionGeneration>(3),
+                                                  Id<ReplicationAuthorityEpoch>(3), 42, NetworkWorldBindingDigest(initial).Value()};
+        REQUIRE(deliver(cancelled).HasValue());
+        REQUIRE(deliver(cancelled).HasValue());
+        CancellationSource stop;
+        stop.RequestCancellation();
+        REQUIRE(mode.RunPhase(phase, 1, stop.Token()).HasValue());
+        REQUIRE(mode.TakeTravelFailure().has_value());
+        REQUIRE(mode.Role(client, original.front().scene).HasValue());
+
+        const std::array retry{World(client, 3)};
+        auto accepted = cancelled;
+        SECTION("same admission") {
+            REQUIRE(mode.Travel(retry, phase, context.generation).HasValue());
+            RequireError(deliver(cancelled), NetworkErrors::NetworkModeStale);
+            auto late = cancelled;
+            late.kind = NetworkWorldBindingKind::CommitTravel;
+            RequireError(deliver(late), NetworkErrors::NetworkModeStale);
+            accepted.worldSession = Id<NetworkSessionGeneration>(4);
+            RequireError(deliver(accepted), NetworkErrors::NetworkModeStale);
+            accepted.remoteEpoch = Id<ReplicationAuthorityEpoch>(4);
+        }
+        SECTION("a new authenticated admission owns a separate generation sequence") {
+            REQUIRE(mode.DisconnectClient(client, context.generation).HasValue());
+            context.connection = Connection(4);
+            context.generation = Session(9);
+            context.session = ModeBindingTests::Active(context.connection, context.generation);
+            sequence = 0;
+            admit();
+            REQUIRE(mode.Travel(retry, phase, context.generation).HasValue());
+        }
+        REQUIRE(deliver(accepted).HasValue());
+        REQUIRE_FALSE(owner->TravelReady());
+        accepted.kind = NetworkWorldBindingKind::CommitTravel;
+        REQUIRE(deliver(accepted).HasValue());
+        REQUIRE(mode.RunPhase(phase).HasValue());
+        REQUIRE(mode.Role(client, retry.front().scene).Value().worldSession == accepted.worldSession);
+        REQUIRE(mode.Role(client, original.front().scene).HasError());
+    }
+
     TEST_CASE("Aggregate listen travel retains both old worlds after candidate failure", "[unit][network][mode][rollback]") {
         const std::array worlds{World(NetworkModeWorldKind::AuthorityServer, 21), World(NetworkModeWorldKind::Client, 22)};
         auto plan = Fixture(NetworkProjectRole::ListenServer).Plan(worlds, {.localPlayer = true});

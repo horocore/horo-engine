@@ -1065,6 +1065,27 @@ Reconnect replaces the client session generation; disconnect cannot promote a
 client world to standalone or transfer listen-server authority. Shutdown removes
 all gameplay role views and invalidates grants before retiring worlds and sessions.
 
+### Transactional travel
+
+Transactional non-seamless travel is the 1.0 baseline for
+[NET-007.7](https://github.com/horocore/horo-engine/issues/1167).
+Seamless travel remains a future capability and is not required before NET-011.
+
+The host selects replacement Scenes locally. The server issues a fresh world
+session and authority epoch, then sends PREPARE bound to the exact prior
+world. A remote client stages the replacement privately and waits for the
+matching COMMIT. The server reserves COMMIT before local publication and
+sends it after publication. A listen server publishes both local worlds
+together at the lifecycle safe point.
+
+Cancellation or timeout before publication leaves the old world available
+while the peer remains admitted. Repeating PREPARE for the same pending
+candidate is safe. Once the client has staged a candidate, the next attempt
+must advance both its world session and its authority epoch, even after
+cancellation. A late COMMIT cannot activate a different replacement. The
+client keeps these two counters with the published world and discards them
+when that admission ends.
+
 ## Network Transport
 
 Replication submits bounded messages through the backend-neutral network runtime;
