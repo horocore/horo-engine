@@ -166,8 +166,10 @@ namespace Horo::Runtime::Ui {
 
         /** @brief Sole next-focus resolver, shared with read-only debugger edges. */
         [[nodiscard]] NavigationDecision ResolveNavigation(UiNavigationDirection direction) const {
-            if (!focusedIndex.has_value())
-                return {ResolveInitial(), UiFocusChangeReason::Default, true};
+            if (!focusedIndex.has_value()) {
+                const auto initial = ResolveInitial();
+                return {initial, UiFocusChangeReason::Default, initial.has_value()};
+            }
             const auto current = *focusedIndex;
             if (current >= nodes.size() || !IsAllowed(current)) {
                 RestorationEntry recovery;
@@ -196,8 +198,8 @@ namespace Horo::Runtime::Ui {
             RestorationEntry recovery;
             CollectPath(focusedIndex, recovery);
             recovery.focused = {};
-            const auto next = ResolveRestoration(recovery);
-            return {next, UiFocusChangeReason::InvalidTarget, next.has_value()};
+            // An invalid authored link applies recovery even when the policy deliberately clears focus.
+            return {ResolveRestoration(recovery), UiFocusChangeReason::InvalidTarget, true};
         }
 
         [[nodiscard]] std::optional<UiFocusTarget> CurrentTarget() const noexcept {
