@@ -199,6 +199,27 @@ namespace Horo::Audio {
         CHECK(room.output.spatialSequence == 11);
     }
 
+    TEST_CASE("Zone overlays preserve signed DSP values and both send gain limits", "[audio][spatial][debug]") {
+        Room room;
+        auto &target = room.zones.targets[0];
+        SECTION("Signed effect parameter") {
+            target.address.kind = AudioParameterTargetKind::DSP;
+            target.address.send = {};
+            target.address.effect = AudioEffectId::Create(3).Value();
+            target.address.parameter = AudioParameterId::Create(2).Value();
+            target.value = -6.0F;
+        }
+        SECTION("Muted send") {
+            target.value = 0.0F;
+        }
+        SECTION("Maximum send") {
+            target.value = 16.0F;
+        }
+        REQUIRE(room.capture.Capture(room.update, room.output) == Status::Ok);
+        REQUIRE(room.output.pairs[0].zones);
+        CHECK(room.output.pairs[0].zones->targets[0].value == target.value);
+    }
+
     TEST_CASE("A stale second pair cannot partially publish a new page", "[audio][spatial][debug]") {
         Room room;
         room.output.controlUpdate = 1;
@@ -217,6 +238,15 @@ namespace Horo::Audio {
         }
         SECTION("missing parameter identity") {
             zones.targets[0].address.parameter = {};
+        }
+        SECTION("Unknown send parameter") {
+            zones.targets[0].address.parameter = AudioParameterId::Create(2).Value();
+        }
+        SECTION("Negative send gain") {
+            zones.targets[0].value = -0.125F;
+        }
+        SECTION("Excessive send gain") {
+            zones.targets[0].value = 16.125F;
         }
         SECTION("old binding") {
             --zones.targets[0].address.bindingGeneration;

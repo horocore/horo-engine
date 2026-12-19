@@ -21,12 +21,9 @@ namespace Horo::Audio {
         };
 
         /** @brief A send is a gain control. The graph owner supplies the exact DSP filter range. */
-        bool ValidLane(const AudioAutomationParameter &binding, const std::uint64_t generation) noexcept {
-            const auto &address = binding.address;
-            if (address.bindingGeneration != generation)
-                return false;
+        bool ValidLane(const AudioParameterAddress &address, const float minimum, const float maximum) noexcept {
             if (address.kind == AudioParameterTargetKind::Send)
-                return address.parameter.Value() == 1 && binding.minimum >= 0.0F && binding.maximum <= 16.0F;
+                return address.parameter.Value() == 1 && minimum >= 0.0F && maximum <= 16.0F;
             return address.kind == AudioParameterTargetKind::DSP;
         }
 
@@ -35,7 +32,8 @@ namespace Horo::Audio {
                              const std::span<Lane> lanes) noexcept {
             for (std::size_t i = 0; i < lanes.size(); ++i) {
                 const auto &binding = transition.bindings[i];
-                if (!ValidLane(binding, transition.graphGeneration) || validation.Bind(binding) != AudioAutomationStatus::Ok)
+                if (binding.address.bindingGeneration != transition.graphGeneration ||
+                    !ValidLane(binding.address, binding.minimum, binding.maximum) || validation.Bind(binding) != AudioAutomationStatus::Ok)
                     return AudioZoneStatus::InvalidBinding;
                 lanes[i] = {&binding, binding.initialValue};
             }
@@ -179,6 +177,11 @@ namespace Horo::Audio {
                        : AudioZoneStatus::InvalidTransition;
         }
     }  // namespace
+
+    /** @copydoc AudioZoneTarget::IsValid */
+    bool AudioZoneTarget::IsValid() const noexcept {
+        return IsValidAudioParameterAddress(address) && std::isfinite(value) && ValidLane(address, value, value);
+    }
 
     /** @copydoc PrepareAudioZoneTransition */
     AudioZoneStatus PrepareAudioZoneTransition(const AudioZoneTransition &transition, ScheduledAudioCommandBatch &batch,
