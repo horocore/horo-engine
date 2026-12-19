@@ -327,18 +327,22 @@ namespace Horo::Runtime::Ui {
                 appended.HasError())
                 return appended;
         }
+        const auto sourceLeft = state.cursor;
         if (const auto appended = AppendSourceRange(request, slot, window.end, state); appended.HasError())
             return appended;
         if (const auto sourceEnd = linePlans[state.lineIndex].firstCluster + linePlans[state.lineIndex].clusterCount;
             linePlans[state.lineIndex].hardBreak && window.end < sourceEnd) {
             const auto &hardBreak = request.shaped.clusters[sourceEnd - 1];
+            // A newline has no ink. Its caret belongs to the paragraph's trailing edge of the visible source.
+            const bool rightToLeft = (hardBreak.bidiLevel % 2U) != 0;
+            const auto caret = rightToLeft ? sourceLeft : state.cursor;
             slot.clusters.push_back({sourceEnd - 1,
                                      hardBreak.byteStart,
                                      hardBreak.byteEnd,
                                      state.lineIndex,
-                                     {static_cast<std::int32_t>(state.cursor), state.lineOrigin.y},
+                                     {static_cast<std::int32_t>(caret), state.lineOrigin.y},
                                      0,
-                                     (hardBreak.bidiLevel % 2U) != 0});
+                                     rightToLeft});
         }
         if (window.ellipsis && !leadingEllipsis) {
             if (const auto appended =

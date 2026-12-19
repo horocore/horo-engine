@@ -144,6 +144,37 @@ namespace Horo::Runtime::Ui {
             REQUIRE(hardBreak.Value().Lines()[1].glyphCount == 1);
         }
 
+        TEST_CASE("Newline carets follow the resolved paragraph edge independently of flow alignment", "[runtime_ui][text_layout][bidi]") {
+            TwoClusterText text;
+            std::array<UiTextShapedCluster, 3> clusters{{{0, 1, 0, 1, {64, 0}, UiTextBreakOpportunity::None},
+                                                         {1, 2, NoUiTextLayoutCluster, 0, {}, UiTextBreakOpportunity::Mandatory},
+                                                         {2, 3, 1, 1, {64, 0}, UiTextBreakOpportunity::None}}};
+            auto request = Request(text, 192);
+            request.shaped.clusters = clusters;
+            request.shaped.sourceBytes = 3;
+            request.assignedContent.origin.x = 7;
+            request.options.direction = UiTextFlowDirection::RightToLeft;
+            request.options.horizontal = UiTextHorizontalAlignment::Leading;
+            SECTION("an RTL paragraph ending in a left-to-right run") {
+                clusters[0].bidiLevel = 2;
+                clusters[1].bidiLevel = 1;
+            }
+            SECTION("a left-to-right paragraph in a right-aligned view") {}
+            auto engine = MakeEngine();
+            const auto result = engine.Layout(request);
+            REQUIRE(result.HasValue());
+            REQUIRE(result.Value().Lines().size() == 2);
+            REQUIRE(result.Value().Glyphs().size() == 2);
+            const auto visual = result.Value().Clusters();
+            REQUIRE(visual.size() == 3);
+            CHECK(visual[0].origin.x == 135);
+            CHECK(visual[1].line == 0);
+            CHECK(visual[1].advance == 0);
+            CHECK(visual[1].rightToLeft == (clusters[1].bidiLevel == 1));
+            CHECK(visual[1].origin.x == (clusters[1].bidiLevel == 1 ? 135 : 199));
+            CHECK(visual[2].line == 1);
+        }
+
         TEST_CASE("Text layout clips without deleting source glyphs and scales logical measurement deterministically",
                   "[runtime_ui][text_layout][edge]") {
             TwoClusterText text;
