@@ -84,18 +84,11 @@ namespace Horo::UiTemplates {
         Result<void> ValidateStyleLiteral(const Runtime::Ui::UiStyleValue &style, const Runtime::Ui::UiStylePropertyDescriptor &schema) {
             if (style.valueless_by_exception() || Runtime::Ui::UiStyleValueCategoryOf(style) != schema.category)
                 return Invalid("Template style value category differs from its registered property.");
-            if (const bool valid = std::visit(
-                    []<typename Value>(const Value &item) {
-                if constexpr (requires { item.IsValid(); })
-                    return item.IsValid();
-                else
-                    return true;
-            }, style);
-                !valid)
-                return Invalid("Template style literal is invalid.");
-            if (const auto *scalar = std::get_if<Runtime::Ui::UiStyleScalar>(&style);
-                scalar && (scalar->value < schema.minimumScalar || scalar->value > schema.maximumScalar))
-                return Invalid("Template style scalar exceeds registered constraints.");
+            // Validate the literal under the same constraints as a registered runtime default.
+            auto candidate = schema;
+            candidate.defaultValue = style;
+            if (!candidate.IsValid())
+                return Invalid("Template style literal violates the registered property constraints.");
             return Result<void>::Success();
         }
 

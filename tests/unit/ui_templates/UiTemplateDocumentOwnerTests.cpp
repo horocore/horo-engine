@@ -18,6 +18,32 @@ namespace Horo::UiTemplates {
         using namespace TestSupport;
     }  // namespace
 
+    TEST_CASE("Template style overrides obey runtime dimension and enum constraints", "[runtime_ui][template][headless]") {
+        const auto property = Identity<UiStylePropertyId>(1);
+        auto source = Source(1);
+        source.parameters.front().kind = UiTemplateValueKind::Style;
+        source.parameters.front().targets = {UiTemplateStyleTarget{source.root, property}};
+        UiStylePropertyDescriptor schema{.id = property, .category = UiStyleValueCategory::Dimension, .defaultValue = UiStyleDimension{0}};
+        UiStyleValue accepted;
+        UiStyleValue rejected;
+        SECTION("nonnegative dimensions") {
+            accepted = UiStyleDimension{0};
+            rejected = UiStyleDimension{-1};
+        }
+        SECTION("closed enum range") {
+            schema.category = UiStyleValueCategory::Enum;
+            schema.defaultValue = UiStyleEnumValue{0};
+            schema.maximumEnumValue = 2;
+            accepted = UiStyleEnumValue{2};
+            rejected = UiStyleEnumValue{3};
+        }
+        UiTemplateSchemaSnapshot schemas{{Kind()}, {{Kind(), property, UiTemplateValueKind::Style, "", schema}}, {}};
+        const auto catalog = UiTemplateCatalog::Create({std::move(source)}, std::move(schemas), {});
+        REQUIRE(catalog.HasValue());
+        CHECK(catalog.Value().ValidateProperty(Kind(), property, UiTemplateValue{accepted}).HasValue());
+        CHECK(catalog.Value().ValidateProperty(Kind(), property, UiTemplateValue{rejected}).HasError());
+    }
+
     TEST_CASE("Template binding default budgets reject each nonfinite numeric component before catalog publication",
               "[runtime_ui][template][headless][failure]") {
         const auto provider = Provider();
