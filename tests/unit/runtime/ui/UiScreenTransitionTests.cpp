@@ -600,6 +600,35 @@ namespace Horo::Runtime::Ui {
                   UiScreenTransitionCommitResult::Committed);
         }
 
+        TEST_CASE("Screen polling retains the owner clock between loads without advancing completed progress",
+                  "[runtime_ui][screen_transition][startup]") {
+            Fixture f;
+            SECTION("before startup") {
+                REQUIRE(f.screen.Progress().state == UiScreenTransitionState::Idle);
+            }
+            SECTION("after publishing a screen without a display minimum") {
+                f.Boot();
+            }
+            SECTION("after cancelling a load") {
+                const auto operation = f.screen.Begin(f.Request(1), 1);
+                REQUIRE(operation.HasValue());
+                REQUIRE(f.screen.Cancel(operation.Value()).HasValue());
+                REQUIRE(f.screen.CollectRetired().HasValue());
+            }
+            const auto prior = f.screen.Progress();
+            for (const auto tick : {10U, 8U}) {
+                const auto observed = f.screen.Poll(tick);
+                CHECK(observed.operation == prior.operation);
+                CHECK(observed.state == prior.state);
+                CHECK(observed.elapsedTicks == prior.elapsedTicks);
+                CHECK(observed.timeoutTicks == prior.timeoutTicks);
+            }
+            const auto earlier = f.screen.Begin(f.Request(2), 9);
+            REQUIRE(earlier.HasError());
+            CHECK(earlier.ErrorValue().code.Value() == UiScreenTransitionErrors::Invalid.code.Value());
+            REQUIRE(f.screen.Begin(f.Request(2), 10).HasValue());
+        }
+
         TEST_CASE("Screen admission burns instance slots and checks monotonic overflow-safe deadlines",
                   "[runtime_ui][screen_transition][identity]") {
             Fixture f;

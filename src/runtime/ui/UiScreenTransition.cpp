@@ -265,13 +265,14 @@ namespace Horo::Runtime::Ui {
             return {{}, Stopped, 0, 0};
         auto &s = *storage_;
         const bool pending = Pending(s.progress.state);
-        if (s.collecting || s.progress.state == Stopped || (!pending && s.startup.minimumTicks == 0))
+        if (s.collecting || s.progress.state == Stopped)
             return s.progress;
         if (now < s.timing.lastTick) {
             if (pending)
                 s.progress.state = Failed;
             return s.progress;
         }
+        // The owner clock spans operations, even when terminal progress is frozen.
         s.timing.lastTick = now;
         if (!pending)
             return s.progress;
