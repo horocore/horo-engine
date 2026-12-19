@@ -970,6 +970,10 @@ Each route carries its query cut. Field and streaming filters verify that
 identity before using borrowed route storage. Consume the view before reusing
 its scratch space, even within the same cut.
 
+When a temporary work grant blocks a serviceable lifecycle or deadline row, the
+first such row protects its token requirement from lower-ranked sends. Excess
+tokens remain available. An oversized row never earns this protection.
+
 ### World reservations
 
 For a multi-peer authority, activate one `ReplicationWorldBudget` alongside

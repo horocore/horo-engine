@@ -139,17 +139,48 @@ namespace Horo::Network {
 
         /** @brief Determine a single decision for both the ledger and the optional diagnostic projection. */
         NetworkBudgetOutcome Decide(const ReplicationCandidate &item, const ReplicationAllowance &limits, const ReplicationSchedule &used,
-                                    bool reserve, std::uint64_t tokens, std::uint64_t workMicros) noexcept {
+                                    std::uint64_t reservedBytes, std::uint64_t workMicros) noexcept {
             using enum NetworkBudgetOutcome;
             if (Limit(item, limits, {}) != Selected)
                 return Oversized;
-            if (reserve)
+            const auto tokens = used.tokensRemaining;
+            if (reservedBytes && item.bytes > tokens - std::min(tokens, reservedBytes))
                 return Reserved;
             if (const auto outcome = Limit(item, limits, used); outcome != Selected)
                 return outcome;
             if (item.workMicros > workMicros - used.workMicros)
                 return Work;
             return item.bytes > tokens ? Tokens : Selected;
+        }
+
+        /** @brief Charge a selected row or protect the oldest serviceable obligation until a later grant. */
+        void Account(const ReplicationCandidate &item, ReplicationDecision &decision, ReplicationSchedule &used,
+                     std::uint64_t &reservedBytes, std::uint32_t deadline) noexcept {
+            if (decision.reason == NetworkBudgetOutcome::Oversized) {
+                decision.status = ReplicationSelection::Oversized;
+                ++used.oversized;
+                return;
+            }
+            if (decision.reason == NetworkBudgetOutcome::Selected) {
+                decision.status = ReplicationSelection::Selected;
+                ++used.selected;
+                used.bytes += item.bytes;
+                used.fields += item.fields;
+                used.workMicros += item.workMicros;
+                used.tokensRemaining -= item.bytes;
+                return;
+            }
+            ++used.deferred;
+            // A work grant can alternate with token availability. Only the excess may fund cheaper rows.
+            if (!reservedBytes && (item.traffic <= ReplicationTraffic::Spawn || decision.age == deadline))
+                reservedBytes = item.bytes;
+        }
+
+        /** @brief Publish at most one matching row without changing the scheduling decision. */
+        void ObserveDecision(const NetworkObjectProbe *probe, const ReplicationDecision &decision, const ReplicationCandidate &item) {
+            if (probe && probe->session == decision.cut.session && probe->recipient == decision.cut.recipient &&
+                probe->object == item.object)
+                (void)probe->debugger.Observe(probe->source, ScheduleRecord(decision, item));
         }
 
         /** @brief Validate the full input before suppressing quiet rows the scheduler would otherwise never see. */
@@ -265,7 +296,8 @@ namespace Horo::Network {
         started_ = true;
         cut_ = cut;
         ReplicationSchedule used{};
-        bool reserve = false;
+        used.tokensRemaining = tokens_;
+        std::uint64_t reservedBytes{};
         DispatchQueues queues(output, records, weights_.has_value());
         const bool competing = !queues.state.empty() && !queues.cosmetic.empty();
         if (!competing)
@@ -274,28 +306,11 @@ namespace Horo::Network {
             auto &decision = queues.Next(records, deadline, cosmeticDeficit_);
             decision.dispatchOrder = i;
             const auto &item = records[decision.sourceIndex];
-            const auto reason = Decide(item, allowance_, used, reserve, tokens_, workMicros);
-            decision.reason = reason;
-            if (reason == NetworkBudgetOutcome::Oversized) {
-                decision.status = ReplicationSelection::Oversized;
-                ++used.oversized;
-            } else if (reason != NetworkBudgetOutcome::Selected) {
-                ++used.deferred;
-                // Do not drain a partially replenished bucket ahead of the oldest required record.
-                if ((item.traffic <= ReplicationTraffic::Spawn || decision.age == deadline) && item.bytes > tokens_)
-                    reserve = true;
-            } else {
-                decision.status = ReplicationSelection::Selected;
-                ++used.selected;
-                used.bytes += item.bytes;
-                used.fields += item.fields;
-                used.workMicros += item.workMicros;
-                tokens_ -= item.bytes;
-                if (competing)
-                    cosmeticDeficit_ = Charge(cosmeticDeficit_, item, *weights_, allowance_.bytes);
-            }
-            if (probe && probe->session == cut.session && probe->recipient == cut.recipient && probe->object == item.object)
-                (void)probe->debugger.Observe(probe->source, ScheduleRecord(decision, item));
+            decision.reason = Decide(item, allowance_, used, reservedBytes, workMicros);
+            Account(item, decision, used, reservedBytes, deadline);
+            if (competing && decision.status == ReplicationSelection::Selected)
+                cosmeticDeficit_ = Charge(cosmeticDeficit_, item, *weights_, allowance_.bytes);
+            ObserveDecision(probe, decision, item);
             decision.recovery = Recovery(item, decision.status, cut.tick - item.eligibleSince, profile_);
             used.recovery = std::max(used.recovery, decision.recovery);
             if (decision.status != ReplicationSelection::Selected && decision.age == deadline)
@@ -305,7 +320,7 @@ namespace Horo::Network {
             RestoreOrder(output);
         used.cosmeticDeficit = cosmeticDeficit_;
         retired_ = used.recovery == ReplicationRecovery::Disconnect;
-        used.tokensRemaining = tokens_;
+        tokens_ = used.tokensRemaining;
         return Outcome::Success(used);
     }
 
