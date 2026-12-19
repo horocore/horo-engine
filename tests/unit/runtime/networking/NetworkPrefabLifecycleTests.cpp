@@ -141,6 +141,38 @@ namespace Horo::Network {
         };
     }  // namespace
 
+    TEST_CASE_METHOD(PrefabWorld, "Replica Prefab groups require distinct Scene slots even for local-only siblings",
+                     "[unit][network][replication][prefab]") {
+        Activate(ReplicationExecutionRole::SimulatedClient);
+        auto aliased = members;
+        aliased[1] = members[0];
+        SECTION("same entity appears in both cooked slots") {}
+        SECTION("two generations of the same Scene slot cannot coexist") {
+            ++aliased[1].entity.generation;
+        }
+
+        const auto initial = lifecycle.ObjectMappingRevision();
+        const auto invalidSpawn = lifecycle.PrepareReplicaPrefab(work, spawn, aliased, true);
+        CHECK(invalidSpawn.HasError());
+        if (invalidSpawn.HasError())
+            CHECK(invalidSpawn.ErrorValue().code.Value() == NetworkErrors::ReplicationWorldInvalid.code.Value());
+        CHECK(lifecycle.ObjectMappingRevision() == initial);
+        CHECK(Snapshot().Mapping().Entries().empty());
+
+        Publish(lifecycle.PrepareReplicaPrefab(work, spawn, members, true));
+        const auto published = lifecycle.ObjectMappingRevision();
+        const auto before = Snapshot();
+        RequireError(lifecycle.PrepareReplicaPrefab(work, spawn, aliased, false), NetworkErrors::ReplicationWorldInvalid);
+        CHECK(lifecycle.ObjectMappingRevision() == published);
+        const auto after = Snapshot();
+        REQUIRE(after.Mapping().Entries().size() == 2);
+        CHECK(after.Mapping().Entries()[0] == before.Mapping().Entries()[0]);
+        CHECK(after.Mapping().Entries()[1] == before.Mapping().Entries()[1]);
+
+        Publish(lifecycle.PrepareReplicaPrefab(work, spawn, members, false));
+        CHECK(Snapshot().Mapping().Entries().empty());
+    }
+
     TEST_CASE_METHOD(PrefabWorld, "Replica Prefab retirement requires every replicated member of a sparse occurrence",
                      "[unit][network][replication][prefab]") {
         Activate(ReplicationExecutionRole::SimulatedClient);

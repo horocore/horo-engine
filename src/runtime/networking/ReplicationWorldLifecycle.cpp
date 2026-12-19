@@ -7,6 +7,7 @@
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <algorithm>
+#include <array>
 #include <exception>
 #include <limits>
 #include <new>
@@ -230,6 +231,22 @@ namespace Horo::Network {
                 previous = published.provenance.authoredObject;
             }
             return Result<void>::Success();
+        }
+
+        /** @brief Sparse mappings still require distinct live Scene slots for local-only siblings. */
+        bool DistinctPrefabMembers(Runtime::SceneRuntimeId scene, std::span<const Runtime::EntityRef> members) noexcept {
+            std::array<std::uint32_t, MaximumNetworkPrefabEntities> storage;
+            if (members.size() > storage.size())
+                return false;
+            auto slots = std::span{storage}.first(members.size());
+            for (std::size_t index = 0; index < members.size(); ++index) {
+                const auto &member = members[index];
+                if (!member.IsValid() || member.runtime != scene)
+                    return false;
+                slots[index] = member.entity.index;
+            }
+            std::ranges::sort(slots);
+            return std::ranges::adjacent_find(slots) == slots.end();
         }
     }  // namespace
 
@@ -691,12 +708,10 @@ namespace Horo::Network {
         using Prepared = Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>;
         if (!spawn.spawn || spawn.session != request.session || spawn.spawn->recipe.entityCount != members.size())
             return Failure<std::unique_ptr<Runtime::SceneStructuralCandidate>>(NetworkErrors::ReplicationWorldInvalid);
-        if (std::ranges::any_of(members, [&request](Runtime::EntityRef entity) {
-            return !entity.IsValid() || entity.runtime != request.scene;
-        }))
-            return Failure<std::unique_ptr<Runtime::SceneStructuralCandidate>>(NetworkErrors::ReplicationWorldInvalid);
         if (auto valid = ValidateNetworkPrefabLifecycle(spawn); valid.HasError())
             return Prepared::Failure(valid.ErrorValue());
+        if (!DistinctPrefabMembers(request.scene, members))
+            return Prepared::Failure(MakeError(NetworkErrors::ReplicationWorldInvalid));
         const auto count = spawn.spawn->members.size();
         const auto added = creating ? count : 0;
         const auto retired = creating ? 0 : count;

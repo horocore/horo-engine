@@ -214,6 +214,11 @@ used for authored discovery. Members without an admitted owner stay local.
 Scene travel and shutdown revoke the old grant, and the client factory receives
 no authority grant.
 
+Both creation and retirement validate distinct Scene entity slots across the
+entire cooked group, including local-only siblings. Two generations of one slot
+cannot coexist in a single transaction. Rejection leaves the published mapping
+intact.
+
 Each published Prefab mapping carries the cooked asset ID and verified
 envelope digest, the complete prepared entity count, and the member's
 position in that order. Local-only members still occupy their prepared slots.
