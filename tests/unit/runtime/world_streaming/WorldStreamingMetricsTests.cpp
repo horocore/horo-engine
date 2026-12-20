@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -34,7 +35,31 @@ namespace Horo::WorldStreaming {
                 captured_.push_back({record, *descriptor});
             }
 
-            void Flush() override {}
+            /** @brief Park the dispatcher outside its queue mutex for an exact, bounded series census. */
+            void Flush() override {
+                std::unique_lock lock(mutex_);
+                if (!pause_)
+                    return;
+                parked_ = true;
+                changed_.notify_all();
+                changed_.wait_for(lock, std::chrono::seconds{5}, [this] {
+                    return !pause_;
+                });
+            }
+
+            bool PauseAtFlush() {
+                std::unique_lock lock(mutex_);
+                pause_ = true;
+                return changed_.wait_for(lock, std::chrono::seconds{2}, [this] {
+                    return parked_;
+                });
+            }
+
+            void Resume() {
+                std::lock_guard lock(mutex_);
+                pause_ = false;
+                changed_.notify_all();
+            }
 
             [[nodiscard]] std::vector<CapturedMetric> Snapshot() const {
                 std::lock_guard lock(mutex_);
@@ -42,19 +67,26 @@ namespace Horo::WorldStreaming {
             }
 
         private:
+            std::condition_variable changed_;
+            bool pause_{};
+            bool parked_{};
             mutable std::mutex mutex_;
             std::vector<CapturedMetric> captured_;
         };
 
         class MetricsSession final {
         public:
-            explicit MetricsSession(const Telemetry::MetricCollectionLevel level, const std::size_t capacity = 1024) {
+            explicit MetricsSession(const Telemetry::MetricCollectionLevel level,
+                                    std::chrono::milliseconds interval = std::chrono::seconds{1}) {
                 static_cast<void>(Telemetry::Runtime::Shutdown());
                 sink = std::make_shared<MetricCaptureSink>();
-                REQUIRE(Telemetry::Runtime::Initialize({.queueCapacity = capacity, .metricCollectionLevel = level}, sink));
+                REQUIRE(
+                    Telemetry::Runtime::Initialize({.queueCapacity = 1024, .sinkFlushInterval = interval, .metricCollectionLevel = level},
+                                                   sink));
             }
 
             ~MetricsSession() {
+                sink->Resume();
                 static_cast<void>(Telemetry::Runtime::Shutdown());
             }
 
@@ -242,10 +274,13 @@ namespace Horo::WorldStreaming {
 
     TEST_CASE("World Streaming publishes the complete bounded metric family without identity dimensions",
               "[unit][world_streaming][metrics][cardinality]") {
-        MetricsSession telemetry{Telemetry::MetricCollectionLevel::Detailed};
+        MetricsSession telemetry{Telemetry::MetricCollectionLevel::Detailed, std::chrono::milliseconds{1}};
         auto binding = OwnedAvailableBinding(Telemetry::MetricCollectionLevel::Detailed);
+        // Producers intentionally drop on queue contention. The entire batch fits while dispatch is paused.
+        REQUIRE(telemetry.sink->PauseAtFlush());
         const auto before = Telemetry::Runtime::GetStatistics();
         PublishSampleSequence(binding);
+        telemetry.sink->Resume();
         REQUIRE(Telemetry::Runtime::Flush(std::chrono::seconds{2}));
 
         const auto captured = telemetry.sink->Snapshot();
@@ -264,17 +299,22 @@ namespace Horo::WorldStreaming {
         }
         REQUIRE(series.size() == 22);
         const auto after = Telemetry::Runtime::GetStatistics();
-        REQUIRE(after.acceptedRecords - before.acceptedRecords + after.droppedRecords - before.droppedRecords == 32 * 22);
+        REQUIRE(after.droppedRecords == before.droppedRecords);
+        REQUIRE(after.acceptedRecords - before.acceptedRecords == 32 * 22);
     }
 
     TEST_CASE("Core collection omits detailed stages while retaining all aggregate streaming health", "[unit][world_streaming][metrics]") {
-        MetricsSession telemetry{Telemetry::MetricCollectionLevel::Core};
+        MetricsSession telemetry{Telemetry::MetricCollectionLevel::Core, std::chrono::milliseconds{1}};
         auto binding = OwnedAvailableBinding(Telemetry::MetricCollectionLevel::Core);
+        // Producers intentionally drop on queue contention. The entire batch fits while dispatch is paused.
+        REQUIRE(telemetry.sink->PauseAtFlush());
         const auto before = Telemetry::Runtime::GetStatistics();
         PublishSampleSequence(binding);
+        telemetry.sink->Resume();
         REQUIRE(Telemetry::Runtime::Flush(std::chrono::seconds{2}));
         const auto after = Telemetry::Runtime::GetStatistics();
-        REQUIRE(after.acceptedRecords - before.acceptedRecords + after.droppedRecords - before.droppedRecords == 32 * 17);
+        REQUIRE(after.droppedRecords == before.droppedRecords);
+        REQUIRE(after.acceptedRecords - before.acceptedRecords == 32 * 17);
         std::set<std::tuple<std::string, std::uint16_t>> series;
         const auto captured = telemetry.sink->Snapshot();
         for (const CapturedMetric &entry : captured) {
