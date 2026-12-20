@@ -469,6 +469,20 @@ namespace Horo::Editor {
         CHECK_FALSE(witness.Matches(Fixture::Spatial()));
     }
 
+    TEST_CASE("Preview admission requires an owning source lease even when the address matches", "[unit][editor][pcg][preview][cache]") {
+        Fixture fixture;
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        const auto initial = fixture.Complete();
+        REQUIRE(initial.overlay);
+        auto request = fixture.Request();
+        auto &source = request.document.source;
+        source = std::shared_ptr<const PCGGraphAsset>{std::shared_ptr<const PCGGraphAsset>{}, source.get()};
+        REQUIRE(source);
+        REQUIRE(source.use_count() == 0);
+        CHECK(fixture.preview.Request(std::move(request)).HasError());
+        CHECK(fixture.Advance().overlay == initial.overlay);
+    }
+
     TEST_CASE("An accepted cached preview cannot cross source replacement with equal revision counters",
               "[unit][editor][pcg][preview][cache]") {
         Fixture fixture;
@@ -482,6 +496,13 @@ namespace Horo::Editor {
         }
         SECTION("different asset") {
             current.asset = Asset(8);
+        }
+        SECTION("a replacement owner keeps the exact same object alive") {
+            const auto prior = current.source;
+            const auto lease = std::make_shared<const std::shared_ptr<const PCGGraphAsset>>(prior);
+            current.source = {lease, prior.get()};
+            REQUIRE(current.source == prior);
+            REQUIRE((current.source.owner_before(prior) || prior.owner_before(current.source)));
         }
         SECTION("a new immutable source root with identical bytes") {
             current.source = std::make_shared<const PCGGraphAsset>(*current.source);
