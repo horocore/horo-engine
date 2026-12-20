@@ -200,6 +200,69 @@ namespace Horo::Terrain {
         RequireError(NormalizeTerrainSource(request, {}), TerrainSourceErrors::DecoderFailed);
     }
 
+    TEST_CASE("External terrain raster probes must fit their channel before decoding", "[terrain][import][probe]") {
+        const auto bytes = Bytes({1, 0, 2, 0, 3, 0, 4, 0});
+        auto request = Request(bytes, TerrainRasterFormat::RawU16);
+        auto external = Raster(bytes, TerrainRasterFormat::External);
+        external.formatId = "test.role";
+        TerrainRasterDecodeInfo info;
+        SECTION("height requires at least sixteen bits") {
+            request.height = external;
+            info = {TerrainRasterFormat::RawU8, 4};
+        }
+        SECTION("weights cannot be floating point") {
+            request.weights = {external};
+            info = {TerrainRasterFormat::RawF32, 16};
+        }
+        SECTION("holes require exactly eight bits") {
+            request.holes = external;
+            info = {TerrainRasterFormat::RawU16, 8};
+        }
+        request.decoder = std::make_shared<InvalidProbeDecoder>(info);
+        RequireError(NormalizeTerrainSource(request, {}), TerrainSourceErrors::UnsupportedFormat);
+    }
+
+    TEST_CASE("Terrain cancellation between decoder calls prevents further channel work", "[terrain][import][probe]") {
+        struct StoppingDecoder final : ITerrainRasterDecoder {
+            CancellationSource stop;
+            bool cancelAtProbe{};
+            mutable int probes{};
+            mutable int decodes{};
+
+            Result<TerrainRasterDecodeInfo> Probe(const TerrainRasterInput &, const CancellationToken &) const override {
+                ++probes;
+                if (cancelAtProbe)
+                    stop.RequestCancellation();
+                return Result<TerrainRasterDecodeInfo>::Success({TerrainRasterFormat::RawU16, 8});
+            }
+
+            Result<void> DecodeInto(const TerrainRasterInput &, std::span<std::byte> output, const CancellationToken &) const override {
+                ++decodes;
+                std::ranges::fill(output, std::byte{1});
+                stop.RequestCancellation();
+                return Result<void>::Success();
+            }
+        };
+
+        auto decoder = std::make_shared<StoppingDecoder>();
+        const auto bytes = Bytes({1, 0, 2, 0, 3, 0, 4, 0});
+        auto request = Request(bytes, TerrainRasterFormat::External);
+        request.height.formatId = "test.constant-u16";
+        request.weights = {request.height};
+        request.decoder = decoder;
+        SECTION("probe requested cancellation") {
+            decoder->cancelAtProbe = true;
+        }
+        SECTION("first channel requested cancellation after writing") {
+            decoder->cancelAtProbe = false;
+        }
+        RequireError(NormalizeTerrainSource(request, decoder->stop.Token()), TerrainSourceErrors::Cancelled);
+        CHECK(decoder->probes == 1);
+        CHECK(decoder->decodes == (decoder->cancelAtProbe ? 0 : 1));
+        request.decoder = std::make_shared<ConstantDecoder>();
+        REQUIRE(NormalizeTerrainSource(request, {}).HasValue());
+    }
+
     TEST_CASE("Unsupported or malformed grayscale PNG inputs fail before publication", "[terrain][import]") {
         const auto png = Hex("89504e470d0a1a0a0000000d4948445200000002000000021000000000074d8ebb0000001249444154789c63606064606260606660010"
                              "0002b000b63bf1b1a0000000049454e44ae426082");

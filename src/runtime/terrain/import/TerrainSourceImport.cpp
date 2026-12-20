@@ -55,23 +55,28 @@ namespace Horo::Terrain {
                    std::isfinite(coordinates.originZ + static_cast<double>(height - 1U) * coordinates.spacingZ);
         }
 
-        [[nodiscard]] Result<std::uint32_t> ValidateRaster(const TerrainRasterInput &raster, const std::uint32_t width,
-                                                           const std::uint32_t height, const bool allowU8, const bool allowF32) {
-            if (raster.width != width || raster.height != height)
-                return Failed<std::uint32_t>(TerrainSourceErrors::InvalidDimensions);
-            if (raster.byteOrder >= TerrainByteOrder::Count)
+        enum class RasterRole {
+            Height,
+            Weight,
+            Hole
+        };
+
+        /** @brief Apply the same role and extent rules to external probes and actual raw storage. */
+        [[nodiscard]] Result<std::uint32_t> ValidateRaster(const TerrainRasterDecodeInfo &info, const std::uint64_t samples,
+                                                           const RasterRole role) {
+            if (info.byteOrder >= TerrainByteOrder::Count)
                 return Failed<std::uint32_t>(TerrainSourceErrors::UnsupportedFormat);
             std::uint32_t bytesPerSample = 0;
             using enum TerrainRasterFormat;
-            switch (raster.format) {
+            switch (info.format) {
                 case RawU8:
-                    bytesPerSample = allowU8 ? 1U : 0U;
+                    bytesPerSample = role == RasterRole::Height ? 0U : 1U;
                     break;
                 case RawU16:
-                    bytesPerSample = 2U;
+                    bytesPerSample = role == RasterRole::Hole ? 0U : 2U;
                     break;
                 case RawF32:
-                    bytesPerSample = allowF32 ? 4U : 0U;
+                    bytesPerSample = role == RasterRole::Height ? 4U : 0U;
                     break;
                 case PngGray:
                 case External:
@@ -80,7 +85,7 @@ namespace Horo::Terrain {
             }
             if (bytesPerSample == 0)
                 return Failed<std::uint32_t>(TerrainSourceErrors::UnsupportedFormat);
-            if (const auto required = static_cast<std::uint64_t>(width) * height * bytesPerSample; raster.bytes.size() != required)
+            if (info.decodedBytes != samples * bytesPerSample)
                 return Failed<std::uint32_t>(TerrainSourceErrors::InvalidBytes);
             return Result<std::uint32_t>::Success(bytesPerSample);
         }
@@ -144,8 +149,8 @@ namespace Horo::Terrain {
 
         /** @brief Gives a contribution only pre-admitted output storage and contains all contribution failures. */
         [[nodiscard]] Result<void> PrepareExternalRaster(const TerrainSourceImportRequest &request, TerrainRasterInput &raster,
-                                                         const std::uint64_t samples, const std::uint64_t maximumDecoded,
-                                                         std::vector<std::vector<std::byte>> &storage,
+                                                         const RasterRole role, const std::uint64_t samples,
+                                                         const std::uint64_t maximumDecoded, std::vector<std::vector<std::byte>> &storage,
                                                          const CancellationToken &cancellation) {
             if (raster.formatId.empty() || !request.decoder)
                 return Failed<void>(TerrainSourceErrors::UnsupportedFormat);
@@ -154,30 +159,15 @@ namespace Horo::Terrain {
                 if (info.HasError())
                     return Result<void>::Failure(info.ErrorValue());
                 const TerrainRasterDecodeInfo decoded = info.Value();
-                std::uint64_t bytesPerSample{};
-                using enum TerrainRasterFormat;
-                switch (decoded.format) {
-                    case RawU8:
-                        bytesPerSample = 1;
-                        break;
-                    case RawU16:
-                        bytesPerSample = 2;
-                        break;
-                    case RawF32:
-                        bytesPerSample = 4;
-                        break;
-                    case PngGray:
-                    case External:
-                    case Count:
-                        break;
-                }
-                if (bytesPerSample == 0 || decoded.byteOrder >= TerrainByteOrder::Count)
-                    return Failed<void>(TerrainSourceErrors::UnsupportedFormat);
-                if (decoded.decodedBytes != samples * bytesPerSample)
-                    return Failed<void>(TerrainSourceErrors::InvalidBytes);
+                if (cancellation.IsCancellationRequested())
+                    return Failed<void>(TerrainSourceErrors::Cancelled);
+                if (auto validated = ValidateRaster(decoded, samples, role); validated.HasError())
+                    return Result<void>::Failure(validated.ErrorValue());
                 if (decoded.decodedBytes > maximumDecoded)
                     return Failed<void>(TerrainSourceErrors::LimitExceeded);
                 storage.emplace_back(static_cast<std::size_t>(decoded.decodedBytes));
+                if (cancellation.IsCancellationRequested())
+                    return Failed<void>(TerrainSourceErrors::Cancelled);
                 if (auto written = request.decoder->DecodeInto(raster, storage.back(), cancellation); written.HasError())
                     return written;
                 raster.format = decoded.format;
@@ -190,7 +180,7 @@ namespace Horo::Terrain {
 
         /** @brief Resolves one format into owned raw bytes while charging candidate and decoder overlap. */
         [[nodiscard]] Result<void> PrepareOneRaster(const TerrainSourceImportRequest &request, TerrainRasterInput &raster,
-                                                    const std::uint64_t samples, std::uint64_t &decodeBudget,
+                                                    const RasterRole role, const std::uint64_t samples, std::uint64_t &decodeBudget,
                                                     std::vector<std::vector<std::byte>> &storage, const CancellationToken &cancellation) {
             if (raster.rowOrder >= TerrainRowOrder::Count)
                 return Failed<void>(TerrainSourceErrors::UnsupportedFormat);
@@ -208,7 +198,7 @@ namespace Horo::Terrain {
                 raster.format = value.format;
                 raster.byteOrder = TerrainByteOrder::Little;
                 storage.push_back(std::move(value.bytes));
-            } else if (auto result = PrepareExternalRaster(request, raster, samples, maximumDecoded, storage, cancellation);
+            } else if (auto result = PrepareExternalRaster(request, raster, role, samples, maximumDecoded, storage, cancellation);
                        result.HasError()) {
                 return result;
             }
@@ -227,35 +217,29 @@ namespace Horo::Terrain {
                                      .decodedStorage = {},
                                      .heightBytes = 0};
             prepared.decodedStorage.reserve(2 + request.weights.size());
-            auto prepare = [&](TerrainRasterInput &raster) {
-                return PrepareOneRaster(request, raster, samples, decodeBudget, prepared.decodedStorage, cancellation);
+            auto prepare = [&](TerrainRasterInput &raster, const RasterRole role) -> Result<std::uint32_t> {
+                if (cancellation.IsCancellationRequested())
+                    return Failed<std::uint32_t>(TerrainSourceErrors::Cancelled);
+                if (raster.width != request.height.width || raster.height != request.height.height)
+                    return Failed<std::uint32_t>(TerrainSourceErrors::InvalidDimensions);
+                if (auto result = PrepareOneRaster(request, raster, role, samples, decodeBudget, prepared.decodedStorage, cancellation);
+                    result.HasError())
+                    return Result<std::uint32_t>::Failure(result.ErrorValue());
+                if (cancellation.IsCancellationRequested())
+                    return Failed<std::uint32_t>(TerrainSourceErrors::Cancelled);
+                return ValidateRaster({raster.format, raster.bytes.size(), raster.byteOrder}, samples, role);
             };
-            if (auto result = prepare(prepared.height); result.HasError())
-                return Result<PreparedRasters>::Failure(result.ErrorValue());
-            for (TerrainRasterInput &weight : prepared.weights) {
-                if (auto result = prepare(weight); result.HasError())
-                    return Result<PreparedRasters>::Failure(result.ErrorValue());
-            }
-            if (prepared.holes) {
-                if (auto result = prepare(*prepared.holes); result.HasError())
-                    return Result<PreparedRasters>::Failure(result.ErrorValue());
-            }
-            if (cancellation.IsCancellationRequested())
-                return Failed<PreparedRasters>(TerrainSourceErrors::Cancelled);
-            auto heightBytes = ValidateRaster(prepared.height, request.height.width, request.height.height, false, true);
+            const auto heightBytes = prepare(prepared.height, RasterRole::Height);
             if (heightBytes.HasError())
                 return Result<PreparedRasters>::Failure(heightBytes.ErrorValue());
             prepared.heightBytes = heightBytes.Value();
-            for (const TerrainRasterInput &weight : prepared.weights) {
-                if (auto result = ValidateRaster(weight, request.height.width, request.height.height, true, false); result.HasError())
+            for (TerrainRasterInput &weight : prepared.weights) {
+                if (auto result = prepare(weight, RasterRole::Weight); result.HasError())
                     return Result<PreparedRasters>::Failure(result.ErrorValue());
             }
             if (prepared.holes) {
-                if (auto result = ValidateRaster(*prepared.holes, request.height.width, request.height.height, true, false);
-                    result.HasError())
+                if (auto result = prepare(*prepared.holes, RasterRole::Hole); result.HasError())
                     return Result<PreparedRasters>::Failure(result.ErrorValue());
-                if (prepared.holes->format != TerrainRasterFormat::RawU8)
-                    return Failed<PreparedRasters>(TerrainSourceErrors::UnsupportedFormat);
             }
             return Result<PreparedRasters>::Success(std::move(prepared));
         }
