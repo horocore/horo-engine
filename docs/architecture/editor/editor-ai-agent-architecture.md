@@ -2130,9 +2130,19 @@ frame cost and native renderer parity to backend qualification.
 | macOS arm64 focused editor and MCP | `HoroEditorViewportPresentationTests` checks that the review action is inert without agent admission. `HoroEditorAgentWorkspaceTests` and the chat panel fixture cover the exact, opt-in viewport evidence. `HoroMcpEditorTestTests` compares numeric results and failures across the two authenticated transports. |
 | Headless Scene transaction and MCP contracts | `HoroSceneDocumentCoreTests` verifies that one approved creation, rename, and removal batch produces one undo entry and that stale or cancelled reviews publish nothing. `HoroMcpEditorTestTests` checks trace identity and sample bounds at delivery and rejects stale or partial brush observations before opening a review. |
 | Editor panel fixture | The `[viewport]` cases in `HoroEditorLocalAgentPanelRenderTests` exercise the numeric preview and transform disclosure controls. If the selection or camera changes during the component read, the panel withdraws the old preview and requires a fresh review. |
-| Windows workspace lifecycle | The `[debug-capture]` cases in `HoroEditorWorkspaceControllerTests` verify that a Play attempt cancels the renderer's authored capture. In the scene without an authored camera, returning to Edit rejects the old capture approval and admits a fresh one. |
+| Windows and Linux workspace lifecycle | The `[debug-capture]` cases in `HoroEditorWorkspaceControllerTests` verify that a Play attempt cancels the renderer's authored capture. In the scene without an authored camera, returning to Edit rejects the old capture approval and admits a fresh one. |
+| Linux x86-64 Release, GCC 14.2 | Both MCP adapters rejected viewport overlap reports that omitted an intersection, overstated its area or referenced a peer outside the visible region. Workspace tests covered selection replacement, review cancellation, autosave and group undo. |
+| Linux offscreen OpenGL | The software-rendered capture test verified an 80 × 74 crop from the top left at (19, 17) and withdrew the capture when authorization ended. |
 | Windows native OpenGL | The `[image-capture]` case in `HoroEditorViewportOpenGLSmoke` checks the requested crop pixels and withdrawal after authorization ends. |
 | Linux Vulkan with Xvfb and software rendering | The `[image-capture]` case in `HoroEditorVulkanPresentationSmoke` uses the locked viewport shader package. It checks crop pixels, revocation after copy submission, and presentation of the next frame. |
+
+To repeat the Linux capture check with Mesa and SDL offscreen support, run
+the following from the build directory.
+
+```sh
+SDL_VIDEO_DRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless \
+  ./tests/HoroEditorViewportOpenGLSmoke '[image-capture]'
+```
 
 For the manual editor sequence, open a scene with two distinguishable objects.
 Open a viewport review with the first object selected and toggle transform
