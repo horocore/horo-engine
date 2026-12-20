@@ -2,15 +2,34 @@
 #include "../../support/SceneAllocationQualification.h"
 #include "../runtime/prefab/PrefabLayerOverrideTestSupport.h"
 #include "Horo/Prefab/PrefabHierarchyOverrides.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "PrefabDocumentSessionTestSupport.h"
 
 #include <fstream>
+#include <vector>
 
 namespace Horo::Editor {
     namespace {
         using namespace Prefab::LayerTest;
         using namespace Prefab::ValueTestSupport;
         using Fixture = PrefabDocumentSessionTestSupport::Fixture;
+
+        /** @brief Reproduce identical rows and revision without sharing the captured publication. */
+        Assets::AssetRegistrySnapshot IndependentPublication(const Assets::AssetRegistrySnapshot &captured) {
+            Assets::AssetRegistry other;
+            const auto records = captured.Records();
+            REQUIRE(other.Publish(std::vector<Assets::AssetRecord>(records.begin(), records.end())).status ==
+                    Assets::AssetRegistryBuildStatus::Complete);
+            const auto snapshot = other.Snapshot();
+            REQUIRE(snapshot.Revision() == captured.Revision());
+            REQUIRE_FALSE(snapshot.SharesPublication(captured));
+            return snapshot;
+        }
+
+        void RequireStale(const Result<void> &result) {
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == Prefab::PrefabErrors::ResolutionStale.code.Value());
+        }
 
         /** @brief Opens an actual canonical layered source through the same document/sidecar authority used by the workspace. */
         void OpenLayer(Fixture &fixture, bool nested = false) {
@@ -46,6 +65,24 @@ namespace Horo::Editor {
         }
     }  // namespace
 
+    TEST_CASE("Prefab stage replacement rejects an unrelated registry without retiring the published preview", "[editor][prefab][layer]") {
+        Fixture fixture;
+        const auto sources = fixture.Capture();
+        const auto registry = fixture.project.registry.Snapshot();
+        const auto &resolver = sources.sources.resolver;
+        REQUIRE(fixture.document->ActivateStage(registry, resolver, {41}).HasValue());
+        const auto preview = fixture.document->StageView();
+        REQUIRE(preview);
+        const auto initial = fixture.document->Snapshot();
+        RequireStale(fixture.document->ActivateStage(IndependentPublication(registry), resolver, {42}));
+        REQUIRE(fixture.document->StageView());
+        CHECK(fixture.document->StageView()->SameIncarnation(*preview));
+        CHECK(fixture.document->Snapshot().previewRevision == initial.previewRevision);
+        CHECK_FALSE(fixture.document->Snapshot().dirty);
+        REQUIRE(fixture.document->ActivateStage(registry, resolver, {43}).HasValue());
+        CHECK(fixture.document->Snapshot().previewRevision == initial.previewRevision + 1);
+    }
+
     TEST_CASE("Stage hierarchy edits preserve nested mounts and publish one reversible source transaction", "[editor][prefab][hierarchy]") {
         Fixture fixture;
         OpenLayer(fixture, true);
@@ -66,6 +103,11 @@ namespace Horo::Editor {
         CHECK_FALSE(fixture.document->Snapshot().canUndo);
         edits.changes.front().child = {8};
         edits.changes.push_back({{9}, 2, Prefab::AddPrefabChild{{8}, "Leaf", {}}});
+        RequireStale(
+            fixture.document->ApplyStageHierarchy(initial.fence, edits, IndependentPublication(graph.registry.Snapshot()), dependencies));
+        CHECK(fixture.document->Snapshot().source == initial.source);
+        CHECK_FALSE(fixture.document->Snapshot().dirty);
+        CHECK_FALSE(fixture.document->Snapshot().canUndo);
         const auto applied = apply();
         INFO((applied.HasError() ? applied.ErrorValue().message : "Hierarchy accepted"));
         REQUIRE(applied.HasValue());
@@ -91,6 +133,13 @@ namespace Horo::Editor {
         SECTION("A compatible parent publishes one reversible source revision") {
             graph.AddParent(92, 91, Revision(1));
             const auto dependencies = graph.Snapshot();
+            const auto foreign = IndependentPublication(graph.registry.Snapshot());
+            RequireStale(fixture.document->ChangeVariantBase(initial.fence, *initial.source->Data().composition->variantParent, foreign,
+                                                             dependencies));
+            RequireStale(fixture.document->ChangeVariantBase(initial.fence, replacement, foreign, dependencies));
+            CHECK(fixture.document->Snapshot().source == initial.source);
+            CHECK_FALSE(fixture.document->Snapshot().dirty);
+            CHECK_FALSE(fixture.document->Snapshot().canUndo);
             REQUIRE(fixture.document->ChangeVariantBase(initial.fence, replacement, graph.registry.Snapshot(), dependencies).HasValue());
             const auto changed = fixture.document->Snapshot();
             REQUIRE(changed.dirty);

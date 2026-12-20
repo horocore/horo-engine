@@ -85,6 +85,8 @@ namespace Horo::Editor {
                                                                                  const Assets::AssetRegistrySnapshot &registry,
                                                                                  const Prefab::PrefabSourceResolverSnapshot &dependencies,
                                                                                  const CancellationToken &cancellation) const {
+        if (!dependencies.DependencyGraph().SharesPublication(registry))
+            return Result<Prefab::EffectivePrefabCandidate>::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
         std::vector<Prefab::PrefabDependencySource> sources;
         for (const auto &dependency : dependencies.Sources())
             if (dependency.document.Data().assetId != draft.Data().assetId)

@@ -206,7 +206,7 @@ namespace Horo::Editor {
             const auto &original = source_->Data();
             if (!original.composition || !original.composition->variantParent || !parent.IsValid() || original.assetId == parent.Asset())
                 return Result<void>::Failure(MakeError(Prefab::PrefabErrors::CompositionInvalid));
-            if (dependencies.RegistryRevision() != registry.Revision())
+            if (!dependencies.DependencyGraph().SharesPublication(registry))
                 return Result<void>::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
             if (*original.composition->variantParent == parent)
                 return Result<void>::Success();
