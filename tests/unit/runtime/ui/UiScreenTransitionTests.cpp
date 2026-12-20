@@ -591,6 +591,42 @@ namespace Horo::Runtime::Ui {
             CHECK(f.screen.CanReclaim());
         }
 
+        TEST_CASE("Terminal screen transitions close document admission without revoking an earlier borrow",
+                  "[runtime_ui][screen_transition][lifetime]") {
+            Fixture f;
+            f.Boot();
+            auto old = f.screen.Acquire().Value();
+            const auto operation = f.screen.Begin(f.Request(2), 1).Value();
+            f.Pump();
+            REQUIRE(f.screen.PrepareAssets(operation, 1).HasValue());
+            const auto *borrowed = f.screen.LoadedDocument();
+            REQUIRE(borrowed);
+            SECTION("cancelled") {
+                REQUIRE(f.screen.Cancel(operation).HasValue());
+                CHECK(f.screen.IsCurrent(old));
+            }
+            SECTION("timed out") {
+                REQUIRE(f.screen.Poll(101).state == UiScreenTransitionState::TimedOut);
+                CHECK(f.screen.IsCurrent(old));
+            }
+            SECTION("stopped") {
+                f.screen.Shutdown();
+                CHECK_FALSE(f.screen.IsCurrent(old));
+            }
+            Tests::AllocationProbe::Measurement measured;
+            const CookedUiDocument *late;
+            {
+                Tests::AllocationProbe::ScopedMeasurement allocations;
+                late = f.screen.LoadedDocument();
+                measured = allocations.Snapshot();
+            }
+            CHECK(measured.requests == 0);
+            CHECK_FALSE(late);
+            CHECK(borrowed->Id() == Stable<UiDocumentId>(1));
+            REQUIRE(f.screen.CollectRetired().HasValue());
+            CHECK_FALSE(f.screen.LoadedDocument());
+        }
+
         TEST_CASE("Screen shutdown during load or readiness cannot activate late work", "[runtime_ui][screen_transition][shutdown]") {
             Fixture f;
             SECTION("loading") {

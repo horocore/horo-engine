@@ -128,7 +128,8 @@ namespace Horo::Runtime::Ui {
          */
         [[nodiscard]] Result<void> PrepareAssets(UiScreenTransitionId operation, std::uint64_t now);
         /** @brief Borrows the exact loaded document for detached host composition.
-         * @return Document after PrepareAssets, or null; borrow ends at Prepare/CollectRetired/owner destruction.
+         * @return Current document while awaiting composition, or null. Closing admission preserves earlier borrows
+         * until Prepare, CollectRetired or owner destruction.
          */
         [[nodiscard]] const CookedUiDocument *LoadedDocument() const noexcept;
         /** @brief Consumes the completed closure and validates a detached complete owner composition.

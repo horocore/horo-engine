@@ -332,9 +332,9 @@ namespace Horo::Runtime::Ui {
 
     /** @copydoc UiScreenTransition::LoadedDocument */
     const CookedUiDocument *UiScreenTransition::LoadedDocument() const noexcept {
-        return storage_ && !storage_->collecting && storage_->loaded && storage_->loading->HasCurrentPublication()
-                   ? &storage_->loaded->document
-                   : nullptr;
+        if (!storage_ || storage_->collecting || storage_->progress.state != UiScreenTransitionState::AwaitingComposition)
+            return nullptr;
+        return storage_->loaded && storage_->loading && storage_->loading->HasCurrentPublication() ? &storage_->loaded->document : nullptr;
     }
 
     /** @copydoc UiScreenTransition::Prepare */
