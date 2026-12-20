@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <memory>
 #include <new>
 #include <type_traits>
 
@@ -67,10 +68,51 @@ namespace Horo::Editor {
             return result;
         }
 
+        /** @brief Both the captured source pairs and the resolver must belong to this workspace publication. */
+        bool UsesPublication(const PrefabHierarchySources &sources, const Assets::AssetRegistrySnapshot &registry) noexcept {
+            return sources.inputs.Registry().SharesPublication(registry) && sources.resolver.DependencyGraph().SharesPublication(registry);
+        }
+
+        /** @brief A mutation needs both a current projection and a loader for the final source check. */
+        bool CanRefreshSources(const std::optional<PrefabHierarchySources> &sources, const PrefabHierarchySourceCapture &capture,
+                               const Assets::AssetRegistrySnapshot &registry) noexcept {
+            return sources && capture && UsesPublication(*sources, registry);
+        }
+
+        /** @brief Return the host lease only after checking both publication pins on the returned capture. */
+        Result<PreparedPrefabHierarchySources> CaptureCurrentSources(
+            const PrefabHierarchySourceCapture &capture, const Assets::AssetRegistrySnapshot &registry,
+            std::span<const Assets::AssetId> roots, const Prefab::PrefabLimitProfile &limits, const CancellationToken &cancellation,
+            const ErrorCodeDescriptor &stale = Prefab::PrefabErrors::ResolutionStale) {
+            auto loaded = capture(registry, roots, limits, cancellation);
+            if (loaded.HasValue() && !UsesPublication(loaded.Value().sources, registry))
+                return Result<PreparedPrefabHierarchySources>::Failure(MakeError(stale));
+            return loaded;
+        }
+
+        /** @brief Resolves the selected authored placement only from a current hierarchy outside recovery. */
+        Result<const SceneSource::ScenePrefabInstanceProjection *> ResolveUnpackPlacement(const EditorWorkspaceViewModel &model,
+                                                                                          const Prefab::PrefabInstanceId instance,
+                                                                                          const bool currentSources) {
+            using Return = Result<const SceneSource::ScenePrefabInstanceProjection *>;
+            const auto &projection = model.prefabHierarchy->sources;
+            if (!projection || model.recoveryAvailable || !currentSources)
+                return Return::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
+            const auto placement = std::ranges::find_if(projection->instances, [&](const auto &entry) {
+                return entry.authored.instanceId == instance;
+            });
+            if (placement == projection->instances.end())
+                return Return::Failure(MakeError(Prefab::PrefabErrors::AddressInvalid));
+            return Return::Success(std::addressof(*placement));
+        }
+
         /** @brief Requires an explicit capture when a requested root is absent from the retained closure. */
-        bool HasRoots(const PrefabHierarchySources &sources, const SceneDocumentSnapshot &document) {
+        bool CanReuseSources(const std::optional<PrefabHierarchySources> &sources, const Assets::AssetRegistrySnapshot &registry,
+                             const SceneDocumentSnapshot &document) {
+            if (!sources || !UsesPublication(*sources, registry))
+                return false;
             return std::ranges::all_of(document.prefabInstances, [&sources](const auto &placement) {
-                return sources.inputs.Find(placement.sourcePrefab.Asset()) != nullptr;
+                return sources->inputs.Find(placement.sourcePrefab.Asset()) != nullptr;
             });
         }
 
@@ -91,7 +133,7 @@ namespace Horo::Editor {
             if (document.prefabInstances.empty())
                 return Result<SceneSource::ScenePrefabProjection>::Success({});
             const SceneSource::SceneSourceView source{document.objects, document.prefabInstances};
-            if (retained && HasRoots(*retained, document))
+            if (CanReuseSources(retained, registry, document))
                 return SceneSource::BuildScenePrefabProjection(source, retained->resolver, context.limits, context.schemas);
             if (!capture)
                 return Result<SceneSource::ScenePrefabProjection>::Failure(MakeError(Prefab::PrefabErrors::DependencyUnavailable));
@@ -99,7 +141,7 @@ namespace Horo::Editor {
             roots.reserve(document.prefabInstances.size());
             for (const auto &placement : document.prefabInstances)
                 roots.push_back(placement.sourcePrefab.Asset());
-            auto loaded = capture(registry, roots, context.limits, cancellation);
+            auto loaded = CaptureCurrentSources(capture, registry, roots, context.limits, cancellation);
             if (loaded.HasError())
                 return Result<SceneSource::ScenePrefabProjection>::Failure(loaded.ErrorValue());
             prepared.emplace(std::move(loaded).Value());
@@ -366,15 +408,11 @@ namespace Horo::Editor {
     Result<SceneCommandResult> EditorWorkspaceController::PrefabHierarchyState::Unpack(EditorWorkspaceController &owner,
                                                                                        const PrefabHierarchyCommand &request) const {
         using Return = Result<SceneCommandResult>;
-        const auto &projection = owner.m_viewModel->prefabHierarchy->sources;
-        if (!projection || !sources || !sourceCapture || owner.m_viewModel->recoveryAvailable ||
-            owner.m_assetRegistry.Revision() != sources->resolver.RegistryRevision())
-            return Return::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
-        const auto placement = std::ranges::find_if(projection->instances, [&](const auto &entry) {
-            return entry.authored.instanceId == request.target.instance;
-        });
-        if (placement == projection->instances.end())
-            return Return::Failure(MakeError(Prefab::PrefabErrors::AddressInvalid));
+        const auto selected = ResolveUnpackPlacement(*owner.m_viewModel, request.target.instance,
+                                                     CanRefreshSources(sources, sourceCapture, owner.m_assetRegistry));
+        if (selected.HasError())
+            return Return::Failure(selected.ErrorValue());
+        const auto *placement = selected.Value();
         const auto limits = owner.PrefabLimits();
         if (limits.HasError())
             return Return::Failure(limits.ErrorValue());
@@ -383,7 +421,7 @@ namespace Horo::Editor {
             return Return::Failure(context.ErrorValue());
         const auto &token = context.Value().cancellation;
         const std::array roots{placement->authored.sourcePrefab.Asset()};
-        const auto fresh = sourceCapture(owner.m_assetRegistry, roots, limits.Value(), token);
+        const auto fresh = CaptureCurrentSources(sourceCapture, owner.m_assetRegistry, roots, limits.Value(), token);
         if (fresh.HasError())
             return Return::Failure(fresh.ErrorValue());
         auto &scene = owner.SceneState();
@@ -417,8 +455,7 @@ namespace Horo::Editor {
         auto selection = OverrideSelectionTarget(*request.revert, entry);
         if (!selection)
             return Return::Failure(MakeError(Prefab::PrefabErrors::AddressInvalid));
-        if (!m_prefabHierarchy->sources || !m_prefabHierarchy->sourceCapture || !m_navigationPrefabSchemas ||
-            m_assetRegistry.Revision() != m_prefabHierarchy->sources->resolver.RegistryRevision())
+        if (!m_navigationPrefabSchemas || !CanRefreshSources(m_prefabHierarchy->sources, m_prefabHierarchy->sourceCapture, m_assetRegistry))
             return Return::Failure(MakeError(Prefab::PrefabErrors::OverrideSourceStale));
         const auto instances = SceneState().document.PrefabInstances();
         const auto instance = std::ranges::find(instances, request.target.instance, &ScenePrefabInstance::instanceId);
@@ -432,7 +469,8 @@ namespace Horo::Editor {
         if (previous.HasError())
             return Return::Failure(previous.ErrorValue());
         const auto cancellation = m_prefabCancellation.Token();
-        const auto fresh = m_prefabHierarchy->sourceCapture(m_assetRegistry, roots, limits.Value(), cancellation);
+        const auto fresh = CaptureCurrentSources(m_prefabHierarchy->sourceCapture, m_assetRegistry, roots, limits.Value(), cancellation,
+                                                 Prefab::PrefabErrors::OverrideSourceStale);
         if (fresh.HasError())
             return Return::Failure(fresh.ErrorValue());
         if (auto current = fresh.Value().sources.inputs.VerifyUnchanged(cancellation); current.HasError())

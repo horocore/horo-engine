@@ -19,6 +19,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Horo::Editor {
     using namespace PrefabWorkspaceTestSupport;
@@ -595,6 +596,47 @@ namespace Horo::Editor {
         REQUIRE(workspace.controller->ViewModel().prefabHierarchy->entries.empty());
         workspace.controller->ProcessCommand(stale);
         CHECK_FALSE(workspace.controller->ViewModel().isDirty);
+    }
+
+    TEST_CASE("Prefab inspector refresh distinguishes registry publications with equal revision numbers", "[editor][prefab][native]") {
+        Workspace workspace;
+        workspace.project.WriteScene(RootValueIntent(workspace.project));
+        workspace.Open(PrefabAsset(10).Asset());
+        auto &owner = *workspace.controller;
+        const auto &model = owner.ViewModel();
+        const auto prior = model.prefabHierarchy;
+        REQUIRE(prior);
+        REQUIRE_FALSE(prior->entries.empty());
+        REQUIRE(prior->entries.front().hasOverrides);
+        const auto revision = model.documentRevision;
+        const auto captures = workspace.captures;
+        const auto original = workspace.project.registry.Snapshot();
+        auto revert = Intent(model, prior->entries.front().target, PrefabHierarchyAction::RevertOverrides);
+        revert.prefabHierarchy->revert = PrefabHierarchyRevert{PrefabHierarchyRevertScope::Instance};
+
+        owner.RefreshAssets(original);
+        CHECK(model.prefabHierarchy == prior);
+        CHECK(workspace.captures == captures);
+
+        Assets::AssetRegistry replacement;
+        REQUIRE(replacement.Publish(std::vector<Assets::AssetRecord>{}).status == Assets::AssetRegistryBuildStatus::Complete);
+        REQUIRE(replacement.Snapshot().Revision() == original.Revision());
+        owner.RefreshAssets(replacement.Snapshot());
+        REQUIRE(model.prefabHierarchy);
+        REQUIRE(model.prefabHierarchy->publication != prior->publication);
+        REQUIRE_FALSE(model.prefabHierarchy->entries.empty());
+        CHECK(model.prefabHierarchy->entries.front().failure.has_value());
+        CHECK(workspace.captures > captures);
+
+        owner.RefreshAssets(original);
+        REQUIRE(model.prefabHierarchy);
+        REQUIRE_FALSE(model.prefabHierarchy->entries.empty());
+        CHECK_FALSE(model.prefabHierarchy->entries.front().failure);
+        owner.ProcessCommand(revert);
+        CHECK(model.prefabHierarchy->entries.front().hasOverrides);
+        CHECK(model.documentRevision == revision);
+        CHECK_FALSE(model.isDirty);
+        CHECK_FALSE(model.canUndo);
     }
 
     TEST_CASE("Workspace prefab source retirement preserves repairable roots on actual registry refresh", "[editor][prefab][native]") {
