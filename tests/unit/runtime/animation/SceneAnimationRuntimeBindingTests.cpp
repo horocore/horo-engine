@@ -4,6 +4,7 @@
 #include <atomic>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <string_view>
 #include <thread>
 
 namespace Horo::Runtime {
@@ -76,6 +77,42 @@ namespace Horo::Runtime {
         const auto retired = participant->DiscoverDependencies(truncated, request.Token(), 1);
         REQUIRE(retired.HasError());
         CHECK(retired.ErrorValue().code.Value() == "animation.asset.unavailable");
+    }
+
+    TEST_CASE("Animation discovery checks mandatory skeleton quota before decoding clip and graph envelopes",
+              "[animation][scene][binding][assets]") {
+        DeterministicClock clock;
+        auto scheduler = FrameScheduler::Create(clock).Value();
+        CancellationSource lifetime;
+        auto runtime = SceneAnimationRuntime::Create(Config(scheduler->DispatchSource(), lifetime.Token())).Value();
+        REQUIRE(runtime->Startup(lifetime.Token()).HasValue());
+        auto participant = runtime->MakeActivationParticipant();
+        // Empty bytes expose whether discovery reached envelope decoding.
+        const auto discover = [&](std::string_view role, std::size_t remaining, const CancellationToken &stop = {}) {
+            const auto type = Assets::AssetTypeId::Parse(role).Value();
+            return participant->DiscoverDependencies({Assets::AssetId::FromBytes({7}), &type, {}}, stop, remaining);
+        };
+        CancellationSource cancelled;
+        cancelled.RequestCancellation();
+        for (const auto role : {"core.animation.clip", "core.animation.graph"}) {
+            CAPTURE(role);
+            const auto stopped = discover(role, 0, cancelled.Token());
+            REQUIRE(stopped.HasError());
+            CHECK(stopped.ErrorValue().code.Value() == "animation.asset.cancelled");
+            const auto exhausted = discover(role, 0);
+            REQUIRE(exhausted.HasError());
+            CHECK(exhausted.ErrorValue().code.Value() == "animation.asset.capacity");
+            const auto retry = discover(role, 1);
+            REQUIRE(retry.HasError());
+            CHECK(retry.ErrorValue().code.Value() == "asset.cook.malformed_artifact");
+        }
+        const auto skeleton = discover("core.animation.skeleton", 0);
+        REQUIRE(skeleton.HasError());
+        CHECK(skeleton.ErrorValue().code.Value() == "asset.cook.malformed_artifact");
+        const auto unrelated = discover("core.mesh", 0);
+        REQUIRE(unrelated.HasValue());
+        CHECK(unrelated.Value().empty());
+        runtime->Shutdown();
     }
 
     TEST_CASE("Animation cold owner binds the actual already active GUI-style issuer without granting dispatch",

@@ -252,6 +252,9 @@ namespace Horo::Runtime::AnimationSceneInternal {
         }
         if (cancellation.IsCancellationRequested())
             return Return::Failure(MakeError(A::AnimationAssetErrors::Cancelled));
+        // Clip and graph payloads always charge a skeleton reference, even if another asset already requested it.
+        if (maximumReturnedDependencies == 0 && (*kind == A::AnimationCookedKind::Clip || *kind == A::AnimationCookedKind::Graph))
+            return Return::Failure(MakeError(A::AnimationAssetErrors::Capacity));
         Assets::AssetCookLimits envelopeLimits;
         envelopeLimits.maximumArtifactBytes = 64U * 1024U * 1024U + 4096U;
         auto artifact = CheckArtifact(Assets::DecodeCookedArtifact(asset.bytes, envelopeLimits), {asset.id, *asset.type}, target, {});
