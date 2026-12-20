@@ -149,14 +149,17 @@ namespace Horo::Editor::UiCanvasDocumentSerialization {
             return Result<Runtime::Ui::UiCanvasPresentationPolicy>::Success(presentation);
         }
 
-        /** @brief Validates the required top-level UI Canvas fields and format version. */
-        [[nodiscard]] Result<void> ValidateDocumentEnvelope(const Json &root) {
+        /** @brief Read the shared envelope identity without narrowing future versions to a supported value. */
+        [[nodiscard]] Result<std::uint64_t> ReadEnvelopeVersion(const Json &root) {
             if (!root.is_object() || root.value("format", "") != DocumentFormat)
-                return Failure(UiCanvasDocumentErrors::Malformed, "UI Canvas document format is invalid.");
+                return Failure<std::uint64_t>(UiCanvasDocumentErrors::Malformed, "UI Canvas document format is invalid.");
             if (!root.contains("formatVersion") || !root["formatVersion"].is_number_unsigned())
-                return Failure(UiCanvasDocumentErrors::Malformed, "UI Canvas format version is missing.");
-            if (root["formatVersion"].get<std::uint64_t>() != 1)
-                return Failure(UiCanvasDocumentErrors::UnsupportedVersion, "UI Canvas format version is not supported by this editor.");
+                return Failure<std::uint64_t>(UiCanvasDocumentErrors::Malformed, "UI Canvas format version is missing.");
+            return Result<std::uint64_t>::Success(root["formatVersion"].get<std::uint64_t>());
+        }
+
+        /** @brief Only the legacy format stores authored document fields at the envelope root. */
+        [[nodiscard]] Result<void> ValidateLegacyFields(const Json &root) {
             if (!root.contains("documentId") || !root.contains("revision") || !root.contains("canvases") ||
                 !root.contains("dependencies") || !root["canvases"].is_array() || !root["dependencies"].is_array())
                 return Failure(UiCanvasDocumentErrors::Malformed, "UI Canvas document fields are incomplete.");
@@ -242,9 +245,10 @@ namespace Horo::Editor::UiCanvasDocumentSerialization {
             return Result<void>::Success();
         }
 
-        [[nodiscard]] Result<Runtime::Ui::UiDocument> ParseDocument(const Json &root) {
-            if (const Result<void> envelope = ValidateDocumentEnvelope(root); envelope.HasError())
-                return Result<Runtime::Ui::UiDocument>::Failure(envelope.ErrorValue());
+        /** @brief Build a version-one canvas from its flat source fields. */
+        [[nodiscard]] Result<Runtime::Ui::UiDocument> ParseLegacyDocument(const Json &root) {
+            if (const Result<void> fields = ValidateLegacyFields(root); fields.HasError())
+                return Result<Runtime::Ui::UiDocument>::Failure(fields.ErrorValue());
             const Result<ParsedDocumentIdentity> identity = ParseDocumentIdentity(root);
             if (identity.HasError())
                 return Result<Runtime::Ui::UiDocument>::Failure(identity.ErrorValue());
@@ -261,6 +265,20 @@ namespace Horo::Editor::UiCanvasDocumentSerialization {
             return built;
         }
 
+        /** @brief Select exactly one source schema before inspecting version-specific fields. */
+        [[nodiscard]] Result<Runtime::Ui::UiDocument> DecodeEnvelope(const Json &root) {
+            const auto version = ReadEnvelopeVersion(root);
+            if (version.HasError())
+                return Result<Runtime::Ui::UiDocument>::Failure(version.ErrorValue());
+            if (version.Value() == 1)
+                return ParseLegacyDocument(root);
+            if (version.Value() != UiCanvasDocumentFormatVersion)
+                return Failure<Runtime::Ui::UiDocument>(UiCanvasDocumentErrors::UnsupportedVersion,
+                                                        "UI Canvas format version is not supported by this editor.");
+            if (root.size() != 3 || !root.contains("document") || !root["document"].is_object())
+                return Failure<Runtime::Ui::UiDocument>(UiCanvasDocumentErrors::Malformed);
+            return Runtime::Ui::DeserializeUiDocument(root["document"].dump());
+        }
     }  // namespace
 
     Result<Runtime::Ui::UiDocument> Parse(const std::string_view contents) {
@@ -272,13 +290,7 @@ namespace Horo::Editor::UiCanvasDocumentSerialization {
             const Json root = guard.Parse(contents.begin(), contents.end());
             if (guard.HasDuplicate() || guard.IsTooDeep() || root.is_discarded())
                 return Failure<Runtime::Ui::UiDocument>(UiCanvasDocumentErrors::Malformed);
-            if (root.is_object() && root.value("format", "") == DocumentFormat && root.contains("formatVersion") &&
-                root["formatVersion"].is_number_unsigned() && root["formatVersion"].get<std::uint64_t>() == UiCanvasDocumentFormatVersion) {
-                if (root.size() != 3 || !root.contains("document") || !root["document"].is_object())
-                    return Failure<Runtime::Ui::UiDocument>(UiCanvasDocumentErrors::Malformed);
-                return Runtime::Ui::DeserializeUiDocument(root["document"].dump());
-            }
-            return ParseDocument(root);
+            return DecodeEnvelope(root);
         } catch (const Json::exception &exception) {
             return Failure<Runtime::Ui::UiDocument>(UiCanvasDocumentErrors::Malformed, exception.what());
         }

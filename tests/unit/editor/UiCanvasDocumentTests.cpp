@@ -492,7 +492,7 @@ TEST_CASE("UI Canvas loading rejects malformed presentation policy", "[unit][edi
     REQUIRE(ErrorCodeText(loaded.ErrorValue()) == "runtime_ui.document.serialization_invalid");
 }
 
-TEST_CASE("UI Canvas reload rejects hidden bytes after a valid document without discarding edits",
+TEST_CASE("UI Canvas reload rejects hidden bytes and mismatched envelopes without discarding edits",
           "[unit][editor][ui_canvas][persistence]") {
     TemporaryProject project;
     NativeDurableFileSystem files;
@@ -505,15 +505,33 @@ TEST_CASE("UI Canvas reload rejects hidden bytes after a valid document without 
     std::ifstream input(project.DocumentPath(), std::ios::binary);
     std::string source{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
     input.close();
-    SECTION("canonical envelope") {}
-    SECTION("legacy envelope") {
-        source = LegacyEnvelope(nlohmann::json::parse(source)).dump();
+    auto envelope = nlohmann::json::parse(source);
+    std::string expected = "editor.ui_canvas_document.malformed";
+    SECTION("hidden suffix after a canonical envelope") {
+        project.Write(source + '\0' + "{}");
     }
-    project.Write(source + '\0' + "{}");
+    SECTION("hidden suffix after a legacy envelope") {
+        source = LegacyEnvelope(envelope).dump();
+        project.Write(source + '\0' + "{}");
+    }
+    SECTION("legacy fields under a current version") {
+        auto legacy = LegacyEnvelope(envelope);
+        legacy["formatVersion"] = UiCanvasDocumentFormatVersion;
+        project.Write(legacy.dump());
+    }
+    SECTION("legacy field shadows a current document") {
+        envelope["revision"] = 99;
+        project.Write(envelope.dump());
+    }
+    SECTION("version aliases the current format only after truncation") {
+        envelope["formatVersion"] = (std::uint64_t{1} << 32) + UiCanvasDocumentFormatVersion;
+        project.Write(envelope.dump());
+        expected = "editor.ui_canvas_document.version_unsupported";
+    }
     const auto external = InspectUiCanvasDocumentFingerprint(project.DocumentPath()).Value();
     const auto rejected = session.Reload(UiCanvasReloadPolicy::DiscardChanges);
     REQUIRE(rejected.HasError());
-    CHECK(ErrorCodeText(rejected.ErrorValue()) == "editor.ui_canvas_document.malformed");
+    CHECK(ErrorCodeText(rejected.ErrorValue()) == expected);
     CHECK(session.CurrentState() == state);
     CHECK(session.Document().Revision().Value() == 2);
     CHECK(session.IsDirty());
