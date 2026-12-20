@@ -129,7 +129,11 @@ namespace Horo::Application {
                     }
                 } scope{starting};
 
-                return ActivateApproved(binding, requested, use.Value());
+                auto result = ActivateApproved(binding, requested, use.Value());
+                // A retryable failure leaves no instance to protect. Keep the permit through all in-flight revocation checks.
+                if (result.HasError() && Live())
+                    revoked = {};
+                return result;
             }
 
             /** @brief Check the platform session before selection and fence late results from either callback. */

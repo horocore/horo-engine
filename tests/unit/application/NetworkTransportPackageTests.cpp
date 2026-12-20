@@ -396,6 +396,49 @@ namespace Horo::Application {
             package.RequireUnavailable();
         }
 
+        TEST_CASE("A failed transport factory cannot retain an unused platform permit", "[network][packages]") {
+            CancellationSource initial, replacement;
+            unsigned checks{};
+            bool revokeDuringFailure{};
+            Package package;
+            package.Install([&](auto &binding) {
+                binding.platformPolicy.emplace();
+                binding.platformPolicy->authorize = [&](const NetworkTransportRequest &) {
+                    return NetworkTransportPermit{NetworkTransportPermission::Allowed,
+                                                  ++checks == 1 ? initial.Token() : replacement.Token()};
+                };
+                binding.backend.factory = [&, factory = std::move(binding.backend.factory), fail = true]() mutable {
+                    if (!std::exchange(fail, false))
+                        return factory();
+                    if (revokeDuringFailure)
+                        initial.RequestCancellation();
+                    return Result<TransportBackendInstance>::Failure(MakeError(NetworkErrors::TransportBackendFactoryFailed));
+                };
+            });
+            REQUIRE(package.Enable().HasValue());
+            package.target.selection.expectedHostRevision = package.host->Facts().Value().revision;
+            SECTION("revocation after failure allows fresh authorization on the inert registration") {
+                RequireError(package.Start(), NetworkErrors::TransportBackendFactoryFailed);
+                CHECK(package.calls.created == 0);
+                initial.RequestCancellation();
+                REQUIRE(package.Start().HasValue());
+                CHECK(checks == 2);
+                CHECK(package.host->Status().active);
+                replacement.RequestCancellation();
+                package.RequireUnavailable();
+                package.Withdraw();
+                package.RequireReleased();
+            }
+            SECTION("revocation during the failed factory still withdraws the registration") {
+                revokeDuringFailure = true;
+                RequireError(package.Start(), NetworkErrors::TransportBackendCancelled);
+                package.RequireUnavailable();
+                CHECK(checks == 1);
+                CHECK(package.calls.created == 0);
+                package.Withdraw();
+            }
+        }
+
         TEST_CASE("Platform approval is scoped to the assessed target and the live package generation", "[network][packages]") {
             Package package;
             CancellationSource permission;
