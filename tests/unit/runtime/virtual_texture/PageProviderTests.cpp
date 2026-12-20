@@ -764,6 +764,30 @@ namespace Horo::VirtualTexture {
         CHECK(descriptor.limits.maximumPageBytes == descriptor.pageBytes);
     }
 
+    TEST_CASE("CPU descriptor support matrix requires an exact admitted tier and leaves pressure unchanged",
+              "[vtx][provider][tier-matrix]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        for (const auto required : {TextureTier::Atlas, TextureTier::Sparse}) {
+            const TextureReference slot{fixture.source.asset, Semantic::Mask, AddressMode::Clamp, MipPolicy::FullChain, required};
+            for (const auto admitted : {TextureTier::Unavailable, TextureTier::Atlas, TextureTier::Sparse}) {
+                CAPTURE(static_cast<unsigned>(required), static_cast<unsigned>(admitted));
+                const auto descriptor = provider->Describe(slot, admitted);
+                if (admitted == required) {
+                    REQUIRE(descriptor.HasValue());
+                    CHECK(descriptor.Value().tier == required);
+                    CHECK(provider->ValidateDescriptor(descriptor.Value(), slot, admitted).HasValue());
+                } else {
+                    REQUIRE(descriptor.HasError());
+                    CHECK(descriptor.ErrorValue().code.Value() == ImportErrors::Unsupported.code.Value());
+                }
+                const auto pressure = provider->ReadPressure();
+                REQUIRE(pressure);
+                CHECK(pressure->outstanding == 0);
+            }
+        }
+    }
+
     TEST_CASE("Incompatible slots cannot authorize a provider descriptor", "[vtx][provider][descriptor]") {
         ProviderFixture fixture;
         const auto provider = fixture.Create();

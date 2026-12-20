@@ -371,6 +371,47 @@ The project host must supply a pinned provider, enforce root confinement and
 coordinate installation. Renderer owners qualify hardware residency separately.
 Passing the CPU suite alone cannot enable those capabilities.
 
+### Headless troubleshooting and support checks
+
+Select a target profile before cooking. Match the decoded channel layout to the
+semantic, enable only supported codecs and budget all pages, including partial
+edges and borders. When the source or profile revision changes, validate again
+before publishing. Retain the previous published generation until the new one
+passes validation. A failed candidate is never a reason to clear the live cache.
+
+| Symptom | Check | Owner action |
+| --- | --- | --- |
+| Unsupported slot | Compare the required tier, semantic, addressing and mip policy with the admitted descriptor. | The host can select a separately admitted conventional asset when content policy allows. Reject a required mismatch. |
+| Read queue full | Inspect `ReadPressure()` and the page byte limit. | Defer optional demand. Do not retry synchronously or refund a cancelled job before retirement. |
+| Late or missing feedback | Inspect the source frame, consecutive gaps and overflow counts. | Use only bounded current hints for optional feedback. Suspend when required feedback is unavailable. |
+| Stale page after replacement | Compare the live opening, owner generation and reservation with the original scope. | Drop the old result and obtain a fresh binding. Matching bytes alone cannot authorize reuse. |
+
+Run these commands from the headless build directory after building the test targets.
+
+```sh
+./bin/HoroVirtualTextureProviderTests "[tier-matrix]"
+./bin/HoroVirtualTextureProviderTests "[churn]"
+./bin/HoroVirtualTextureDemandTests
+./bin/HoroTerrainVirtualTextureTests
+```
+
+The tier matrix checks two required tiers against three supplied admissions.
+Only Atlas with Atlas and Sparse with Sparse yield descriptors. All six
+combinations must leave the read count unchanged. This tests matching of
+host declarations, never physical support. The demand suite uses synthetic
+CPU evidence. Its pressure case runs 256 frames of 96 samples with two
+candidate slots and one fallback hint. Require zero owner-thread C++ allocation
+requests during that loop and zero outstanding reads afterward. This excludes
+native allocator overhead, setup and other threads.
+
+The CPU interfaces above expose inspection data to a host. They do not
+establish an interactive debug overlay, capture controls or an authenticated
+flush command. Treat these controls as unverified. Renderer owners must
+qualify readback, sampling, upload, device loss and retirement on each
+target. Release owners must supply workload thresholds and native evidence
+under ADR-170. Atlas and Sparse remain **Unqualified** from headless runs,
+including when every command above passes.
+
 ## Memory And World-Streaming Boundary
 
 [ADR-034: GPU Memory and Residency Ownership](../../adr/034-gpu-memory-and-residency-ownership.md)
