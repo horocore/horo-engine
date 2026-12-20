@@ -28,6 +28,55 @@ namespace Horo::VirtualTexture {
         };
     }  // namespace
 
+    TEST_CASE("Repeated coalescing and replacement share one scheduler and provider slot", "[vtx][admission][churn]") {
+        AdmissionFixture f;
+        for (std::size_t tick = 0; tick < 32; ++tick) {
+            CAPTURE(tick);
+            const auto selected = tick % f.pending.size();
+            auto &entry = f.pending[selected];
+            entry.required = true;
+            CancellationSource first, second;
+            entry.consumer.cancellation = first.Token();
+            auto dispatch = f.Dispatch();
+            REQUIRE(dispatch.HasValue());
+            REQUIRE(dispatch.Value());
+            REQUIRE(dispatch.Value()->index == selected);
+            auto &group = *dispatch.Value()->group;
+            REQUIRE(group.Join(*f.provider, entry.scope, {17, second.Token()}).HasValue());
+            first.RequestCancellation();
+            REQUIRE_FALSE(group.Poll(*f.provider, entry.scope).Value());
+            CHECK(f.jobs.AdmissionSnapshot().queued[2] == 1);
+            const auto pressure = f.Dispatch();
+            REQUIRE(pressure.HasError());
+            CHECK(pressure.ErrorValue().code.Value() == PageReadErrors::Busy.code.Value());
+
+            if (tick % 2 == 0) {
+                second.RequestCancellation();
+                REQUIRE(group.Poll(*f.provider, entry.scope).HasError());
+                CHECK(group.Snapshot().phase == PageReadPhase::Cancelled);
+            } else {
+                auto replacement = f.texture.Create();
+                REQUIRE(group.Poll(*replacement, entry.scope).HasError());
+                CHECK(group.Snapshot().phase == PageReadPhase::Stale);
+                f.provider = std::move(replacement);
+            }
+            CHECK(f.jobs.AdmissionSnapshot().queued[2] == 0);
+            CHECK(f.jobs.AdmissionSnapshot().rejected[2] == 0);
+            entry.required = false;
+            entry.consumer.cancellation = {};
+            for (auto &candidate : f.pending) {
+                candidate.scope.request.generation = f.provider->Identity();
+                ++candidate.scope.request.operation;
+            }
+        }
+        auto retry = f.Dispatch();
+        REQUIRE(retry.HasValue());
+        REQUIRE(retry.Value());
+        f.jobs.Shutdown(ShutdownPolicy::Drain);
+        const auto &selected = f.pending[retry.Value()->index];
+        REQUIRE(retry.Value()->group->Poll(*f.provider, selected.scope).Value());
+    }
+
     TEST_CASE("Page dispatch orders eligible demand without promoting optional work", "[vtx][admission]") {
         AdmissionFixture f;
         std::size_t selected{};
