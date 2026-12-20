@@ -54,6 +54,7 @@ namespace Horo::WorldStreaming {
         struct Lookup final {
             std::uint64_t cycle{};
             std::uint32_t row{};
+            std::uint64_t latestResidencyGeneration{}; /**< Survives replanning until the partition is replaced. */
         };
 
         std::vector<Lookup> lookup;

@@ -206,6 +206,33 @@ namespace Horo::WorldStreaming {
             REQUIRE(planner->PollTravel(replacement, request.revision, fresh, 1'000, 10).Value() == StreamingTravelReadiness::Ready);
         }
 
+        TEST_CASE("A newer travel publication cannot revive an old cell generation or partially replace accepted evidence",
+                  "[world_streaming][source_planner][travel][replacement]") {
+            const auto partition = Partition();
+            auto planner = Planner(partition);
+            auto request = Source(1, StreamingSourceIntent::Preload);
+            auto owner = planner->Register(request).Value();
+            const auto plan = Finish(*planner);
+            REQUIRE(plan.cells.size() == 2);
+            const auto binding = partition.Binding();
+            const auto fact = [&](std::size_t index, std::uint64_t generation, StreamingCellState state) {
+                return StreamingTravelResidencyFact{{binding.owner.partition, binding.owner.epoch, plan.cells[index].cell.cell,
+                                                     Id<StreamingGeneration>(generation)},
+                                                    state};
+            };
+            const std::array current{fact(0, 1, StreamingCellState::Resident), fact(1, 2, StreamingCellState::Failed)};
+            const std::array mixed{fact(0, 2, StreamingCellState::Resident), fact(1, 1, StreamingCellState::Resident)};
+            const std::array recovered{current.front(), fact(1, 3, StreamingCellState::Resident)};
+            const auto poll = [&](std::uint64_t revision, const auto &facts) {
+                return planner->PollTravel(owner, request.revision, {binding, revision, 1'000, facts}, 1'000, 10);
+            };
+            REQUIRE(poll(2, current).Value() == StreamingTravelReadiness::Failed);
+            REQUIRE(Finish(*planner).revision > plan.revision);
+            RequireError(poll(3, mixed), WorldStreamingErrors::PartitionRegistryStale);
+            REQUIRE(poll(2, current).Value() == StreamingTravelReadiness::Failed);
+            REQUIRE(poll(3, recovered).Value() == StreamingTravelReadiness::Ready);
+        }
+
         TEST_CASE("Invalid replacement and exhausted source capacity preserve admitted state and publication",
                   "[world_streaming][source_planner][admission]") {
             auto config = Config();

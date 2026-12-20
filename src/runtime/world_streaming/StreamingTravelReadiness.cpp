@@ -28,8 +28,11 @@ namespace Horo::WorldStreaming {
                     return Failure<void>(WorldStreamingErrors::SourceDescriptorInvalid);
                 if (fact.fence.partition != source.partition || fact.fence.epoch != source.epoch)
                     return Failure<void>(WorldStreamingErrors::PartitionRegistryStale);
-                if (const auto membership = state.partition.Find(fact.fence.cell); membership.HasError())
+                const auto membership = state.partition.Find(fact.fence.cell);
+                if (membership.HasError())
                     return Result<void>::Failure(membership.ErrorValue());
+                if (fact.fence.generation.Value() < state.lookup[membership.Value().slot].latestResidencyGeneration)
+                    return Failure<void>(WorldStreamingErrors::PartitionRegistryStale);
                 previous = fact.fence.cell;
             }
             return Result<void>::Success();
@@ -124,6 +127,10 @@ namespace Horo::WorldStreaming {
             return Failure<StreamingTravelReadiness>(WorldStreamingErrors::PartitionRegistryUnavailable);
 
         // A failed validation must never supersede the last accepted residency publication.
+        for (const auto &fact : evidence.cells) {
+            const auto slot = state_->partition.Find(fact.fence.cell).Value().slot;
+            state_->lookup[slot].latestResidencyGeneration = fact.fence.generation.Value();
+        }
         state_->latestResidencyRevision = evidence.revision;
         state_->lastServiceTime = serviceTimeMilliseconds;
         const bool expired = deadlineMilliseconds && serviceTimeMilliseconds >= *deadlineMilliseconds;
