@@ -5858,9 +5858,11 @@ set_tests_properties(HoroAssetPayloadReleaseOrderTests PROPERTIES LABELS "unit;a
 
 add_executable(HoroAssetProviderTests
         unit/runtime/assets/AssetProviderTests.cpp
+        support/AllocationProbe.cpp
 )
 target_compile_features(HoroAssetProviderTests PRIVATE cxx_std_20)
 target_include_directories(HoroAssetProviderTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/support
         ${PROJECT_SOURCE_DIR}/src/runtime/assets/runtime_provider
 )
 target_link_libraries(HoroAssetProviderTests PRIVATE HoroEngine::AssetRuntime HoroEngine::Platform)
