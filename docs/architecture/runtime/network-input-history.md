@@ -38,6 +38,14 @@ ring. Staged and cancelled transfers leave it usable. This local guard
 does not send a new grant to remote peers. The host must still deliver
 the new projection and revoke old admissions on disconnect.
 
+Moving a role stops its source. Replacing a role in place advances a local
+storage generation, even when the new binding repeats every original ID.
+An attached ledger, its receipts and cached positions cannot follow the
+move or revive after replacement. Self-assignment keeps the existing
+publication and any staged transition. Counter exhaustion stops the role
+instead of wrapping. Rebuild consumers of `ReplicationRoleState` and the
+input types together. This generation is never serialized.
+
 Compare cached prediction positions on the role owner thread.
 `SameActivation` checks both the ring identity and the live role binding,
 including the interval between a committed transfer and the next ledger

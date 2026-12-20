@@ -434,6 +434,20 @@ namespace Horo::Network {
         SECTION("state shuts down") {
             REQUIRE(role->Shutdown().HasValue());
         }
+        SECTION("replacing a stopped role in place cannot revive the old input stream") {
+            REQUIRE(role->Shutdown().HasValue());
+            *role = ReplicationRoleState::Create(link.local.binding).Value();
+            REQUIRE(role->IsCurrent(link.local.binding));
+            auto fresh = link.local;
+            fresh.stream = Id<NetworkInputStreamId>(18);
+            auto replacement = NetworkInputHistory::CreateBound(fresh, {4, 2}, role).Value();
+            CHECK(replacement.Record(fresh, Frame(41)).HasValue());
+        }
+        SECTION("moving the role out leaves no second live publication") {
+            auto moved = std::move(*role);
+            REQUIRE(moved.IsCurrent(link.local.binding));
+            CHECK_FALSE(role->IsCurrent(link.local.binding));
+        }
         SECTION("state is destroyed") {
             const std::weak_ptr<ReplicationRoleState> weak = role;
             role.reset();
@@ -446,6 +460,34 @@ namespace Horo::Network {
         std::array<std::byte, MaximumNetworkInputPacketBytes> bytes;
         RequireError(link.client.EncodeBatch(link.local, 42, bytes), NetworkErrors::ReplicationWorldStale);
         RequireError(link.client.Record(link.local, Frame(43)), NetworkErrors::MessageDeliveryTerminal);
+    }
+
+    TEST_CASE("Restoring a prior binding in place cannot authorize queued authority input", "[network][input][ownership]") {
+        Link link;
+        auto role = std::make_shared<ReplicationRoleState>(ReplicationRoleState::Create(link.remote.binding).Value());
+        link.server = NetworkInputHistory::CreateBound(link.remote, {4, 2}, role).Value();
+        REQUIRE(link.client.Record(link.local, Frame(41)).HasValue());
+        REQUIRE(link.server.ReceiveBatch(link.remote, link.Send(41)).Value() == 1);
+        auto next = link.remote.binding;
+        next.revision = Id<ReplicationRoleRevision>(6);
+        next.autonomousOwner = Id<NetworkPeerId>(8);
+        REQUIRE(role->Stage({link.remote.binding.revision, next}).HasValue());
+        SECTION("self move preserves the staged commit and active ledger") {
+            auto &alias = *role;
+            *role = std::move(alias);
+            REQUIRE(link.server.Consume(link.remote, 41).Value().frame == Frame(41));
+            REQUIRE(role->CommitAtSafePoint(next.revision).HasValue());
+            CHECK(role->IsCurrent(next));
+        }
+        SECTION("commit then replace before the next ledger operation") {
+            REQUIRE(role->CommitAtSafePoint(next.revision).HasValue());
+            auto prior = ReplicationRoleState::Create(link.remote.binding).Value();
+            *role = std::move(prior);
+            REQUIRE(role->IsCurrent(link.remote.binding));
+            CHECK_FALSE(prior.IsCurrent(link.remote.binding));
+            RequireError(link.server.Consume(link.remote, 41), NetworkErrors::ReplicationWorldStale);
+            RequireError(link.server.Consume(link.remote, 41), NetworkErrors::MessageDeliveryTerminal);
+        }
     }
 
     TEST_CASE("An input history attaches only to the exact committed local role", "[network][input][ownership]") {

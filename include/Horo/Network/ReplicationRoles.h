@@ -121,8 +121,13 @@ namespace Horo::Network {
 
         ReplicationRoleState(const ReplicationRoleState &) = delete;
         ReplicationRoleState &operator=(const ReplicationRoleState &) = delete;
-        ReplicationRoleState(ReplicationRoleState &&) noexcept = default;
-        ReplicationRoleState &operator=(ReplicationRoleState &&) noexcept = default;
+        /** @brief Transfer publication and pending work, stopping the source. @param other Role being moved. */
+        ReplicationRoleState(ReplicationRoleState &&other) noexcept;
+        /** @brief Replace this publication and invalidate prior storage observations. Exhaustion stops both roles.
+         * @param other Role being moved. Self-assignment leaves all evidence intact.
+         * @return This role state.
+         */
+        ReplicationRoleState &operator=(ReplicationRoleState &&other) noexcept;
 
         /**
          * @brief Stages one complete transition without changing the published binding.
@@ -147,6 +152,14 @@ namespace Horo::Network {
             return std::this_thread::get_id() == ownerThread_ && !stopped_ && current_ == binding;
         }
 
+        /** @brief Distinguish in-place replacement independently of the role's published revision.
+         * @return Nonzero generation scoped to this object's lifetime, or zero off-owner or after shutdown.
+         * @details Compare only with the same live owner. This local counter never crosses the wire.
+         */
+        [[nodiscard]] std::uint64_t StorageGeneration() const noexcept {
+            return std::this_thread::get_id() == ownerThread_ && !stopped_ ? storageGeneration_ : 0;
+        }
+
         /**
          * @brief Read the last published revision for retirement bookkeeping, even after shutdown.
          * @return Historical publication on the owner thread, or no value on other threads.
@@ -169,8 +182,11 @@ namespace Horo::Network {
 
     private:
         explicit ReplicationRoleState(const ReplicationRoleBinding &initial) noexcept;
+        /** @brief Transfer the role without copying its storage generation. */
+        void TakePublication(ReplicationRoleState &other) noexcept;
 
         std::thread::id ownerThread_;
+        std::uint64_t storageGeneration_{1};
         ReplicationRoleBinding current_;
         std::optional<ReplicationRoleBinding> pending_;
         bool stopped_{};

@@ -2,6 +2,9 @@
 
 #include "Horo/Network/NetworkErrors.h"
 
+#include <limits>
+#include <utility>
+
 namespace Horo::Network {
     namespace {
         template <typename T = void> [[nodiscard]] Result<T> Failure(const ErrorCodeDescriptor &descriptor) {
@@ -112,6 +115,33 @@ namespace Horo::Network {
     /** @copydoc ReplicationRoleState::ReplicationRoleState */
     ReplicationRoleState::ReplicationRoleState(const ReplicationRoleBinding &initial) noexcept
         : ownerThread_(std::this_thread::get_id()), current_(initial) {}
+
+    /** @copydoc ReplicationRoleState::TakePublication */
+    void ReplicationRoleState::TakePublication(ReplicationRoleState &other) noexcept {
+        ownerThread_ = other.ownerThread_;
+        current_ = other.current_;
+        pending_ = std::exchange(other.pending_, std::nullopt);
+        stopped_ = std::exchange(other.stopped_, true);
+    }
+
+    /** @copydoc ReplicationRoleState::ReplicationRoleState */
+    ReplicationRoleState::ReplicationRoleState(ReplicationRoleState &&other) noexcept {
+        TakePublication(other);
+    }
+
+    /** @copydoc ReplicationRoleState::operator= */
+    ReplicationRoleState &ReplicationRoleState::operator=(ReplicationRoleState &&other) noexcept {
+        if (this == &other)
+            return *this;
+        TakePublication(other);
+        if (storageGeneration_ == std::numeric_limits<std::uint64_t>::max()) {
+            stopped_ = true;
+            pending_.reset();
+        } else {
+            ++storageGeneration_;
+        }
+        return *this;
+    }
 
     /** @copydoc ReplicationRoleState::Stage */
     Result<void> ReplicationRoleState::Stage(const ReplicationRoleTransition &transition) {
