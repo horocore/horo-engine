@@ -624,6 +624,23 @@ namespace Horo::Editor {
         return Result<void>::Success();
     }
 
+    /** @copydoc AssetImportModal::AdmitImportQueue */
+    Result<void> AssetImportModal::AdmitImportQueue(Assets::AssetImportRequest request, const CancellationToken &cancellation) {
+        auto operation = std::make_unique<Assets::AssetImportOperation>(m_jobs, m_catalog);
+        auto scope = std::make_shared<CancellationSource>(cancellation);
+        auto result = operation->Start(request, scope->Token());
+        if (result.HasError())
+            return Result<void>::Failure(std::move(result).ErrorValue());
+        if (result.Value().items.empty())
+            return Result<void>::Failure(MakeError(GuiLive::HostSymbol<&Assets::AssetSourceErrors::InvalidPath>()));
+
+        m_projectRoot = std::move(request.projectRoot);
+        m_operation = std::move(operation);
+        m_operationCancellation = std::move(scope);
+        m_snapshot = std::move(result).Value();
+        return Result<void>::Success();
+    }
+
     Result<void> AssetImportModal::BeginImport(const std::vector<std::filesystem::path> &sourceFiles,
                                                const CancellationToken &cancellation) {
         if (sourceFiles.empty())
@@ -652,27 +669,16 @@ namespace Horo::Editor {
         auto canonical = CanonicalProjectRoot(projectRoot);
         if (canonical.HasError())
             return Result<void>::Failure(std::move(canonical).ErrorValue());
-        if (m_operation && m_projectRoot != canonical.Value())
-            return Result<void>::Failure(MakeError(GuiLive::HostSymbol<&Assets::AssetSourceErrors::Conflict>()));
-        m_projectRoot = std::move(canonical).Value();
-
-        // If operation already exists, append files; otherwise start a new one.
-        if (m_operation)
+        if (m_operation) {
+            if (m_projectRoot != canonical.Value())
+                return Result<void>::Failure(MakeError(GuiLive::HostSymbol<&Assets::AssetSourceErrors::Conflict>()));
             return AppendImportFiles(sourceFiles, m_projectRoot, cancellation);
+        }
 
-        m_operation = std::make_unique<Assets::AssetImportOperation>(m_jobs, m_catalog);
+        auto admitted = AdmitImportQueue({.projectRoot = std::move(canonical).Value(), .sourceFiles = sourceFiles}, cancellation);
+        if (admitted.HasError())
+            return admitted;
 
-        Assets::AssetImportRequest request{
-            .projectRoot = m_projectRoot,
-            .sourceFiles = sourceFiles,
-        };
-
-        m_operationCancellation = std::make_shared<CancellationSource>(cancellation);
-        auto result = m_operation->Start(request, m_operationCancellation->Token());
-        if (result.HasError())
-            return Result<void>::Failure(result.ErrorValue());
-
-        m_snapshot = result.Value();
         m_itemCompleted.assign(m_snapshot.items.size(), false);
         m_includedItems.assign(m_snapshot.items.size(), true);
         m_itemVisible.assign(m_snapshot.items.size(), true);

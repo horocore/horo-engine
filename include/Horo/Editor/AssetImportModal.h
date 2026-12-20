@@ -306,6 +306,9 @@ namespace Horo::Editor {
         void ResolveCurrentConflict(ConflictChoice choice, bool applyAll);
 
     private:
+        /** @brief Bind the project and cancellation scope only once a new import has at least one selectable item. */
+        [[nodiscard]] Result<void> AdmitImportQueue(Assets::AssetImportRequest request, const CancellationToken &cancellation);
+
         /** @brief Appends sources to an existing operation and extends its queue projection. */
         [[nodiscard]] Result<void> AppendImportFiles(const std::vector<std::filesystem::path> &sourceFiles,
                                                      const std::filesystem::path &projectRoot, const CancellationToken &cancellation);

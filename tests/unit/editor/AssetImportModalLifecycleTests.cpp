@@ -410,6 +410,69 @@ TEST_CASE("AssetImportModal invalid selected roots cannot discover a substitute 
     REQUIRE_FALSE(std::filesystem::exists(project.Path() / "assets/cube.horoasset"));
 }
 
+TEST_CASE("AssetImportModal admits a fresh import after rejected startup", "[native][editor][asset-import]") {
+    const Theme::Fonts fonts{};
+    JobSystem jobs;
+    OperationStore operations{4, 4};
+    const ScopedTempDirectory first{"horo-import-rejected"};
+    const ScopedTempDirectory other{"horo-import-retry"};
+    const auto storage = std::make_shared<NativeTestCommitter>(nullptr);
+    TestAssetImportModal modal{fonts, jobs, PublishCatalog(BasicContribution()), {.operationStore = &operations, .committer = storage}};
+    auto retryRoot = std::filesystem::canonical(first.Path());
+    SECTION("cancelled start permits a retry in the same project") {
+        CancellationSource caller;
+        caller.RequestCancellation();
+        const auto result = modal.BeginImport({first.Path() / "cancelled.obj"}, first.Path(), caller.Token());
+        REQUIRE(result.HasError());
+        CHECK(result.ErrorValue().code.Value() == "asset.import.cancelled");
+    }
+    SECTION("an empty explicit request does not bind the project") {
+        REQUIRE(modal.BeginImport({}, first.Path(), {}).HasError());
+        retryRoot = std::filesystem::canonical(other.Path());
+    }
+    SECTION("cancellation precedes empty queue validation") {
+        CancellationSource caller;
+        caller.RequestCancellation();
+        const auto result = modal.BeginImport({}, first.Path(), caller.Token());
+        REQUIRE(result.HasError());
+        CHECK(result.ErrorValue().code.Value() == "asset.import.cancelled");
+        retryRoot = std::filesystem::canonical(other.Path());
+    }
+#ifndef _WIN32
+    SECTION("no eligible project paths remain") {
+        // A literal backslash is legal in a POSIX filename but separates portable project path segments.
+        const auto invalid = other.Path() / R"(..\bad.obj)";
+        std::ofstream{invalid} << "mesh";
+        REQUIRE(modal.BeginImport({invalid}, first.Path(), {}).HasError());
+    }
+#endif
+    CHECK(modal.ProjectRoot().empty());
+    CHECK(modal.Snapshot().items.empty());
+    CHECK_FALSE(operations.SnapshotIfChanged(0));
+    CHECK(storage->capturedRoot.empty());
+
+    std::filesystem::create_directory(retryRoot / "assets");
+    const auto source = retryRoot / "cube.obj";
+    std::ofstream{source} << "mesh";
+    REQUIRE(modal.BeginImport({source}, retryRoot, {}).HasValue());
+    REQUIRE(modal.Snapshot().items.size() == 1);
+    const auto running = operations.SnapshotIfChanged(0);
+    REQUIRE(running);
+    REQUIRE(running->operations.size() == 1);
+    CHECK(running->operations.front().state == OperationState::Running);
+    auto &item = modal.MutableSnapshot().items.front();
+    item.destinationFolder = "assets";
+    item.subfolderByType = 2;
+    REQUIRE(modal.ImportSingleItem(0, {}).HasValue());
+    CHECK(storage->capturedRoot == retryRoot);
+    CHECK(std::filesystem::exists(retryRoot / "assets/cube.horoasset"));
+    const auto terminal = operations.SnapshotIfChanged(running->revision);
+    REQUIRE(terminal);
+    REQUIRE(terminal->operations.size() == 1);
+    CHECK(terminal->operations.front().id == running->operations.front().id);
+    CHECK(terminal->operations.front().state == OperationState::Succeeded);
+}
+
 TEST_CASE("AssetImportModal unavailable storage reports one terminal failed operation", "[native][asset-import-root]") {
     const Theme::Fonts fonts{};
     JobSystem jobs;
