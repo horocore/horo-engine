@@ -1492,7 +1492,9 @@ A complete envelope supplies the RPC ID, object occurrence and invocation
 sequence. Rejected undecodable envelopes carry no such identity. Receipt ticks
 and execution ticks are distinct. Revocation and shutdown preserve the original
 receipt tick, since those operations have no simulation timestamp. Duplicate
-classification comes exclusively from the reliable replay check. The panel
+classification comes exclusively from the reliable replay check. An expired
+handler reports a missing target at receipt or execution, preserving the
+original dispatch error and terminal counters. The panel
 filters the redacted metadata and localized outcomes, including the exact
 connection generation. It retains neither parameter values nor error messages.
 For outbound evidence the host calls `NetworkMetricTransport::SendRpc` at

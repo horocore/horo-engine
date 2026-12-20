@@ -281,10 +281,15 @@ namespace Horo::Network {
         /** @brief Checks reliable logical replay and ledger capacity without consuming the occurrence. */
         [[nodiscard]] Result<ReplayScope *> CheckReplay(const Peer &peer, NetworkObjectId object, const RpcDescriptor &descriptor,
                                                         std::uint64_t sequence);
-        [[nodiscard]] Result<void> ExecutePending(const Pending &command, const ReplicationWorldWorkRequest &request);
-        /** @brief Pins an executable binding and revalidates its queued publication around custom policy. */
+        /** @brief Execute and account for one dequeued command with a single terminal observation. */
+        void DispatchPending(const Pending &command, const ReplicationWorldWorkRequest &request, RpcDispatchReport &report);
+        /** @brief Keep the diagnostic fallback distinct from the caller-visible dispatch error. */
+        [[nodiscard]] Result<void> ExecutePending(const Pending &command, const ReplicationWorldWorkRequest &request,
+                                                  NetworkRpcOutcome &fallback);
+        /** @brief Pin the handler and identify an expired binding before invoking any gameplay code. */
         [[nodiscard]] Result<void> ExecuteBinding(const Pending &command, const ReplicationWorldWorkRequest &request,
-                                                  const Binding &binding, const Peer &peer, const Object &object);
+                                                  const Binding &binding, const Peer &peer, const Object &object,
+                                                  NetworkRpcOutcome &fallback);
         /** @brief Process a registered sender's message under bounded quotas and annotate redacted receipt evidence. */
         [[nodiscard]] Result<void> Receive(const InboundMessageContext &context, const MessageEnvelope &message, const Peer &peer,
                                            NetworkRpcEvent &event);

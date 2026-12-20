@@ -371,16 +371,51 @@ namespace Horo::Network {
         REQUIRE(fixture.handler->calls == 1);
     }
 
-    TEST_CASE("RPC delivery and expired handler bindings never invoke Gameplay", "[unit][network][rpc]") {
-        Fixture fixture;
+    TEST_CASE("RPC delivery and expired handler bindings never invoke Gameplay", "[unit][network][rpc][debugger]") {
+        NetworkDebugger debugger;
+        const NetworkDiagnosticSource source{1, 2, 9, 5};
+        REQUIRE(debugger.Begin(source, true));
+        Fixture fixture{debugger};
         auto unreliable = fixture.Context();
         unreliable.delivery = DeliveryPolicy::UnreliableUnordered;
         TestSupport::RequireError(fixture.dispatch->HandleAdmitted(unreliable, fixture.Message(1)),
                                   NetworkErrors::TransportDeliveryUnsupported);
         REQUIRE(fixture.dispatch->HandleAdmitted(fixture.Context(), fixture.Message(1)).HasValue());
         fixture.handler.reset();
-        REQUIRE(fixture.dispatch->DrainAtGameplaySafePoint(fixture.Work()).Value().rejected == 1);
-        REQUIRE(fixture.dispatch->HandleAdmitted(fixture.Context(), fixture.Message(2)).HasError());
+        const auto report = fixture.dispatch->DrainAtGameplaySafePoint(fixture.Work()).Value();
+        REQUIRE(report.rejected == 1);
+        CHECK(report.invoked == 0);
+        REQUIRE(report.lastError);
+        CHECK(report.lastError->code.Value() == NetworkErrors::GameplayDispatchRejected.code.Value());
+        auto later = fixture.Context();
+        later.ownerTick = fixture.Work().simulationTick + 1;
+        TestSupport::RequireError(fixture.dispatch->HandleAdmitted(later, fixture.Message(2)), NetworkErrors::GameplayDispatchRejected);
+        const auto totals = fixture.dispatch->TerminalTotals().Value();
+        CHECK(totals.accepted == 1);
+        CHECK(totals.failed == 1);
+        CHECK(totals.cancelled == 0);
+
+        REQUIRE(debugger.Publish(source, 100));
+        const auto events = debugger.Snapshot().rpcEvents;
+        REQUIRE(events.size == 4);
+        CHECK(events.records[0].outcome == NetworkRpcOutcome::Invalid);
+        CHECK(events.records[1].outcome == NetworkRpcOutcome::Queued);
+        const auto &execution = events.records[2];
+        CHECK(execution.phase == NetworkRpcPhase::Execute);
+        CHECK(execution.outcome == NetworkRpcOutcome::Target);
+        CHECK(execution.tick == fixture.Work().simulationTick);
+        CHECK(execution.target == RpcTarget::Authority);
+        CHECK(execution.invocation == 1);
+        CHECK(execution.id == fixture.rpc);
+        CHECK(execution.object == fixture.object);
+        const auto &receipt = events.records[3];
+        CHECK(receipt.phase == NetworkRpcPhase::Receive);
+        CHECK(receipt.outcome == NetworkRpcOutcome::Target);
+        CHECK(receipt.tick == later.ownerTick);
+        CHECK(receipt.target == RpcTarget::Count);
+        CHECK(receipt.invocation == 2);
+        CHECK(receipt.id == execution.id);
+        CHECK(receipt.object == execution.object);
     }
 
     TEST_CASE("Authority client targets resolve legitimate simulated recipients independently of ownership", "[unit][network][rpc]") {

@@ -269,31 +269,38 @@ namespace Horo::Network {
                 break;
             Pending command = std::move(pending_.front());
             pending_.erase(pending_.begin());
-            ++report.consumed;
-            if (const auto executed = ExecutePending(command, request); executed.HasError()) {
-                const bool cancelled = command.cancellation.IsCancellationRequested() || request.cancellation.IsCancellationRequested();
-                ObserveTerminal(command,
-                                cancelled ? NetworkRpcOutcome::Cancelled : Classify(executed.ErrorValue(), NetworkRpcOutcome::Rejected),
-                                request.simulationTick);
-                if (cancelled)
-                    ++terminals_.cancelled;
-                else
-                    ++terminals_.failed;
-                ++report.rejected;
-                report.lastError = executed.ErrorValue();
-            } else {
-                ObserveTerminal(command, NetworkRpcOutcome::Executed, request.simulationTick);
-                ++terminals_.succeeded;
-                ++report.invoked;
-            }
+            DispatchPending(command, request, report);
         }
         ObserveTotals();
         return Result<RpcDispatchReport>::Success(std::move(report));
     }
 
+    /** @copydoc RpcGameplayDispatch::DispatchPending */
+    void RpcGameplayDispatch::DispatchPending(const Pending &command, const ReplicationWorldWorkRequest &request,
+                                              RpcDispatchReport &report) {
+        ++report.consumed;
+        auto fallback = NetworkRpcOutcome::Rejected;
+        if (const auto executed = ExecutePending(command, request, fallback); executed.HasError()) {
+            const bool cancelled = command.cancellation.IsCancellationRequested() || request.cancellation.IsCancellationRequested();
+            ObserveTerminal(command, cancelled ? NetworkRpcOutcome::Cancelled : Classify(executed.ErrorValue(), fallback),
+                            request.simulationTick);
+            if (cancelled)
+                ++terminals_.cancelled;
+            else
+                ++terminals_.failed;
+            ++report.rejected;
+            report.lastError = executed.ErrorValue();
+        } else {
+            ObserveTerminal(command, NetworkRpcOutcome::Executed, request.simulationTick);
+            ++terminals_.succeeded;
+            ++report.invoked;
+        }
+    }
+
     /** @copydoc RpcGameplayDispatch::ExecuteBinding */
     Result<void> RpcGameplayDispatch::ExecuteBinding(const Pending &command, const ReplicationWorldWorkRequest &request,
-                                                     const Binding &binding, const Peer &peer, const Object &object) {
+                                                     const Binding &binding, const Peer &peer, const Object &object,
+                                                     NetworkRpcOutcome &fallback) {
         const Binding pinned = binding.Pin();
         const Peer pinnedPeer = peer;
         const Object pinnedObject = object;
@@ -303,7 +310,11 @@ namespace Horo::Network {
         const auto handler = pinned.handler.lock();
         if (live.HasError())
             return Result<void>::Failure(live.ErrorValue());
-        if (!handler || live.Value().IsRevoked() || live.Value().Cancellation().IsCancellationRequested())
+        if (!handler) {
+            fallback = NetworkRpcOutcome::Target;
+            return Result<void>::Failure(MakeError(NetworkErrors::GameplayDispatchRejected));
+        }
+        if (live.Value().IsRevoked() || live.Value().Cancellation().IsCancellationRequested())
             return Result<void>::Failure(MakeError(NetworkErrors::GameplayDispatchRejected));
         const auto revision = revocationRevision_;
         const auto matchesCommand = [&] {
@@ -328,7 +339,8 @@ namespace Horo::Network {
     }
 
     /** @copydoc RpcGameplayDispatch::ExecutePending */
-    Result<void> RpcGameplayDispatch::ExecutePending(const Pending &command, const ReplicationWorldWorkRequest &request) {
+    Result<void> RpcGameplayDispatch::ExecutePending(const Pending &command, const ReplicationWorldWorkRequest &request,
+                                                     NetworkRpcOutcome &fallback) {
         if (command.scene != request.scene || command.session != request.session)
             return Result<void>::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
         if (command.cancellation.IsCancellationRequested())
@@ -345,7 +357,7 @@ namespace Horo::Network {
         if (peer == peers_.end() || object == objects_.end() || binding == bindings_.end())
             return Result<void>::Failure(MakeError(NetworkErrors::GameplayDispatchRejected));
         try {
-            return ExecuteBinding(command, request, *binding, *peer, *object);
+            return ExecuteBinding(command, request, *binding, *peer, *object, fallback);
         } catch (const std::bad_alloc &) {
             return Result<void>::Failure(MakeError(NetworkErrors::RpcCapacityExceeded));
         } catch (const std::invalid_argument &) {
