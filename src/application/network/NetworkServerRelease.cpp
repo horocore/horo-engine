@@ -6,8 +6,11 @@
 #include <exception>
 #include <filesystem>
 #include <nlohmann/json.hpp>
+#include <span>
+#include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace Horo::Application {
     namespace {
@@ -73,6 +76,24 @@ namespace Horo::Application {
             return notices == input.plan.Request().profile.IncludesLicensesAndNotices();
         }
 
+        /** @brief Reject files that must also be directories in the portable, ASCII case-insensitive server layout. */
+        bool HasFileAncestor(std::span<const ReleaseArtifactRecord> artifacts) {
+            std::vector<std::string> paths;
+            paths.reserve(artifacts.size());
+            for (const auto &artifact : artifacts) {
+                auto &path = paths.emplace_back(artifact.path);
+                std::ranges::transform(path, path.begin(), [](char c) {
+                    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+                });
+                // Sort at a component boundary so "game.helper" cannot separate "game/" from "game/lib".
+                path.push_back('/');
+            }
+            std::ranges::sort(paths);
+            return std::ranges::adjacent_find(paths, [](const auto &parent, const auto &next) {
+                return next.starts_with(parent);
+            }) != paths.end();
+        }
+
         /** @brief Only the server assembler emits network claims. Release validates canonical JSON and distinct names. */
         bool ServerEvidence(const NetworkServerReleaseInput &input) {
             const auto foreign = [](const ReleaseManifestExtension &item) {
@@ -110,6 +131,18 @@ namespace Horo::Application {
             data.extensions.push_back(input.scene);
             return data;
         }
+
+        /** @brief Bind schema evidence to the exact portable layout before publishing its manifest. */
+        Manifest BindServerSchema(const NetworkSchemaReleaseInput &network, ReleaseArtifactManifestData &&data) {
+            auto schema = NetworkSchemaReleaseMetadata(network, data);
+            if (schema.HasError())
+                return Manifest::Failure(schema.ErrorValue());
+            // Schema binding has already enforced Release's portable grammar, count and path length bounds.
+            if (HasFileAncestor(data.artifacts))
+                return RejectServer<ReleaseArtifactManifest>();
+            data.extensions.push_back(std::move(schema).Value());
+            return ReleaseArtifactManifest::Create(std::move(data));
+        }
     }  // namespace
 
     /** @copydoc AssembleNetworkServerManifest */
@@ -128,11 +161,7 @@ namespace Horo::Application {
                                         {"scene", input.scene.name},
                                         {"gameplay", input.gameplay.name}};
             data.extensions.push_back({"horo.network.server", 1, launch.dump()});
-            auto schema = NetworkSchemaReleaseMetadata(input.network, data);
-            if (schema.HasError())
-                return Manifest::Failure(schema.ErrorValue());
-            data.extensions.push_back(std::move(schema).Value());
-            return ReleaseArtifactManifest::Create(std::move(data));
+            return BindServerSchema(input.network, std::move(data));
         } catch (const std::exception &) {
             return RejectServer<ReleaseArtifactManifest>();
         }

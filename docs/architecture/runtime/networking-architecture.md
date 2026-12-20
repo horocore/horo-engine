@@ -1924,8 +1924,9 @@ For the desktop single-archive layout, pass the accepted release plan, a
 dedicated-only product and the exact approved outputs to
 `AssembleNetworkServerManifest`. Specify the launcher and selected runtime
 libraries under `bin/`, the server cook as `assets.horo`, any notices under
-`notices/` and the optional checksum inventory at `checksums.txt`. Keep
-symbols in their separate product. The only implicit runtime feature is
+`notices/` and the optional checksum inventory at `checksums.txt`. A file
+cannot double as a directory, including across ASCII case variants such as
+`bin/game` and `bin/Game/transport.so`. Keep symbols in their separate product. The only implicit runtime feature is
 `network`. The host must authorize every additional feature and binary from
 the target graph. A directory listing cannot establish the role of a library.
 

@@ -703,5 +703,28 @@ namespace Horo::Application {
             REQUIRE(difference.HasValue());
             CHECK(difference.Value() == expected);
         }
+
+        TEST_CASE("Dedicated server files cannot also be portable package directories", "[network][release][server]") {
+            Package server(NetworkProjectRole::DedicatedServer);
+            const auto plan = ServerPlan();
+            auto input = ServerInput(server, plan);
+            input.libraries = {{"bin/game.helper", ReleaseArtifactRole::Binary, 3, Sha256Digest{{2}}},
+                               {"bin/game-assets/modules/transport.so", ReleaseArtifactRole::Binary, 4, Sha256Digest{{3}}}};
+            REQUIRE(AssembleNetworkServerManifest(input).HasValue());
+            SECTION("launcher becomes a parent despite intervening siblings in sort order") {
+                input.libraries.back().path = "bin/Game/modules/transport.so";
+            }
+            SECTION("launcher requires a directory occupied by a library") {
+                input.executable.path = "bin/GAME.helper/server";
+            }
+            SECTION("library becomes a parent of another library listed first") {
+                input.libraries.front().path = "bin/game-assets";
+                std::ranges::reverse(input.libraries);
+            }
+            SECTION("notice becomes a directory") {
+                input.notices.push_back({"notices/RUNTIME.txt/license", ReleaseArtifactRole::Notice, 2, Sha256Digest{{4}}});
+            }
+            RequireError(AssembleNetworkServerManifest(input), NetworkErrors::NetworkTargetManifestInvalid);
+        }
     }  // namespace
 }  // namespace Horo::Application
