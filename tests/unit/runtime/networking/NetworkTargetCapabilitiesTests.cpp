@@ -250,6 +250,48 @@ namespace {
         CHECK(fixture.Assess().Admitted());
     }
 
+    TEST_CASE("Mandatory server roles cannot depend on a client-only stream", "[network][target][cooperative]") {
+        Fixture fixture;
+        const auto alternative = NetworkTransportProviderId::Create(8).Value();
+        fixture.product.providers[1] = fixture.product.providers[0];
+        fixture.product.providers[1].id = alternative;
+        fixture.inventory.providers[1] = fixture.product.providers[1];
+        fixture.host.providers[1] = fixture.host.providers[0];
+        fixture.host.providers[1].id = alternative;
+        fixture.product.providerCount = fixture.inventory.providerCount = fixture.host.providerCount = 2;
+        auto &provider = fixture.host.providers[0];
+        provider.cooperativeStream =
+            NetworkCooperativeStream{fixture.host.protocol.protocol, fixture.host.protocol.supportedVersions, true};
+        REQUIRE(fixture.Assess().Admitted());
+
+        auto expected = NetworkProjectRole::ListenServer;
+        SECTION("listen server required alongside the selected client") {
+            fixture.requirements.requiredRoles = NetworkProjectRoleSet::Client | NetworkProjectRoleSet::ListenServer;
+        }
+        SECTION("dedicated server required alongside the selected client") {
+            fixture.requirements.requiredRoles = NetworkProjectRoleSet::Client | NetworkProjectRoleSet::DedicatedServer;
+            expected = NetworkProjectRole::DedicatedServer;
+        }
+        SECTION("standalone selection preserves the first mandatory server conflict") {
+            fixture.requirements.requiredRoles = NetworkProjectRoleSet::ListenServer | NetworkProjectRoleSet::DedicatedServer;
+            fixture.selection.role = NetworkProjectRole::Standalone;
+            fixture.selection.provider = {};
+            fixture.selection.protocolVersion = {};
+        }
+        const auto failure = fixture.Assess().diagnostic;
+        CHECK(failure.capability == NetworkTargetCapabilityKind::Provider);
+        CHECK(failure.reason == NetworkTargetFailureReason::HostUnsupported);
+        CHECK(failure.remediation == NetworkTargetRemediation::ChooseSupportedHost);
+        CHECK(failure.role == expected);
+        CHECK(failure.provider == provider.id);
+
+        fixture.requirements.requiredProvider = {};
+        CHECK(fixture.Assess().Admitted());
+        fixture.requirements.requiredProvider = provider.id;
+        provider.cooperativeStream.reset();
+        CHECK(fixture.Assess().Admitted());
+    }
+
     TEST_CASE("Cooperative streams reject unsupported delivery promises in package and host evidence", "[network][target][cooperative]") {
         Fixture fixture;
         auto &provider = fixture.host.providers[0];

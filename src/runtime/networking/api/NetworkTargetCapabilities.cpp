@@ -245,9 +245,8 @@ namespace Horo::Network {
             return std::nullopt;
         }
 
-        Rejection CheckRequirements(const NetworkTargetAssessment &assessment, const NetworkProjectSettings &project,
-                                    const NetworkProductCapabilityManifest &product, const NetworkTargetHostFacts &host,
-                                    const NetworkTargetRequirements &requirements) {
+        /** @brief Validate every mandatory role before considering provider-specific restrictions. */
+        Rejection CheckRequiredRoles(const NetworkTargetAssessment &assessment, const NetworkProjectSettings &project) {
             for (const auto &role : assessment.matrix.roles) {
                 if (!role.projectRequired)
                     continue;
@@ -258,6 +257,14 @@ namespace Horo::Network {
                 if (!role.hostSupported)
                     return Reject(assessment, {Role, HostUnsupported, ChooseSupportedHost, role.role});
             }
+            return std::nullopt;
+        }
+
+        Rejection CheckRequirements(const NetworkTargetAssessment &assessment, const NetworkProjectSettings &project,
+                                    const NetworkProductCapabilityManifest &product, const NetworkTargetHostFacts &host,
+                                    const NetworkTargetRequirements &requirements) {
+            if (const auto failed = CheckRequiredRoles(assessment, project))
+                return failed;
             if (!requirements.requiredProvider.IsValid())
                 return std::nullopt;
             if (!FindProduct(product, requirements.requiredProvider))
@@ -270,6 +277,12 @@ namespace Horo::Network {
             if (!requiredHost->hostSupported)
                 return Reject(assessment,
                               {Provider, HostUnsupported, ChooseSupportedHost, NetworkProjectRole::Count, requirements.requiredProvider});
+            if (requiredHost->cooperativeStream) {
+                for (const auto role : {NetworkProjectRole::ListenServer, NetworkProjectRole::DedicatedServer}) {
+                    if (ContainsNetworkProjectRole(requirements.requiredRoles, role))
+                        return Reject(assessment, {Provider, HostUnsupported, ChooseSupportedHost, role, requirements.requiredProvider});
+                }
+            }
             return std::nullopt;
         }
 
