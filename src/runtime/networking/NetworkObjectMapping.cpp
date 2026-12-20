@@ -93,7 +93,11 @@ namespace Horo::Network {
         if (!entry.object.IsValid() || entry.object.Epoch() != epoch_ || !entry.entity.IsValid() || entry.entity.runtime != scene_ ||
             !entry.provenance.IsValid() || !ValidPrefabMapping(entry))
             return Result<void>::Failure(MakeError(NetworkErrors::NetworkObjectMappingInvalid));
-        if (const auto entity = LowerBound(entry.entity); entity != entityIndex_.end() && entity->entity == entry.entity)
+        // All rows share one Scene and sort by index before generation. A slot must retire before any generation can reuse it.
+        const auto sceneSlot = [](const EntityRecord &record) {
+            return record.entity.entity.index;
+        };
+        if (std::ranges::binary_search(entityIndex_, entry.entity.entity.index, {}, sceneSlot))
             return Result<void>::Failure(MakeError(NetworkErrors::NetworkObjectMappingConflict));
         return Result<void>::Success();
     }
