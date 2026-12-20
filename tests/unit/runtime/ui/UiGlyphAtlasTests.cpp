@@ -1,6 +1,8 @@
+#include "AllocationProbe.h"
 #include "Horo/Runtime/Ui/UiErrors.h"
 #include "Horo/Runtime/Ui/UiGlyphAtlas.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
@@ -131,6 +133,41 @@ namespace Horo::Runtime::Ui {
             REQUIRE(atlas.Discard(fallbackUpload).HasValue());
             REQUIRE(atlas.Discard(firstUpload).HasValue());
             REQUIRE(atlas.Discard(admitted.Value()).HasValue());
+        }
+
+        TEST_CASE("Glyph upload failure preserves staged bytes when allocating the diagnostic fails", "[runtime_ui][glyph_atlas][retry]") {
+            auto atlas = MakeAtlas();
+            std::array<std::byte, 16> bytes{std::byte{42}};
+            const auto request = atlas.RequestUpload(Raster(Key(1), bytes));
+            REQUIRE(request.HasValue());
+            const auto upload = request.Value();
+            auto expected = UiGlyphAtlasUploadState::Pending;
+            SECTION("pending") {}
+            SECTION("submitted") {
+                REQUIRE(atlas.MarkSubmitted(upload, {1, 1}).HasValue());
+                expected = UiGlyphAtlasUploadState::Submitted;
+            }
+            auto diagnostic = MakeError(UiErrors::GlyphAtlasUploadInvalid);
+            diagnostic.message.assign(512, 'x');
+            const auto rejected = [&] {
+                Tests::AllocationProbe::ScopedFailure fail;
+                return atlas.Fail(upload, diagnostic);
+            }();
+            RequireError(rejected, UiErrors::GlyphAtlasCapacityExceeded);
+            REQUIRE(atlas.State(upload).Value() == expected);
+            CHECK(atlas.Snapshot().pendingUploadBytes == bytes.size());
+            CHECK(atlas.Snapshot().pendingEntries == 1);
+            if (expected == UiGlyphAtlasUploadState::Pending) {
+                const auto payload = atlas.Payload(upload);
+                REQUIRE(payload.HasValue());
+                CHECK(std::ranges::equal(payload.Value(), bytes));
+            }
+            REQUIRE(atlas.Fail(upload, diagnostic).HasValue());
+            CHECK(atlas.Snapshot().pendingUploadBytes == 0);
+            REQUIRE(atlas.Discard(upload).HasValue());
+            const auto retry = CompleteUpload(atlas, Key(1), bytes, 2);
+            REQUIRE(atlas.Discard(retry).HasValue());
+            RequireError(atlas.State(upload), UiErrors::GlyphAtlasUploadStale);
         }
 
         TEST_CASE("Glyph atlas retries failed uploads and deduplicates repeated frame pins", "[runtime_ui][glyph_atlas][retry]") {
