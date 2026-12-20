@@ -183,7 +183,7 @@ namespace Horo::VirtualTexture::Tests {
             if (retired) {
                 REQUIRE(slot.Begin(selection).HasError());
                 REQUIRE(retired->Complete().HasError());
-                REQUIRE_FALSE(active->Matches(old->request, *old));
+                REQUIRE_FALSE(active->Matches(old->Request(), *old));
             }
             for (std::size_t batch = 0; batch < pages; batch += slots) {
                 std::array<std::optional<PageReadHandle>, slots> reads;

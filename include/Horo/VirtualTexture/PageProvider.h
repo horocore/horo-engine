@@ -66,9 +66,20 @@ namespace Horo::VirtualTexture {
     };
 
     /** @brief Detached page bytes and operation evidence for the owner's final freshness check. */
-    struct PageReadResult final {
-        PageReadRequest request;
-        std::vector<std::byte> bytes;
+    class PageReadResult final {
+        friend class PageReadHandle;
+        PageReadRequest request_;
+
+        /** @brief Binds the output buffer to the admitted read before decoding. */
+        PageReadResult(const PageReadRequest &request, std::size_t extent) : request_(request), bytes(extent) {}
+
+    public:
+        /** @brief Returns the original request. A detached completion cannot be relabelled for another generation. */
+        [[nodiscard]] const PageReadRequest &Request() const noexcept {
+            return request_;
+        }
+
+        std::vector<std::byte> bytes; /**< Decoded content owned by this completion. */
     };
 
     /** @brief Admission and result ceilings shared by page and complete envelope requests. */

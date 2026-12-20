@@ -9,6 +9,7 @@
 #include <new>
 #include <stdexcept>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 namespace Horo::VirtualTexture {
@@ -84,9 +85,9 @@ namespace Horo::VirtualTexture {
         auto handle = provider->BeginRead(fixture.request).Value();
         const auto page = handle.Complete();
         REQUIRE(page.HasValue());
-        CHECK(page.Value().request.generation.Manifest() == fixture.generation->manifest.digest);
-        CHECK(page.Value().request.operation == 17);
-        CHECK(page.Value().request.page == fixture.request.page);
+        CHECK(page.Value().Request().generation.Manifest() == fixture.generation->manifest.digest);
+        CHECK(page.Value().Request().operation == 17);
+        CHECK(page.Value().Request().page == fixture.request.page);
         CHECK(handle.Complete().HasError());
         provider->Shutdown();
         provider->Shutdown();
@@ -306,7 +307,7 @@ namespace Horo::VirtualTexture {
         auto third = provider->BeginRead(fixture.request);
         REQUIRE(third.HasValue());
         CHECK(provider->BeginRead(fixture.request).HasError());
-        CHECK(first.Complete().Value().request.operation == fixture.request.operation);
+        CHECK(first.Complete().Value().Request().operation == fixture.request.operation);
         CHECK(provider->BeginRead(fixture.request).HasValue());
     }
 
@@ -728,6 +729,34 @@ namespace Horo::VirtualTexture {
         }
         REQUIRE(provider->Describe(slot, tier).HasError());
         CHECK(provider->BeginRead(fixture.request).HasValue());
+    }
+
+    TEST_CASE("A detached page keeps its admitted request across recook and move assignment", "[vtx][provider][identity]") {
+        static_assert(!std::is_constructible_v<PageReadResult, PageReadRequest, std::vector<std::byte>>);
+        static_assert(!std::is_assignable_v<decltype(std::declval<PageReadResult &>().Request()), PageReadRequest>);
+        static_assert(std::is_move_assignable_v<PageReadResult>);
+
+        ProviderFixture fixture;
+        const auto initial = fixture.Create();
+        const auto original = fixture.request;
+        auto late = initial->BeginRead(original).Value().Complete().Value();
+
+        fixture.pixels.back() = std::byte{23};
+        ++fixture.source.sourceRevision;
+        fixture.generation =
+            CookPageGeneration(fixture.source, fixture.source.sourceRevision, fixture.profile, fixture.options, fixture.cache).Value();
+        const auto replacement = fixture.Create();
+        auto current = replacement->BeginRead(fixture.request).Value().Complete().Value();
+        REQUIRE(replacement->Matches(fixture.request, current));
+        REQUIRE(current.bytes.size() == late.bytes.size());
+        REQUIRE(current.bytes != late.bytes);
+
+        current = std::move(late);
+        CHECK(current.Request() == original);
+        CHECK(current.bytes.front() == std::byte{127});
+        CHECK(initial->Matches(original, current));
+        CHECK_FALSE(replacement->Matches(fixture.request, current));
+        CHECK_FALSE(replacement->Matches(original, current));
     }
 
     TEST_CASE("An identical publication reopened twice never accepts the earlier read identity", "[vtx][provider][identity]") {

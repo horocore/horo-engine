@@ -154,7 +154,7 @@ namespace Horo::VirtualTexture {
         const auto payload = std::as_bytes(std::span{pack.envelope}).last(pack.payloadBytes);
         const auto bytes = payload.subspan(range.offset, range.receipt.storedBytes);
         try {
-            PageReadResult result{read->request, std::vector<std::byte>(generation.encoding.PageBytes())};
+            PageReadResult result{read->request, generation.encoding.PageBytes()};
             if (auto decoded = generation.encoding.Decode(range.receipt, bytes, result.bytes); decoded.HasError())
                 return Return::Failure(decoded.ErrorValue());
             if (read->owner->closed.load())
@@ -345,7 +345,7 @@ namespace Horo::VirtualTexture {
     /** @copydoc PageProvider::Matches */
     bool PageProvider::Matches(const PageReadRequest &expected, const PageReadResult &result) const noexcept {
         const auto state = AcquireState();
-        if (!state || !expected.operation || expected != result.request)
+        if (!state || !expected.operation || expected != result.Request())
             return false;
         return expected.generation.SharesOwner(state) && result.bytes.size() == state->generation->encoding.PageBytes() &&
                result.bytes.size() <= expected.maximumResultBytes && !state->closed.load();
