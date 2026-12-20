@@ -297,6 +297,29 @@ namespace Horo::WorldStreaming {
         return Result<std::optional<SharedAssetCharge>>::Success(SharedAssetCharge{found->id, found->cost, found->retiring});
     }
 
+    /** @copydoc SharedAssetResidencyLedger::InspectCellRetention */
+    Result<std::size_t> SharedAssetResidencyLedger::InspectCellRetention(const StreamingRuntimeOwnerToken &owner,
+                                                                         const StreamingFence &attempt,
+                                                                         std::span<SharedAssetRetention> output) const {
+        if (state_ == SharedAssetResidencyState::Closed)
+            return Failure<std::size_t>(WorldStreamingErrors::SharedAssetLifecycleUnavailable);
+        if (!owner.IsValid() || !attempt.IsValid())
+            return Failure<std::size_t>(WorldStreamingErrors::SharedAssetInvalid);
+        if (owner != owner_ || attempt.partition != owner_.partition || attempt.epoch != owner_.epoch)
+            return Failure<std::size_t>(WorldStreamingErrors::SharedAssetStale);
+        const auto matches = [&](const SharedAssetLease &lease) {
+            return lease.consumer.fence == attempt;
+        };
+        if (static_cast<std::size_t>(std::ranges::count_if(leases_, matches)) > output.size())
+            return Failure<std::size_t>(WorldStreamingErrors::SharedAssetCapacityExceeded);
+        std::size_t count{};
+        for (const auto &lease : leases_) {
+            if (matches(lease))
+                output[count++] = {lease.key, lease.charge, lease.consumer.provider};
+        }
+        return Result<std::size_t>::Success(count);
+    }
+
     /** @copydoc SharedAssetResidencyLedger::LeaseCount */
     std::size_t SharedAssetResidencyLedger::LeaseCount() const noexcept {
         return leases_.size();

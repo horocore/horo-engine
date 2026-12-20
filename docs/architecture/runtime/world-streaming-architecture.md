@@ -572,6 +572,13 @@ partition replacement and shutdown close admission while
 old exact leases and retirement acknowledgements remain routable to their original
 ledger. Host composition must drain that ledger before destroying its cache owner.
 
+Use `InspectCellRetention` on the streaming authority to inspect cache claims
+for one owner and cell generation, even during cancellation or drain. The
+caller supplies bounded storage. Each row distinguishes a direct claim from
+a provider claim. Repeated charge IDs refer to one allocation. Zero claims
+do not prove eviction or budget release. The rows contain no release token
+and cannot explain independent layer, gameplay or renderer pins.
+
 `StreamingFeatureBudgetReservations` owns the WST-003.4 aggregate reservation
 boundary. It creates one `WorldStreamingRuntimeComposition` with the existing canonical
 scheduler and one shared-residency ledger, exposing both children read-only. A complete

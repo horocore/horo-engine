@@ -76,6 +76,37 @@ namespace Horo::WorldStreaming {
             REQUIRE(CpuCharge(ledger) == 0);
         }
 
+        TEST_CASE("Cell inspection separates overlapping claimants and preserves retirement authority",
+                  "[unit][world_streaming][shared_asset]") {
+            auto ledger = Ledger();
+            const auto owner = ledger.Owner();
+            const auto cell = Acquire(ledger, Key(), 60, Consumer()).Value();
+            const auto provider = Acquire(ledger, Key(), 60, Consumer(1, IdentityFrom<StreamingRuntimeServiceId>(7))).Value();
+            const auto next = Acquire(ledger, Key(), 60, Consumer(2)).Value();
+            const auto attempt = cell.consumer.fence;
+            std::array<SharedAssetRetention, 2> rows{};
+            RequireError(ledger.InspectCellRetention(owner, {}, rows), WorldStreamingErrors::SharedAssetInvalid);
+            RequireError(ledger.InspectCellRetention(TestSupport::WorldOwner(6, 1), attempt, rows), WorldStreamingErrors::SharedAssetStale);
+            RequireError(ledger.InspectCellRetention(owner, attempt, std::span{rows}.first(1)),
+                         WorldStreamingErrors::SharedAssetCapacityExceeded);
+            CHECK(rows.front() == SharedAssetRetention{});
+            REQUIRE(ledger.CancelAttempt(attempt).HasValue());
+            ledger.BeginShutdown();
+            REQUIRE(ledger.InspectCellRetention(owner, attempt, rows).Value() == 2);
+            CHECK(rows.front() == SharedAssetRetention{Key(), cell.charge, std::nullopt});
+            CHECK(rows.back() == SharedAssetRetention{Key(), cell.charge, provider.consumer.provider});
+            CHECK(ledger.LeaseCount() == 3);
+            CHECK(CpuCharge(ledger) == 60);
+            REQUIRE(ledger.Release(cell).HasValue());
+            REQUIRE(ledger.Release(provider).HasValue());
+            CHECK(ledger.InspectCellRetention(owner, attempt, rows).Value() == 0);
+            CHECK(ledger.InspectCellRetention(owner, next.consumer.fence, rows).Value() == 1);
+            REQUIRE(ledger.Release(next).HasValue());
+            const auto retirement = ledger.BeginRetire(Key(), cell.charge).Value();
+            REQUIRE(ledger.AcknowledgeRetired(retirement).HasValue());
+            RequireError(ledger.InspectCellRetention(owner, attempt, rows), WorldStreamingErrors::SharedAssetLifecycleUnavailable);
+        }
+
         TEST_CASE("Shared asset rejection never publishes a partial charge or duplicate lease", "[unit][world_streaming][shared_asset]") {
             auto ledger = Ledger();
             RequireError(Acquire(ledger, {}, 60, Consumer()), WorldStreamingErrors::SharedAssetInvalid);
