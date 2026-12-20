@@ -515,6 +515,62 @@ namespace Horo::VirtualTexture {
         CHECK(PageProvider::Open(published, request, fixture.limits).HasError());
     }
 
+    TEST_CASE("Cold open rejects invalid final pack declarations before any pack I/O", "[vtx][provider][inventory]") {
+        struct Counted final : Assets::IAssetProvider {
+            Assets::MemoryAssetProvider published;
+            mutable std::size_t reads{};
+
+            Result<bool> Exists(Assets::AssetId id, const CancellationToken &token) const override {
+                return published.Exists(id, token);
+            }
+
+            Result<std::vector<std::uint8_t>> Load(Assets::AssetId id, const CancellationToken &token) const override {
+                ++reads;
+                return published.Load(id, token);
+            }
+        } counted;
+
+        ProviderFixture fixture;
+        fixture.Publish(counted.published);
+        auto request = fixture.Selection();
+        auto root = Assets::DecodeCookedArtifact(fixture.generation->manifest.envelope).Value();
+        const auto &packs = fixture.generation->packs;
+        REQUIRE(packs.size() > 1);
+        constexpr std::size_t headerBytes = 152;
+        constexpr std::size_t packBytes = 88;
+        constexpr std::size_t rangeBytes = 100;
+        const auto lastPack = headerBytes + packBytes * (packs.size() - 1);
+        const auto lastPage = root.payload.size() - rangeBytes;
+        const ErrorCodeDescriptor *expected = &PageIntegrityFailed;
+        SECTION("last pack key") {
+            root.payload[lastPack + 16] ^= 1;
+        }
+        SECTION("last coordinate") {
+            root.payload[lastPage + 4] ^= 1;
+        }
+        SECTION("last range escapes the pack") {
+            root.payload[lastPage + 35] = 255;
+        }
+        SECTION("aggregate payload cannot fit even without envelope overhead") {
+            request.maximumGenerationBytes = fixture.generation->manifest.envelope.size() - 1;
+            for (const auto &pack : packs)
+                request.maximumGenerationBytes += pack.payloadBytes;
+            expected = &ImportErrors::Capacity;
+        }
+        root.payloadDigest = ComputeSha256(std::as_bytes(std::span{root.payload}));
+        auto envelope = Assets::EncodeCookedArtifact(root).Value();
+        request.generation = ComputeSha256(std::as_bytes(std::span{envelope}));
+        counted.published.Insert(request.asset, std::move(envelope));
+        const auto rejected = PageProvider::Open(counted, request, fixture.limits);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == expected->code.Value());
+        CHECK(counted.reads == 1);
+
+        fixture.Publish(counted.published);
+        REQUIRE(PageProvider::Open(counted, fixture.Selection(), fixture.limits).HasValue());
+        CHECK(counted.reads == packs.size() + 2);
+    }
+
     TEST_CASE("Cancellation after a successful pack read discards the entire cold candidate", "[vtx][provider][open]") {
         struct Delayed final : Assets::IAssetProvider {
             Assets::MemoryAssetProvider published;
