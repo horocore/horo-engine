@@ -334,6 +334,33 @@ namespace Horo::Prefab {
             CHECK(redundant.Value().rebased.records.empty());
         }
 
+        TEST_CASE("Explicit prefab rebase commits the replacement intent while inspection retains the original digest",
+                  "[unit][prefab][override][lifecycle]") {
+            const auto schemas = Schemas();
+            const auto assigned =
+                PreparePrefabValueEdit(Source(), std::nullopt, {PrefabValueEditKind::Assign, Property(), 5.0}, &schemas, Limits()).Value();
+            REQUIRE(assigned.effective);
+            const auto checkReplacement = [&](const EffectivePrefabCandidate &source, const std::size_t redundant) {
+                const auto inspected = ResolvePrefabValueOverrides(source, assigned.rebased, &schemas, Limits());
+                REQUIRE(inspected.HasValue());
+                REQUIRE(inspected.Value().effective);
+                CHECK(inspected.Value().effective->ValueOverridesDigest() == assigned.effective->ValueOverridesDigest());
+
+                const PrefabValueEdit edit{PrefabValueEditKind::Rebase, Object(), false};
+                const auto prepared = PreparePrefabValueEdit(source, assigned.rebased, edit, &schemas, Limits());
+                REQUIRE(prepared.HasValue());
+                REQUIRE(prepared.Value().effective);
+                CHECK(prepared.Value().redundantRecords == redundant);
+                CHECK(prepared.Value().rebased == inspected.Value().rebased);
+                const auto restored = ResolvePrefabValueOverrides(source, prepared.Value().rebased, &schemas, Limits());
+                REQUIRE(restored.HasValue());
+                REQUIRE(restored.Value().effective);
+                CHECK(prepared.Value().effective->ValueOverridesDigest() == restored.Value().effective->ValueOverridesDigest());
+            };
+            checkReplacement(Source(R"({"speed":2.0})", 2), 0);
+            checkReplacement(Source(R"({"speed":5.0})", 3), 1);
+        }
+
         TEST_CASE("Instance rebase validates replacement evidence before returning a history candidate",
                   "[unit][prefab][override][lifecycle][boundary]") {
             const auto schemas = Schemas();

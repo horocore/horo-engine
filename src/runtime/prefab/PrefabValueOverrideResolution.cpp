@@ -84,14 +84,20 @@ namespace Horo::Prefab {
             return Result<void>::Success();
         }
 
+        /** @brief Inspection retains the authored intent. An explicit rebase commits its replacement. */
+        enum class DigestSource {
+            Authored,
+            Rebased
+        };
+
         /** @brief Publishes only a complete detached canonical object collection and its exact delta commitment. */
         Result<PrefabOverrideResolution> FinishResolution(ResolutionState &state, const PrefabValueOverrideSet &set,
-                                                          PrefabOverrideResolution result) {
+                                                          PrefabOverrideResolution result, DigestSource digestSource) {
             result.provenance.reserve(state.bindings.size());
             for (auto &binding : state.bindings)
                 result.provenance.push_back(std::move(binding.provenance));
             if (!result.rebased.HasUnresolved()) {
-                auto bytes = SerializePrefabValueOverrides(set, state.limits);
+                auto bytes = SerializePrefabValueOverrides(digestSource == DigestSource::Rebased ? result.rebased : set, state.limits);
                 if (bytes.HasError())
                     return Result<PrefabOverrideResolution>::Failure(bytes.ErrorValue());
                 const auto digest = ComputeSha256(std::as_bytes(std::span(bytes.Value().data(), bytes.Value().size())));
@@ -107,7 +113,8 @@ namespace Horo::Prefab {
          * changed candidate. */
         Result<PrefabOverrideResolution> Resolve(const PrefabOverrideBaseline &source, const PrefabValueOverrideSet &set,
                                                  const PrefabValueSchemaSnapshot *schemas, const PrefabLimitProfile &limits,
-                                                 const CancellationToken &cancellation) {
+                                                 const CancellationToken &cancellation,
+                                                 DigestSource digestSource = DigestSource::Authored) {
             if (set.sourcePrefab != source.RootAsset() || source.ValueOverridesDigest() != Sha256Digest{})
                 return Result<PrefabOverrideResolution>::Failure(MakeError(PrefabErrors::OverrideSourceStale));
             if (auto valid = ValidatePrefabValueOverrideSet(set, limits); valid.HasError())
@@ -124,7 +131,7 @@ namespace Horo::Prefab {
                 return Result<PrefabOverrideResolution>::Failure(finished.ErrorValue());
             if (auto topology = ResolveComponentIntents(state, set, result); topology.HasError())
                 return Result<PrefabOverrideResolution>::Failure(topology.ErrorValue());
-            return FinishResolution(state, set, std::move(result));
+            return FinishResolution(state, set, std::move(result), digestSource);
         }
 
         /** @brief Explicit edit removes exactly the selected normal/conflict/orphan
@@ -162,6 +169,19 @@ namespace Horo::Prefab {
             return Result<void>::Success();
         }
 
+        /** @brief A rebase commits its replacement directly, including any unresolved evidence.
+         * Assignment and revert can first repair oversized orphan sets. */
+        Result<PrefabOverrideResolution> PrepareRebase(const PrefabOverrideBaseline &source, const PrefabValueOverrideSet &input,
+                                                       const PrefabValueSchemaSnapshot *schemas, const PrefabLimitProfile &limits,
+                                                       const CancellationToken &cancellation) {
+            auto result = Resolve(source, input, schemas, limits, cancellation, DigestSource::Rebased);
+            if (result.HasError())
+                return result;
+            if (auto valid = ValidatePrefabValueOverrideSet(result.Value().rebased, limits); valid.HasError())
+                return Result<PrefabOverrideResolution>::Failure(std::move(valid).ErrorValue());
+            return result;
+        }
+
         /** @brief Lowers one typed edit through the same initial inspection and final canonical resolver. */
         Result<PrefabOverrideResolution> PrepareEdit(const PrefabOverrideBaseline &source,
                                                      const std::optional<PrefabValueOverrideSet> &current, const PrefabValueEdit &edit,
@@ -174,15 +194,11 @@ namespace Horo::Prefab {
                                                {},
                                                {}};
             const auto &input = current ? *current : empty;
+            if (edit.kind == PrefabValueEditKind::Rebase)
+                return PrepareRebase(source, input, schemas, limits, cancellation);
             auto inspected = Resolve(source, input, schemas, limits, cancellation);
             if (inspected.HasError())
                 return inspected;
-            if (edit.kind == PrefabValueEditKind::Rebase) {
-                // Rebase commits the inspected evidence directly. Other edits may first repair an oversized orphan set.
-                if (auto valid = ValidatePrefabValueOverrideSet(inspected.Value().rebased, limits); valid.HasError())
-                    return Result<PrefabOverrideResolution>::Failure(std::move(valid).ErrorValue());
-                return inspected;
-            }
             if (edit.kind != PrefabValueEditKind::Assign && edit.kind != PrefabValueEditKind::Revert)
                 return Invalid<PrefabOverrideResolution>();
             auto state = std::move(inspected).Value();
