@@ -1473,6 +1473,42 @@ namespace {
         CHECK(valid.Value().VerifyDisk(original.project.directory, original.files, original.lifetime.Token()).HasValue());
     }
 
+    /** @brief Saves both approved revisions and checks their scan order before injecting file events. */
+    SavedSourceReview SaveReviewForValidation(SourceReviewTestWorkspace &workspace) {
+        REQUIRE(workspace.Process(workspace.Queue("proposal", "agent")));
+        workspace.Drain();
+        const auto applied = workspace.Snapshots();
+        REQUIRE(workspace.documents.Save({workspace.a.instance, applied[0].Revision(), {}}, workspace.files).HasValue());
+        REQUIRE(workspace.documents.Save({workspace.b.instance, applied[1].Revision(), {}}, workspace.files).HasValue());
+        auto receipt = workspace.reviews.CaptureSavedReview(workspace.documents);
+        REQUIRE(receipt.HasValue());
+        REQUIRE(receipt.Value().sources.size() == 2);
+        REQUIRE(receipt.Value().sources.front().Identity().key.source == workspace.a.key.source);
+        return std::move(receipt).Value();
+    }
+
+    TEST_CASE("Cancelled multi-file review validation can retry the same saved revisions", "[editor][source][review][validation]") {
+        struct Files final : TestSupport::NativePublicationFiles {
+            mutable CancellationSource stop;
+
+            Result<std::optional<FileEntryInfo>> InspectEntry(const std::filesystem::path &path) const override {
+                if (path.filename() == "b.cpp")
+                    stop.RequestCancellation();
+                return native.InspectEntry(path);
+            }
+        } files;
+
+        SourceReviewTestWorkspace workspace;
+        const auto receipt = SaveReviewForValidation(workspace);
+
+        const auto stopped = receipt.VerifyDisk(workspace.project.directory, files, files.stop.Token());
+        REQUIRE(stopped.HasError());
+        CHECK(stopped.ErrorValue().code.Value() == SourceDocumentErrors::Cancelled.code.Value());
+        CHECK(workspace.reviews.Status().disposition == SourceReviewDisposition::Saved);
+        CHECK(std::ranges::all_of(receipt.sources, &SourceDocumentSnapshot::IsCurrent));
+        CHECK(receipt.VerifyDisk(workspace.project.directory, workspace.files, workspace.lifetime.Token()).HasValue());
+    }
+
     TEST_CASE("Saved multi-file validation rejects an earlier file changed during the scan", "[editor][source][review][validation]") {
         struct Files final : TestSupport::NativePublicationFiles {
             std::filesystem::path first;
@@ -1489,19 +1525,11 @@ namespace {
         };
 
         SourceReviewTestWorkspace workspace;
-        REQUIRE(workspace.Process(workspace.Queue("proposal", "agent")));
-        workspace.Drain();
-        const auto applied = workspace.Snapshots();
-        REQUIRE(workspace.documents.Save({workspace.a.instance, applied[0].Revision(), {}}, workspace.files).HasValue());
-        REQUIRE(workspace.documents.Save({workspace.b.instance, applied[1].Revision(), {}}, workspace.files).HasValue());
-        const auto receipt = workspace.reviews.CaptureSavedReview(workspace.documents);
-        REQUIRE(receipt.HasValue());
-        REQUIRE(receipt.Value().sources.size() == 2);
-        REQUIRE(receipt.Value().sources.front().Identity().key.source == workspace.a.key.source);
+        const auto receipt = SaveReviewForValidation(workspace);
 
         Files files;
         files.first = workspace.project.directory / "a.cpp";
-        const auto verified = receipt.Value().VerifyDisk(workspace.project.directory, files, workspace.lifetime.Token());
+        const auto verified = receipt.VerifyDisk(workspace.project.directory, files, workspace.lifetime.Token());
         REQUIRE(files.changed);
         REQUIRE(verified.HasError());
         CHECK(verified.ErrorValue().code.Value() == SourceDocumentErrors::SaveConflict.code.Value());
