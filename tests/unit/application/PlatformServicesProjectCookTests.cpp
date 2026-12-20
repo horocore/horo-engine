@@ -197,9 +197,10 @@ namespace Horo::Tests::PlatformMigration {
         CHECK(project.Read(".horo/project.json") == original);
     }
 
-    TEST_CASE("Cook rejects a hidden second document in every platform sidecar and retries from the prior pair",
+    TEST_CASE("Cook rejects a hidden second document in the project root and every platform sidecar and retries from the prior pair",
               "[platform-cook-publication]") {
-        const std::array<std::pair<std::string_view, const ErrorCodeDescriptor *>, 5> sources{{
+        const std::array<std::pair<std::string_view, const ErrorCodeDescriptor *>, 6> sources{{
+            {".horo/project.json", &Assets::AssetSourceErrors::Authority},
             {PlatformServicesDocumentPaths::Ledger, &StableIdErrors::InvalidLedger},
             {PlatformServicesDocumentPaths::Achievements, &AchievementDefinitionErrors::InvalidDefinition},
             {PlatformServicesDocumentPaths::Stats, &PlatformDefinitionErrors::InvalidDefinition},
