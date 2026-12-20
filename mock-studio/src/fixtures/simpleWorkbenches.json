@@ -25,7 +25,7 @@
         {"type": "table", "title": "RPC", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "RPC", "—", "Succeeded 1"]], "searchable": true}
       ] },
       { "title": "Timing / prediction", "blocks": [
-        {"type": "table", "title": "Timing / prediction", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Timing / prediction", "—", "Local tick 42"]], "searchable": true}
+        {"type": "table", "title": "Timing / prediction", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Timing / prediction", "3:5", "Local tick: 42 · Peer session generation 6 · Clock epoch 1"]], "searchable": true}
       ] },
       { "title": "Interest", "blocks": [
         {"type": "table", "title": "Interest", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Interest", "—", "Recipient 15 · 23:56:9 · Spatial match"]], "searchable": true}

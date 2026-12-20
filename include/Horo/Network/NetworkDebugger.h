@@ -107,7 +107,10 @@ namespace Horo::Network {
     /** @brief Measured timing projection; does not claim rollback or replay is implemented. */
     struct NetworkPredictionRecord final {
         std::uint64_t localTick{}, serverTick{}, sampleAgeTicks{};
-        bool hasMapping{}, stale{}; /**< Mapping evidence requires a retained sample from the current clock epoch. */
+        bool hasMapping{}, stale{};            /**< Mapping evidence requires a retained sample from the current clock epoch. */
+        ConnectionHandle connection{};         /**< Timing source, absent only when both generation fields are zero. */
+        std::uint64_t peerSessionGeneration{}; /**< Admitted session on that transport generation. */
+        std::uint64_t clockEpoch{};            /**< Sample epoch, renewed on pause, suspension and session replacement. */
     };
 
     /** @brief Closed semantic state owners. No user labels or component data enter the debugger. */

@@ -242,6 +242,8 @@ TEST_CASE("Prediction timing separates unavailable and stale estimates from meas
     harness.Draw(pane);
     harness.SelectLastRow(pane);
     INFO(harness.visibleText);
+    CHECK(harness.visibleText.find("Peer session generation: No measured evidence") != std::string::npos);
+    CHECK(harness.visibleText.find("Clock epoch: No measured evidence") != std::string::npos);
     CHECK(harness.visibleText.find("Local tick: 42") != std::string::npos);
     CHECK((harness.visibleText.find("987654") != std::string::npos) == (mapped && !stale));
     CHECK((harness.visibleText.find("Sample age (ticks): 0") != std::string::npos) == (mapped && !stale));
@@ -253,6 +255,39 @@ TEST_CASE("Prediction timing separates unavailable and stale estimates from meas
     REQUIRE(harness.localization.ActivatePrepared());
     harness.Draw(pane, 180);
     CHECK(harness.Toolbar()->ScrollMax.x > 0);
+    CHECK(harness.visibleText.find("[missing:") == std::string::npos);
+}
+
+TEST_CASE("Timing selection retains the original clock across session replacement", "[unit][editor][gui][network]") {
+    Harness harness;
+    GlobalDockNetworkPane pane;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(7, 8, true));
+    auto &producer = service.Producer();
+    const auto source = producer.Source();
+    const auto link = Network::ConnectionHandle::Create(3, 5).Value();
+    REQUIRE(producer.Observe(source, Network::NetworkPredictionRecord{42, 123, 1, true, false, link, 73, 4}));
+    REQUIRE(service.Publish(source));
+    pane.Attach(&service, nullptr);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "prediction");
+    harness.SelectLastRow(pane);
+    CHECK(harness.visibleText.find("3:5") != std::string::npos);
+    CHECK(harness.visibleText.find("Peer session generation: 73") != std::string::npos);
+    CHECK(harness.visibleText.find("Clock epoch: 4") != std::string::npos);
+
+    REQUIRE(producer.Observe(source, Network::NetworkPredictionRecord{42, 123, 1, true, false, link, 74, 5}));
+    REQUIRE(service.Publish(source));
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Peer session generation 74") != std::string::npos);
+    CHECK(harness.visibleText.find("Peer session generation: 73") != std::string::npos);
+    REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(harness.localization.ActivatePrepared());
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Eş oturum nesli: 73") != std::string::npos);
+    CHECK(harness.visibleText.find("Saat dönemi: 4") != std::string::npos);
+    harness.Draw(pane, 180);
     CHECK(harness.visibleText.find("[missing:") == std::string::npos);
 }
 

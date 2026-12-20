@@ -318,7 +318,8 @@ namespace Horo::Network {
 
     /** @copydoc NetworkDebugger::Observe */
     bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkPredictionRecord &record) noexcept {
-        if (!Admits(source))
+        const bool attributed = record.connection.IsValid();
+        if (!Admits(source) || attributed != (record.peerSessionGeneration != 0) || attributed != (record.clockEpoch != 0))
             return false;
         Recent(current_.prediction, record);
         Capture(NetworkCaptureKind::Prediction, {}, record.localTick);

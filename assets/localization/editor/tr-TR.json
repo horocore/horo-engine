@@ -2180,6 +2180,7 @@
     "workspace.global_dock.network.empty.offline": {"text": "Ağ etkinliğini incelemek için ağ desteği açık bir çalışma zamanı başlatın."},
     "workspace.global_dock.network.field.bytes": {"text": "Bayt"},
     "workspace.global_dock.network.field.session": {"text": "Eş oturum nesli"},
+    "workspace.global_dock.network.field.clock_epoch": {"text": "Saat dönemi"},
     "workspace.global_dock.network.field.admitted": {"text": "Oyun oturumuna kabul edildi"},
     "workspace.global_dock.network.field.registered": {"text": "Kaydedilen"},
     "workspace.global_dock.network.field.retired": {"text": "Kaldırılan"},

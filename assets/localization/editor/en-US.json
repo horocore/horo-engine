@@ -2180,6 +2180,7 @@
     "workspace.global_dock.network.empty.offline": {"text": "Start a network-enabled runtime to inspect its activity."},
     "workspace.global_dock.network.field.bytes": {"text": "Bytes"},
     "workspace.global_dock.network.field.session": {"text": "Peer session generation"},
+    "workspace.global_dock.network.field.clock_epoch": {"text": "Clock epoch"},
     "workspace.global_dock.network.field.admitted": {"text": "Gameplay admitted"},
     "workspace.global_dock.network.field.registered": {"text": "Registered"},
     "workspace.global_dock.network.field.retired": {"text": "Retired"},

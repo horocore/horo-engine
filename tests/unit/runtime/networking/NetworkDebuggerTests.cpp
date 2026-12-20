@@ -409,6 +409,10 @@ TEST_CASE("A resumed network clock cannot report measured prediction timing unti
     REQUIRE(debugger.Publish(Source, 1));
     const auto pending = debugger.Snapshot().prediction.records[1];
     CHECK(pending.localTick == 2);
+    CHECK(pending.connection == connection);
+    CHECK(pending.peerSessionGeneration == session.Value());
+    CHECK(pending.clockEpoch == resumed.clockEpoch);
+    CHECK(pending.clockEpoch != debugger.Snapshot().prediction.records[0].clockEpoch);
     CHECK_FALSE(pending.hasMapping);
     REQUIRE(mapper.Observe({connection, session, resumed.clockEpoch, 2, 2, 104, 2}).HasValue());
     REQUIRE(mapper.Advance(3).HasValue());
@@ -417,6 +421,7 @@ TEST_CASE("A resumed network clock cannot report measured prediction timing unti
     CHECK(fresh.hasMapping);
     CHECK_FALSE(fresh.stale);
     CHECK(fresh.sampleAgeTicks == 1);
+    CHECK(fresh.clockEpoch == pending.clockEpoch);
     REQUIRE(mapper.Advance(4).HasValue());
     REQUIRE(mapper.Advance(5).HasValue());
     REQUIRE(debugger.Publish(Source, 3));
@@ -424,4 +429,60 @@ TEST_CASE("A resumed network clock cannot report measured prediction timing unti
     CHECK(stale.hasMapping);
     CHECK(stale.stale);
     CHECK(stale.sampleAgeTicks == 3);
+}
+
+TEST_CASE("Identical timing samples retain their exact session across reconnect", "[network][debugger][producer]") {
+    NetworkDebugger debugger;
+    REQUIRE(debugger.Begin(Source, true));
+    const auto connection = MakeConnectionHandle();
+    const auto first = NetworkOperationGeneration::Create(7).Value();
+    const auto second = NetworkOperationGeneration::Create(8).Value();
+    auto mapper = NetworkTickAlignment::Create(connection, first, {8, 2, 3}, &debugger).Value();
+    REQUIRE(mapper.Observe({connection, first, 1, 1, 0, 100, 2}).HasValue());
+    REQUIRE(mapper.Advance(1).HasValue());
+    REQUIRE(mapper.Disconnect().HasValue());
+    auto replacement = connection;
+    SECTION("same connection") {}
+    SECTION("reused slot") {
+        replacement = connection.NextGeneration().Value();
+    }
+    REQUIRE(mapper.Replace(replacement, second).HasValue());
+    const auto epoch = mapper.Snapshot().clockEpoch;
+    REQUIRE(mapper.Observe({replacement, second, epoch, 1, 0, 100, 2}).HasValue());
+    REQUIRE(mapper.Advance(1).HasValue());
+    REQUIRE(debugger.Publish(Source, 1));
+    const auto snapshot = debugger.Snapshot();
+    REQUIRE(snapshot.prediction.size == 2);
+    const auto &prior = snapshot.prediction.records[0];
+    const auto &current = snapshot.prediction.records[1];
+    CHECK(prior.localTick == current.localTick);
+    CHECK(prior.serverTick == current.serverTick);
+    CHECK(prior.connection == connection);
+    CHECK(current.connection == replacement);
+    CHECK(prior.peerSessionGeneration == first.Value());
+    CHECK(current.peerSessionGeneration == second.Value());
+    CHECK(prior.clockEpoch == 1);
+    CHECK(current.clockEpoch == epoch);
+    REQUIRE(snapshot.capture.size == 2);
+    CHECK_FALSE(snapshot.capture.records[1].connection.IsValid());
+}
+
+TEST_CASE("Partial timing origins cannot enter history or evict unattributed observations", "[network][debugger]") {
+    NetworkDebugger debugger;
+    REQUIRE(debugger.Begin(Source, true));
+    REQUIRE(debugger.Observe(Source, NetworkPredictionRecord{.localTick = 42}));
+    for (unsigned mask = 1; mask < 7; ++mask) {
+        CAPTURE(mask);
+        NetworkPredictionRecord record{.localTick = 43};
+        if (mask & 1)
+            record.connection = MakeConnectionHandle();
+        if (mask & 2)
+            record.peerSessionGeneration = 3;
+        if (mask & 4)
+            record.clockEpoch = 5;
+        CHECK_FALSE(debugger.Observe(Source, record));
+    }
+    REQUIRE(debugger.Publish(Source, 1));
+    CHECK(debugger.Snapshot().prediction.size == 1);
+    CHECK(debugger.Snapshot().capture.size == 1);
 }

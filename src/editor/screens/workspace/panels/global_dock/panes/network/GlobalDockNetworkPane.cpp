@@ -188,10 +188,15 @@ namespace Horo::Editor {
 
         /** @brief Formats timing evidence while retaining unavailable and stale provenance. */
         std::string DescribeRecord(const Network::NetworkPredictionRecord &record, const EditorGuiContext &context) {
-            if (!record.hasMapping || record.stale)
-                return GlobalDockNetworkPane::kTextScope.Text(context.localization, record.hasMapping ? "timing.stale" : "unavailable");
-            return std::format("{}: {}", GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.local_tick"),
-                               record.localTick);
+            const auto text = [&](const char *key) -> const std::string & {
+                return GlobalDockNetworkPane::kTextScope.Text(context.localization, key);
+            };
+            auto timing = record.hasMapping && !record.stale ? std::format("{}: {}", text("field.local_tick"), record.localTick)
+                                                             : text(record.hasMapping ? "timing.stale" : "unavailable");
+            if (record.connection.IsValid())
+                return std::format("{} · {} {} · {} {}", timing, text("field.session"), record.peerSessionGeneration,
+                                   text("field.clock_epoch"), record.clockEpoch);
+            return timing;
         }
 
         /** @brief Localizes the selected authority decision independently of scoring and budget. */
@@ -312,15 +317,22 @@ namespace Horo::Editor {
             ImGui::PopID();
         }
 
+        /** @brief Preserve the selected sample's own session and clock even when the connection is reused. */
+        void DrawTimingFields(const Network::NetworkPredictionRecord &r, const auto &text, const auto &field) {
+            field("field.local_tick", r.localTick);
+            field("field.session", r.peerSessionGeneration ? std::to_string(r.peerSessionGeneration) : text("unavailable"));
+            field("field.clock_epoch", r.clockEpoch ? std::to_string(r.clockEpoch) : text("unavailable"));
+            if (r.hasMapping && !r.stale)
+                field("field.server_tick", r.serverTick);
+            if (r.hasMapping)
+                field("field.sample_age", r.sampleAgeTicks);
+            field("field.mapping", text(!r.hasMapping ? "unavailable" : r.stale ? "timing.stale" : "timing.measured"));
+        }
+
         /** @brief Render timing, interest and scheduling evidence using the selected record's own attribution. */
         template <typename T> void DrawSimulationFields(const T &r, const EditorGuiContext &context, const auto &text, const auto &field) {
             if constexpr (std::is_same_v<T, Network::NetworkPredictionRecord>) {
-                field("field.local_tick", r.localTick);
-                if (r.hasMapping && !r.stale)
-                    field("field.server_tick", r.serverTick);
-                if (r.hasMapping)
-                    field("field.sample_age", r.sampleAgeTicks);
-                field("field.mapping", text(!r.hasMapping ? "unavailable" : r.stale ? "timing.stale" : "timing.measured"));
+                DrawTimingFields(r, text, field);
             } else if constexpr (std::is_same_v<T, Network::NetworkInterestRecord>) {
                 field("field.considered", r.considered);
                 field("field.relevant", r.relevant);

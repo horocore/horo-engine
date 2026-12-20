@@ -1544,7 +1544,10 @@ reported, and eligibility age saturates at the starvation deadline. No observer
 can consume tokens or request a new simulation sample. Rebuild consumers of the
 snapshot and scheduler together. Existing callers omit the optional probe.
 The Network pane reads only published records. Timing, budget and divergence
-remain unavailable without evidence. Clock continuity across pause or suspend
+remain unavailable without evidence. Timing samples identify the transport
+connection, admitted peer session generation and clock epoch together.
+Historical selections preserve these identities across reconnection. Older
+unattributed records leave all three fields unavailable. Clock continuity across pause or suspend
 does not count as a measured mapping. The first new sample in that clock epoch
 restores timing evidence. Until then the details show the committed local tick.
 A stale mapping still reports its sample age and hides the obsolete server
