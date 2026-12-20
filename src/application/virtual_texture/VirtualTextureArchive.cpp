@@ -10,10 +10,23 @@ namespace Horo::Application {
         using namespace VirtualTexture;
         using Staged = Result<VirtualTextureArchive>;
 
+        enum class ArchiveProfile {
+            Client,
+            NonVisual
+        };
+
+        /** @brief An empty selection still has an explicit product profile. */
+        struct ArchiveRequest final {
+            ArchiveProfile profile;
+            std::span<const PageGenerationLease> textures;
+            std::span<const OrdinaryTextureFallback> fallbacks;
+        };
+
         /** @brief Maps only host-selected roots and consumes each exact published artifact at most once. */
         struct ArchiveSelection final {
             Assets::AssetCookGenerationContents &contents;
             const CancellationToken &stop;
+            ArchiveProfile profile;
             std::map<Assets::AssetId, std::size_t> locations;
             std::map<Assets::AssetId, const PageGeneration *> textures;
             std::map<Assets::AssetId, OrdinaryTextureFallback> fallbacks;
@@ -55,6 +68,10 @@ namespace Horo::Application {
                 if (expected) {
                     if (entry.artifactHash != expected->digest || bytes != expected->envelope)
                         return Result<void>::Failure(MakeError(ImportErrors::Stale, id.ToString() + " Published texture changed."));
+                } else if (profile == ArchiveProfile::NonVisual && entry.assetType.Value() == "core.vtx") {
+                    return Result<void>::Failure(
+                        MakeError(ImportErrors::Unsupported,
+                                  id.ToString() + " Nonvisual products require an explicit ordinary texture or material fallback."));
                 } else if (entry.assetType.Value() == "core.vtx" || entry.assetType.Value() == "core.vtx.pack") {
                     return Result<void>::Failure(
                         MakeError(ImportErrors::InvalidSource,
@@ -89,8 +106,8 @@ namespace Horo::Application {
 
         /** @brief Uses the same build-output reader and generic chunk/archive validators as ordinary release assets. */
         Staged Assemble(const DurableFileSystem &files, const Assets::AssetCookGeneration &generation, const Assets::AssetChunkPlan &roots,
-                        const std::span<const PageGenerationLease> textures, const std::span<const OrdinaryTextureFallback> fallbacks,
-                        const Assets::AssetArchiveLimits &limits, const CancellationToken &stop) {
+                        const ArchiveRequest &request, const Assets::AssetArchiveLimits &limits, const CancellationToken &stop) {
+            const auto &[profile, textures, fallbacks] = request;
             Assets::AssetCookLimits bounds;
             bounds.maximumArtifactBytes = std::min(bounds.maximumArtifactBytes, limits.maximumAssetBytes);
             bounds.maximumAssets = std::min(bounds.maximumAssets, limits.maximumAssets);
@@ -112,7 +129,7 @@ namespace Horo::Application {
             }
 
             Assets::AssetCookGenerationContents inventory;
-            ArchiveSelection selection{inventory, stop, {}, {}, {}, {}};
+            ArchiveSelection selection{inventory, stop, profile, {}, {}, {}, {}};
             for (const auto &item : fallbacks) {
                 if (!item.texture.IsValid() || !item.alternative.IsValid() || item.texture == item.alternative ||
                     item.digest == Sha256Digest{} || !selection.fallbacks.emplace(item.texture, item).second)
@@ -168,10 +185,9 @@ namespace Horo::Application {
 
         /** @brief Both release profiles use the same bounded staging and exception boundary. */
         Staged Stage(const DurableFileSystem &files, const Assets::AssetCookGeneration &generation, const Assets::AssetChunkPlan &roots,
-                     std::span<const PageGenerationLease> textures, std::span<const OrdinaryTextureFallback> fallbacks,
-                     const Assets::AssetArchiveLimits &limits, const CancellationToken &cancellation) {
+                     const ArchiveRequest &request, const Assets::AssetArchiveLimits &limits, const CancellationToken &cancellation) {
             try {
-                return Assemble(files, generation, roots, textures, fallbacks, limits, cancellation);
+                return Assemble(files, generation, roots, request, limits, cancellation);
             } catch (const std::bad_alloc &) {
                 return Staged::Failure(MakeError(ImportErrors::Capacity));
             } catch (const std::length_error &) {
@@ -186,7 +202,7 @@ namespace Horo::Application {
                                                              const std::span<const VirtualTexture::PageGenerationLease> textures,
                                                              const Assets::AssetArchiveLimits &limits,
                                                              const CancellationToken &cancellation) {
-        return Stage(files, generation, roots, textures, {}, limits, cancellation);
+        return Stage(files, generation, roots, {ArchiveProfile::Client, textures, {}}, limits, cancellation);
     }
 
     /** @copydoc StageNonVisualArchive */
@@ -194,6 +210,6 @@ namespace Horo::Application {
                                                         const Assets::AssetChunkPlan &roots,
                                                         const std::span<const OrdinaryTextureFallback> fallbacks,
                                                         const Assets::AssetArchiveLimits &limits, const CancellationToken &cancellation) {
-        return Stage(files, generation, roots, {}, fallbacks, limits, cancellation);
+        return Stage(files, generation, roots, {ArchiveProfile::NonVisual, {}, fallbacks}, limits, cancellation);
     }
 }  // namespace Horo::Application

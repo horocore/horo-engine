@@ -518,32 +518,60 @@ namespace Horo::VirtualTexture {
         for (const auto &pack : texture->packs)
             CHECK_FALSE(archive.Value().Exists(pack.id, {}).Value());
         CHECK(Application::StageVirtualTextureArchive(project.files, published.Value(), roots, std::array{texture}, {}).HasError());
-        CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots, {}, {}).HasError());
-
-        auto invalid = choices.front();
-        SECTION("missing alternative") {
-            invalid.alternative = Assets::AssetId::FromBytes({22});
+        SECTION("nonvisual products identify the exact virtual root still requiring an ordinary fallback") {
+            auto selected = chunk;
+            selected.kind = GENERATE(Assets::AssetChunkKind::Base, Assets::AssetChunkKind::DedicatedServer);
+            const auto omitted = Assets::AssetId::FromBytes({4});
+            const bool hasChoice = GENERATE(false, true);
+            if (hasChoice)
+                selected.assets.push_back(omitted);
+            const auto plan = Assets::AssetChunkPlan::Create(std::array{selected}).Value();
+            const std::array alternatives{choices.front(), Application::OrdinaryTextureFallback{omitted, ordinary, entry.artifactHash}};
+            const auto required = std::span{alternatives}.first(hasChoice ? 2 : 1);
+            const auto denied = Application::StageNonVisualArchive(project.files, published.Value(), plan, required.subspan(1), {});
+            REQUIRE(denied.HasError());
+            CHECK(denied.ErrorValue().code.Value() == ImportErrors::Unsupported.code.Value());
+            CHECK(denied.ErrorValue().message.find(texture->manifest.id.ToString()) != std::string::npos);
+            CHECK(denied.ErrorValue().message.find("fallback") != std::string::npos);
+            if (!hasChoice) {
+                const auto client = Application::StageVirtualTextureArchive(project.files, published.Value(), plan, {}, {});
+                REQUIRE(client.HasError());
+                CHECK(client.ErrorValue().code.Value() == ImportErrors::InvalidSource.code.Value());
+            }
+            const auto retry = Application::StageNonVisualArchive(project.files, published.Value(), plan, required, {});
+            REQUIRE(retry.HasValue());
+            const auto recovered = Assets::AssetArchiveProvider::Open(retry.Value().bytes, project.profile.target);
+            REQUIRE(recovered.HasValue());
+            CHECK(recovered.Value().Load(ordinary, {}).Value() == normal);
+            CHECK_FALSE(recovered.Value().Exists(texture->manifest.id, {}).Value());
         }
-        SECTION("superseded digest") {
-            invalid.digest.bytes[0] ^= 1;
+        SECTION("invalid fallback declarations") {
+            auto invalid = choices.front();
+            SECTION("missing alternative") {
+                invalid.alternative = Assets::AssetId::FromBytes({22});
+            }
+            SECTION("superseded digest") {
+                invalid.digest.bytes[0] ^= 1;
+            }
+            SECTION("unrelated type") {
+                invalid.alternative = mesh;
+                invalid.digest = entries.front().artifactHash;
+            }
+            SECTION("pack as an alternative") {
+                invalid.alternative = texture->packs.front().id;
+                invalid.digest = texture->packs.front().digest;
+            }
+            SECTION("unreachable choice") {
+                invalid.texture = Assets::AssetId::FromBytes({44});
+            }
+            SECTION("no content evidence") {
+                invalid.digest = {};
+            }
+            CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots, std::array{invalid}, {}).HasError());
+            CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots, std::array{choices.front(), choices.front()},
+                                                     {})
+                      .HasError());
         }
-        SECTION("unrelated type") {
-            invalid.alternative = mesh;
-            invalid.digest = entries.front().artifactHash;
-        }
-        SECTION("pack as an alternative") {
-            invalid.alternative = texture->packs.front().id;
-            invalid.digest = texture->packs.front().digest;
-        }
-        SECTION("unreachable choice") {
-            invalid.texture = Assets::AssetId::FromBytes({44});
-        }
-        SECTION("no content evidence") {
-            invalid.digest = {};
-        }
-        CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots, std::array{invalid}, {}).HasError());
-        CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots, std::array{choices.front(), choices.front()}, {})
-                  .HasError());
     }
 
     TEST_CASE("Server fallback resolution uses the complete inventory before consuming shared members", "[vtx][server][fallback]") {
@@ -577,7 +605,8 @@ namespace Horo::VirtualTexture {
             const auto rejected = stage();
             REQUIRE(rejected.HasError());
             CHECK(rejected.ErrorValue().code.Value() == ImportErrors::InvalidSource.code.Value());
-            return;
+            chunk.assets.back() = second;
+            choices.back() = {second, ordinary, entries.front().artifactHash};
         }
         SECTION("every consumer must pin the correct digest") {
             choices.back().digest.bytes[0] ^= 1;
@@ -592,7 +621,7 @@ namespace Horo::VirtualTexture {
             chunk.assets = {first};
             const auto roots = Assets::AssetChunkPlan::Create(std::array{chunk, split}).Value();
             CHECK(Application::StageNonVisualArchive(project.files, generation, roots, choices, {}).HasError());
-            return;
+            chunk.assets.push_back(second);
         }
         SECTION("also selected directly") {
             chunk.assets.push_back(ordinary);
