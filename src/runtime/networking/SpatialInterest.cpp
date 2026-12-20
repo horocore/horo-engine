@@ -3,6 +3,7 @@
 #include "Horo/Network/NetworkErrors.h"
 
 #include <algorithm>
+#include <functional>
 
 namespace Horo::Network {
     namespace {
@@ -22,6 +23,21 @@ namespace Horo::Network {
                 if (distance > radius || distance * distance > remaining)
                     return false;
                 remaining -= distance * distance;
+            }
+            return true;
+        }
+
+        /** @brief Probe an identity-sorted span, charging every comparison before accessing its candidate. */
+        template <typename T, typename Project>
+        bool EmitIfPresent(std::span<const T> entries, NetworkObjectId object, InterestWriter &writer, Project project) noexcept {
+            while (!entries.empty()) {
+                if (!writer.Visit())
+                    return false;
+                const auto middle = entries.size() / 2;
+                const auto candidate = std::invoke(project, entries[middle]);
+                if (candidate == object)
+                    return writer.Emit(object);
+                entries = candidate < object ? entries.subspan(middle + 1) : entries.first(middle);
             }
             return true;
         }
@@ -119,14 +135,9 @@ namespace Horo::Network {
             return false;
         const auto middle = points.size() / 2;
         const auto &point = points[middle];
-        // Only retained members can qualify beyond the entry sphere.
+        if (point.axis_ == Coincident)
+            return VisitCoincident(points, writer);
         const auto radius = previous_.empty() ? radii_.enter : radii_.exit;
-        if (point.axis_ == Coincident) {
-            if (!Inside(point.position_, viewer_, radius))
-                return true;
-            // Each in-range occurrence still consumes its own visit and membership checks.
-            return Consider(point, writer) && Visit(points.first(middle), writer) && Visit(points.subspan(middle + 1), writer);
-        }
         if (!Consider(point, writer))
             return false;
         const auto viewer = viewer_[point.axis_];
@@ -139,21 +150,29 @@ namespace Horo::Network {
         return true;
     }
 
+    /** @copydoc SpatialInterest::VisitCoincident */
+    bool SpatialInterest::VisitCoincident(std::span<const SpatialInterestPoint> points, InterestWriter &writer) const noexcept {
+        const auto middle = points.size() / 2;
+        const auto &point = points[middle];
+        if (!Inside(point.position_, viewer_, radii_.exit))
+            return true;
+        // Equal coordinates make every recursive split order by exact identity. Outside the entry
+        // sphere only prior members can qualify, so probe the sorted cluster when history is smaller.
+        if (previous_.size() < points.size() && !Inside(point.position_, viewer_, radii_.enter)) {
+            for (const auto &member : previous_)
+                if (!EmitIfPresent(points, member, writer, &SpatialInterestPoint::object_))
+                    return false;
+            return true;
+        }
+        return Consider(point, writer) && Visit(points.first(middle), writer) && Visit(points.subspan(middle + 1), writer);
+    }
+
     /** @copydoc SpatialInterest::Consider */
     bool SpatialInterest::Consider(const SpatialInterestPoint &point, InterestWriter &writer) const noexcept {
         if (Inside(point.position_, viewer_, radii_.enter))
             return writer.Emit(point.object_);
         if (previous_.empty() || !Inside(point.position_, viewer_, radii_.exit))
             return true;
-        auto members = previous_;
-        while (!members.empty()) {
-            if (!writer.Visit())
-                return false;
-            const auto middle = members.size() / 2;
-            if (members[middle] == point.object_)
-                return writer.Emit(point.object_);
-            members = members[middle] < point.object_ ? members.subspan(middle + 1) : members.first(middle);
-        }
-        return true;
+        return EmitIfPresent(previous_, point.object_, writer, std::identity{});
     }
 }  // namespace Horo::Network

@@ -134,6 +134,32 @@ namespace Horo::Network {
         CHECK(std::ranges::equal(result.objects, members));
     }
 
+    TEST_CASE_METHOD(SpatialFixture, "Sparse exit membership avoids scanning a coincident cluster", "[network][spatial]") {
+        std::vector<SpatialInterestPoint> points;
+        points.emplace_back(Object(1).NextGeneration().Value(), Position{});
+        for (std::uint64_t id = 2; id <= 2048; ++id)
+            points.emplace_back(Object(id), Position{});
+        auto previous = query;
+        --previous.tick;
+        const std::array members{Object(1), Object(2048)};
+        const auto viewer = Position::FromMillimeters(0, 0, 2);
+        for (int pass = 0; pass < 2; ++pass) {
+            std::ranges::reverse(points);
+            const auto index = Build(points);
+            const auto projection = SpatialInterest::Create(index, query.recipient, viewer, {1, 2}, {previous, members}).Value();
+            InterestProviders providers;
+            const auto result = Run(providers, projection, 32);
+            REQUIRE(result.status == InterestStatus::Complete);
+            CHECK(std::ranges::equal(result.objects, std::array{Object(2048)}));
+            CHECK(result.costs.front().visits <= 32u);
+
+            const auto limited = providers.Query(query, {4}, {16}, scratch);
+            CHECK(limited.status == InterestStatus::WorkLimit);
+            CHECK(limited.costs.front().visits == 4u);
+            CHECK(limited.objects.empty());
+        }
+    }
+
     TEST_CASE_METHOD(SpatialFixture, "Dense spatial saturation never publishes a partial neighbourhood or steals a peer budget",
                      "[network][spatial]") {
         std::vector<SpatialInterestPoint> points;
