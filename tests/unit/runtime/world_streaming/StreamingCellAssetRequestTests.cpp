@@ -168,6 +168,55 @@ namespace Horo::WorldStreaming {
         static_assert(std::is_move_constructible_v<StreamingCellAssetRequest>);
     }
 
+    TEST_CASE("Cell publication allocation stays bounded as ready payloads grow under queue pressure",
+              "[unit][world_streaming][asset_request][budget]") {
+        const RequestFixture fixture;
+        const auto measure = [&](std::size_t payloadBytes) {
+            Assets::MemoryAssetProvider provider;
+            for (std::size_t i = 0; i < fixture.ids.size(); ++i)
+                provider.Insert(fixture.ids[i], std::vector<std::uint8_t>(payloadBytes, static_cast<std::uint8_t>(i + 1)));
+            JobSystem jobs{{.workerCount = 0, .maxQueuedJobs = fixture.ids.size()}};
+            Assets::AssetLoadService service{jobs, provider, fixture.ids.size()};
+            const auto context = AssetRequestContext();
+            auto request = RequestStreamingCellAssets(service, fixture.registry, fixture.manifest, fixture.candidate, context).Value();
+            const auto overflow = service.LoadAsync(fixture.registry, fixture.ids.front());
+            REQUIRE(overflow.HasError());
+            CHECK(overflow.ErrorValue().code.Value() == "asset.load.queue_full");
+            constexpr auto normal = static_cast<std::size_t>(JobPriority::Normal);
+            REQUIRE(jobs.AdmissionSnapshot().queued[normal] == fixture.ids.size());
+            jobs.Shutdown(ShutdownPolicy::Drain);
+            REQUIRE(request.State() == StreamingCellAssetRequestState::Ready);
+
+            // Count owner-thread allocation requests during publication only, excluding provider reads and scheduler work.
+            const auto operation = PreparingLoad(context.operation);
+            Tests::AllocationProbe::Measurement allocations;
+            const auto result = [&] {
+                Tests::AllocationProbe::ScopedMeasurement probe;
+                auto batch = request.TakeCurrentResult(context.request, operation, fixture.registry);
+                allocations = probe.Snapshot();
+                return batch;
+            }();
+            REQUIRE(result.HasValue());
+            REQUIRE(result.Value().assets.size() == fixture.ids.size());
+            for (std::size_t i = 0; i < fixture.ids.size(); ++i) {
+                const auto &asset = result.Value().assets[i];
+                CHECK(asset.asset == fixture.ids[i]);
+                REQUIRE(asset.bytes.size() == payloadBytes);
+                CHECK(asset.bytes.front() == i + 1);
+                CHECK(asset.bytes.back() == i + 1);
+            }
+            RequireError(request.TakeResult(), WorldStreamingErrors::CellAssetRequestConsumed);
+            return allocations;
+        };
+
+        constexpr std::size_t smallPayload = 4096;
+        const auto small = measure(smallPayload);
+        const auto large = measure(256 * 1024);
+        CHECK(small.requestedBytes < smallPayload);
+        CHECK(large.requests == small.requests);
+        CHECK(large.requestedBytes == small.requestedBytes);
+    }
+
     TEST_CASE("Cell asset batch allocation failure preserves every ready child for retry or cancellation",
               "[unit][world_streaming][asset_request][failure]") {
         RequestFixture fixture;
