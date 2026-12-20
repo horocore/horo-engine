@@ -44,6 +44,23 @@ namespace Horo::Runtime::Ui {
     UiRuntimeInstance::UiRuntimeInstance(InitialState initialState) noexcept
         : document_(std::move(initialState.document)), assets_(std::move(initialState.assets)), instance_(initialState.instance) {}
 
+    /** @copydoc UiRuntimeInstance::UiRuntimeInstance */
+    UiRuntimeInstance::UiRuntimeInstance(UiRuntimeInstance &&other) noexcept
+        : document_(std::move(other.document_)), assets_(std::move(other.assets_)),
+          instance_(std::exchange(other.instance_, RuntimeUiInstanceId{})),
+          state_(std::exchange(other.state_, UiRuntimeInstanceState::Stopped)) {}
+
+    /** @copydoc UiRuntimeInstance::operator= */
+    UiRuntimeInstance &UiRuntimeInstance::operator=(UiRuntimeInstance &&other) noexcept {
+        if (this != &other) {
+            document_ = std::move(other.document_);
+            assets_ = std::move(other.assets_);
+            instance_ = std::exchange(other.instance_, RuntimeUiInstanceId{});
+            state_ = std::exchange(other.state_, UiRuntimeInstanceState::Stopped);
+        }
+        return *this;
+    }
+
     /** @copydoc UiRuntimeInstance::Create */
     Result<UiRuntimeInstance> UiRuntimeInstance::Create(CookedUiDocument document, RuntimeUiInstanceId instance) {
         if (!instance.IsValid())

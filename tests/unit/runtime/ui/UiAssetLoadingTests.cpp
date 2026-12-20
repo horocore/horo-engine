@@ -209,6 +209,51 @@ namespace Horo::Runtime::Ui {
             CHECK(selection.front() == Asset(7));
         }
 
+        TEST_CASE("Moving a localized instance transfers exclusive admission and its asset leases",
+                  "[runtime_ui][asset_loading][localization][lifecycle]") {
+            using Payload = std::vector<std::uint8_t>;
+            const auto create = [](std::uint32_t slot) {
+                auto document = CookedUiDocument::Cook(LocalizedDocument("fr")).Value();
+                std::vector<UiRuntimeAsset> assets;
+                for (const auto &dependency : document.Dependencies())
+                    assets.push_back({dependency, std::make_shared<const Payload>(1, 42)});
+                return UiRuntimeInstance::Create(std::move(document), {UiOwnershipGeneration::Create(1).Value(), slot, 1},
+                                                 std::move(assets))
+                    .Value();
+            };
+            const auto chain = UiLocaleFallbackChain::Create({UiLocaleTag::Parse("fr").Value()}).Value();
+            const auto checkStopped = [&](UiRuntimeInstance &source) {
+                CHECK(source.State() == UiRuntimeInstanceState::Stopped);
+                CHECK_FALSE(source.InstanceId().IsValid());
+                CHECK(source.ResolvedAssets().empty());
+                CHECK(source.Payload().empty());
+                CHECK(source.Activate().HasError());
+                const auto rejected = ResolveUiLocalizedAssets(source, chain, {});
+                REQUIRE(rejected.HasError());
+                CHECK(rejected.ErrorValue().code.Value() == UiErrors::InstanceStateInvalid.code.Value());
+                source.Shutdown();
+            };
+            auto original = create(1);
+            const auto identity = original.InstanceId();
+            const std::weak_ptr<const Payload> retained = original.FindAsset(Asset(7))->payload;
+            auto prepared = std::move(original);
+            checkStopped(original);
+            REQUIRE(prepared.Activate().HasValue());
+            auto active = create(2);
+            const std::weak_ptr<const Payload> displaced = active.FindAsset(Asset(7))->payload;
+            active = std::move(prepared);
+            checkStopped(prepared);
+            CHECK(displaced.expired());
+            CHECK_FALSE(retained.expired());
+            CHECK(active.InstanceId() == identity);
+            CHECK(active.State() == UiRuntimeInstanceState::Active);
+            std::array<std::optional<Assets::AssetId>, 1> selection{};
+            REQUIRE(ResolveUiLocalizedAssets(active, chain, selection).HasValue());
+            CHECK(selection.front() == Asset(7));
+            active.Shutdown();
+            CHECK(retained.expired());
+        }
+
         TEST_CASE("Locale switches publish only complete sets of resident assets", "[runtime_ui][asset_loading][localization]") {
             UiDocumentBuilder builder{UiId<UiDocumentId>(1), Revision(3)};
             REQUIRE(builder.AddCanvas({UiId<UiCanvasId>(2), UiId<UiElementId>(3)}).HasValue());
