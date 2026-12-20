@@ -104,7 +104,8 @@ namespace Horo::Application::Internal {
                                     std::shared_ptr<NetworkDebuggerService> debugger, std::shared_ptr<ClientSessionOwner> sessions,
                                     std::shared_ptr<const NetworkProductAdmission> admission)
                 : debugger_(std::move(debugger)), sessions_(std::move(sessions)), capture_(std::move(admission)),
-                  metrics_(debugger_->Producer().Source().session, true, &debugger_->Producer()), role_(role), bind_(bind),
+                  source_(debugger_->Producer().Source()),
+                  metrics_(source_.session, debugger_->Producer().Admits(source_), &debugger_->Producer()), role_(role), bind_(bind),
                   connect_(connect),
                   transport_(std::make_unique<Net::NetworkMetricTransport>(std::move(transport), metrics_, &debugger_->Producer())) {}
 
@@ -186,9 +187,7 @@ namespace Horo::Application::Internal {
                         admission_->FailTransport(Net::NetworkFailureKind::TransportUnavailable, lastTick_);
                     return Result<void>::Failure(polled.ErrorValue());
                 }
-                (void)metrics_.Publish();
-                const auto snapshot = metrics_.Snapshot();
-                (void)debugger_->Publish(debugger_->Producer().Source(), &snapshot);
+                PublishMetrics();
                 return Result<void>::Success();
             }
 
@@ -221,6 +220,17 @@ namespace Horo::Application::Internal {
             }
 
         private:
+            /** @brief Publish one poll window for the original diagnostic lifetime only. */
+            void PublishMetrics() {
+                if (!debugger_->Producer().Admits(source_))
+                    return;
+                sessions_->SampleClientLatency();
+                if (metrics_.Publish()) {
+                    const auto snapshot = metrics_.Snapshot();
+                    (void)debugger_->Publish(source_, &snapshot);
+                }
+            }
+
             /** @brief Select immutable codec policy before native initialization. */
             Result<void> ConfigureCodecs() {
                 if (capture_) {
@@ -273,6 +283,7 @@ namespace Horo::Application::Internal {
             std::shared_ptr<NetworkDebuggerService> debugger_;
             std::shared_ptr<ClientSessionOwner> sessions_;
             std::shared_ptr<const NetworkProductAdmission> capture_;
+            const Net::NetworkDiagnosticSource source_;
             Net::NetworkMetrics metrics_;
             Net::NetworkProjectRole role_;
             Net::NetworkAddress bind_;

@@ -157,7 +157,8 @@ namespace Horo::Network::AdmissionTests {
             facts.host.providers[0].capabilities = Capabilities();
             auto factories = worlds;
             auto debugger = std::make_shared<Application::NetworkDebuggerService>();
-            REQUIRE(debugger->Begin(1701 + side, 1, true, NetworkDiagnosticProvider::Deterministic));
+            debuggers[side] = debugger;
+            REQUIRE(debugger->Begin(1701 + side, 1, diagnosticsEnabled, NetworkDiagnosticProvider::Deterministic));
             factories.services[static_cast<std::size_t>(NetworkModeServiceKind::Transport)] =
                 [link = link, side, role, capture = captures[side], debugger,
                  sessions = owners[side]->sessions](const NetworkModeServiceRequest &) {
@@ -181,7 +182,7 @@ namespace Horo::Network::AdmissionTests {
                                                                           ? NetworkWorldCompositionPurpose::Gameplay
                                                                           : NetworkWorldCompositionPurpose::TransportQualification,
                                                                       captures[side] ? captures[side]->WorldBinding() : std::nullopt},
-                                                                     std::move(factories));
+                                                                     std::move(factories), nullptr, debugger);
         }
 
         void Start(const bool withAdmission = true) {
@@ -267,6 +268,8 @@ namespace Horo::Network::AdmissionTests {
                         .HasValue());
         }
 
+        bool diagnosticsEnabled{true};
+        std::array<std::shared_ptr<Application::NetworkDebuggerService>, 2> debuggers;
         std::shared_ptr<Link> link = std::make_shared<Link>();
         std::shared_ptr<Security::SecureBytes> key;
         std::array<std::shared_ptr<Authority>, 2> authorities;

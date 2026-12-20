@@ -321,6 +321,11 @@ namespace Horo::Network {
                                  NetworkDiagnosticProvider provider = NetworkDiagnosticProvider::Other);
         /** @brief Returns the bound source on the owner thread. @return Exact source or absent on another thread. */
         [[nodiscard]] NetworkDiagnosticSource Source() const noexcept;
+        /** @brief Check the collection gate before requesting optional provider measurements.
+         * @param source Lifetime captured when the producer was attached.
+         * @return True only for that enabled, attached source on its owner thread.
+         */
+        [[nodiscard]] bool Admits(const NetworkDiagnosticSource &source) const noexcept;
         /** @brief Records a sanitized actual transport event. @param source Cached producer identity.
          * @param record Actual event evidence. @return Whether admitted by the generation/collection gate. */
         [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkConnectionRecord &record) noexcept;
@@ -377,7 +382,6 @@ namespace Horo::Network {
             NetworkCaptureAction action;
         };
 
-        [[nodiscard]] bool Admits(const NetworkDiagnosticSource &source) const noexcept;
         void Capture(NetworkCaptureKind kind, ConnectionHandle connection = {}, std::uint64_t amount = 0) noexcept;
         const std::thread::id owner_;
         NetworkDebuggerSnapshot current_;

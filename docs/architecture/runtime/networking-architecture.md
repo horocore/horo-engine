@@ -1528,11 +1528,13 @@ publications and their monotonic observation interval. A second rate sums
 bytes and elapsed time over the most recent eight consecutive usable intervals.
 The view shows the actual window length during warmup. Saturation, counter
 rollback, a zero interval or a closed or disabled source clears the window.
-Duplicate samples and
-capture actions cannot refresh metrics. Older revisions are rejected before
-processing queued actions. RTT is a window mean and loss a cumulative observed
-packet count. Queue and connection gauges distinguish observed zero from absent
-data. Rebuild consumers of the extended in-memory snapshots together. Existing
+Duplicate samples and capture actions cannot refresh metrics. Older revisions
+are rejected before processing queued actions. RTT is a window mean and loss
+a cumulative observed packet count. At each successful product poll the bound
+debugger requests at most one RTT sample for the active admitted local client.
+An absent ping or provider failure leaves RTT unavailable. A measured zero is
+valid. The original host cannot publish to or detach a replacement source.
+Queue and connection gauges distinguish observed zero from absent data. Rebuild consumers of the extended in-memory snapshots together. Existing
 single-source hosts keep `Attach`; no protocol or telemetry export format changes.
 
 Hosts may pass a borrowed `NetworkObjectProbe` to `ApplyInterestPolicy` and `Schedule` on the producer

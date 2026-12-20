@@ -89,6 +89,8 @@ namespace Horo::Application::Internal {
          * @return Success for the exact live binding; typed stale-owner error on conflicting/reused binding.
          */
         [[nodiscard]] Result<void> AttachTransport(Network::INetworkTransport &transport);
+        /** @brief Sample the admitted client transport after polling, with no lookup for absent or retired sessions. */
+        void SampleClientLatency() const noexcept;
         /** @brief Observe only the exact listener and controller attached by this transport service. */
         void ObserveListener(Network::ListenerHandle listener,
                              const std::shared_ptr<Network::NetworkAdmissionController> &admission) noexcept;

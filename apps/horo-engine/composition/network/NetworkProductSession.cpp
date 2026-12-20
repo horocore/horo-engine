@@ -295,6 +295,19 @@ namespace Horo::Application::Internal {
         return Result<void>::Success();
     }
 
+    /** @copydoc ClientSessionOwner::SampleClientLatency */
+    void ClientSessionOwner::SampleClientLatency() const noexcept {
+        if (!clock_ || std::this_thread::get_id() != clock_->owner_ || !transport_ || !admitted_ ||
+            peer_->State() != Network::PeerSessionState::Active)
+            return;
+        try {
+            // The product metric decorator records only measured RTTs, including a real zero.
+            (void)transport_->ConnectionStats(connection_);
+        } catch (...) {
+            // An optional provider diagnostic must never fail a gameplay poll.
+        }
+    }
+
     /** @copydoc ClientSessionOwner::BeginPoll */
     Result<void> ClientSessionOwner::BeginPoll() {
         if (transportRetired_)

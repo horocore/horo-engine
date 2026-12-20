@@ -216,7 +216,7 @@ namespace Horo::Network {
         return std::this_thread::get_id() == owner_ ? current_.source : NetworkDiagnosticSource{};
     }
 
-    /** @brief Checks producer thread and exact lifetime before touching retained state. */
+    /** @copydoc NetworkDebugger::Admits */
     bool NetworkDebugger::Admits(const NetworkDiagnosticSource &source) const noexcept {
         return std::this_thread::get_id() == owner_ && current_.attached && current_.enabled && source == current_.source;
     }

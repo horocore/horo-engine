@@ -128,6 +128,8 @@ namespace Horo::Application::Internal {
         [[nodiscard]] Result<bool> PollShutdown(std::uint32_t maximumNativeRecords);
 
     private:
+        /** @brief Retire only the debugger lifetime captured at host creation. */
+        void DetachDebugger() noexcept;
         /** @brief Bound draining before the next owner frame can dispatch network work. */
         [[nodiscard]] bool DrainComplete();
         std::uint64_t drainDeadline_{};
@@ -137,6 +139,7 @@ namespace Horo::Application::Internal {
         NetworkAiHealthSource aiHealth_;
         const std::thread::id owner_{std::this_thread::get_id()};
         std::shared_ptr<NetworkDebuggerService> debugger_;
+        const Network::NetworkDiagnosticSource diagnosticSource_;
         std::unique_ptr<Runtime::RuntimeHost> runtime_;
         ModeParticipant *mode_{};  // Borrowed from runtime_'s lifecycle participant.
     };

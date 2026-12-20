@@ -268,7 +268,8 @@ namespace Horo::Application::Internal {
                                            std::shared_ptr<NetworkDebuggerService> debugger, NetworkNativeRetirementPoll retirement,
                                            NetworkAiHealthSource aiHealth) noexcept
         : pollRetirement_(std::move(retirement)), aiHealth_(std::move(aiHealth)), debugger_(std::move(debugger)),
-          runtime_(std::move(runtime)), mode_(mode) {}
+          diagnosticSource_(debugger_ ? debugger_->Producer().Source() : Network::NetworkDiagnosticSource{}), runtime_(std::move(runtime)),
+          mode_(mode) {}
 
     NetworkProductHost::~NetworkProductHost() noexcept {
         try {
@@ -380,7 +381,7 @@ namespace Horo::Application::Internal {
         if (started.HasError() && initializing)
             failed_ = true;
         if (debugger_ && started.HasValue())
-            (void)debugger_->Publish(debugger_->Producer().Source());
+            (void)debugger_->Publish(diagnosticSource_);
         return started;
     }
 
@@ -394,7 +395,7 @@ namespace Horo::Application::Internal {
         if (advanced.HasError() && !requested)
             failed_ = true;
         if (debugger_ && advanced.HasValue())
-            (void)debugger_->Publish(debugger_->Producer().Source());
+            (void)debugger_->Publish(diagnosticSource_);
         return advanced;
     }
 
@@ -404,8 +405,8 @@ namespace Horo::Application::Internal {
             return Result<void>::Failure(MakeError(Network::NetworkErrors::NetworkModeShuttingDown));
         auto requested = mode_->RequestTravel(worlds, session);
         // Travel revokes the old scene publication before any replacement scene is exposed.
-        if (debugger_ && requested.HasValue())
-            debugger_->Producer().Detach();
+        if (requested.HasValue())
+            DetachDebugger();
         return requested;
     }
 
@@ -473,10 +474,15 @@ namespace Horo::Application::Internal {
         return pollRetirement_(maximumNativeRecords);
     }
 
+    /** @copydoc NetworkProductHost::DetachDebugger */
+    void NetworkProductHost::DetachDebugger() noexcept {
+        if (debugger_ && debugger_->Producer().Source() == diagnosticSource_)
+            debugger_->Producer().Detach();
+    }
+
     void NetworkProductHost::Shutdown() noexcept {
         mode_->Sessions().StopAccepting();
-        if (debugger_)
-            debugger_->Producer().Detach();
+        DetachDebugger();
         if (runtime_ != nullptr)
             runtime_->Shutdown();
     }
