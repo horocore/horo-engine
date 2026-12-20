@@ -7,10 +7,25 @@
 
 #include "Horo/VirtualTexture/SourceImport.h"
 
+#include <string_view>
+
 namespace Horo::VirtualTexture::Detail {
-    /** @brief Rejects incomplete host configuration before querying any source or publication. */
+    /** @brief Returns the first missing profile field or an empty path for a complete configuration. */
+    inline std::string_view MissingProfileField(const TargetProfile &profile) noexcept {
+        if (!profile.target.IsValid())
+            return "/profile/target";
+        if (!profile.revision)
+            return "/profile/revision";
+        if (!profile.maxDimension)
+            return "/profile/maxDimension";
+        if (!profile.maxSourceBytes)
+            return "/profile/maxSourceBytes";
+        return profile.maxPages ? std::string_view{} : "/profile/maxPages";
+    }
+
+    /** @brief Rejects incomplete configuration before any provider access. */
     inline bool Configured(const TargetProfile &profile) noexcept {
-        return profile.target.IsValid() && profile.revision && profile.maxDimension && profile.maxSourceBytes && profile.maxPages;
+        return MissingProfileField(profile).empty();
     }
 
     /** @brief Validates identity, settings and dimensions without requiring the original image bytes. */

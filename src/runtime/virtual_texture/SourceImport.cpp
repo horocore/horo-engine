@@ -4,8 +4,10 @@
 
 #include <algorithm>
 #include <bit>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace Horo::VirtualTexture {
     namespace {
@@ -20,28 +22,77 @@ namespace Horo::VirtualTexture {
                     .deprecatedBy = std::nullopt};
         }
 
+        /** @brief Retains the asset in plain messages and identifies one rejected field for structured consumers. */
+        Result<ImportPlan> Reject(const Assets::AssetId asset, const ErrorCodeDescriptor &descriptor, const std::string_view field,
+                                  const std::string_view reason) {
+            auto source = asset.ToString();
+            auto error = MakeError(descriptor, source + " " + std::string{reason});
+            error.diagnostics.push_back({.code = DiagnosticCode{descriptor.code.Value()},
+                                         .message = std::string{reason},
+                                         .location = {.source = std::move(source)},
+                                         .path = std::string{field}});
+            return Result<ImportPlan>::Failure(std::move(error));
+        }
+
         /** @brief V1 admits a single mask channel or four channels for color and normal data. */
-        bool Compatible(const PixelFormat format, const Semantic semantic) noexcept {
+        std::optional<PixelFormat> RequiredFormat(const Semantic semantic) noexcept {
             switch (semantic) {
                 case Semantic::Mask:
-                    return format == PixelFormat::R8;
+                    return PixelFormat::R8;
                 case Semantic::LinearColor:
                 case Semantic::SrgbColor:
                 case Semantic::TangentNormal:
-                    return format == PixelFormat::Rgba8;
+                    return PixelFormat::Rgba8;
                 default:
-                    return false;
+                    return std::nullopt;
             }
         }
 
+        struct SettingIssue final {
+            std::string_view field;
+            std::string_view reason;
+        };
+
         /** @brief Validate the full settings domain before any page arithmetic. */
-        bool Supported(const ImportSettings &settings, const TargetProfile &profile) noexcept {
-            return settings.version == ImportSchemaVersion && std::has_single_bit(settings.pageSize) && settings.pageSize >= 64 &&
-                   settings.pageSize <= 512 && settings.border <= settings.pageSize / 2 &&
-                   (settings.address == AddressMode::Clamp || settings.address == AddressMode::Repeat) &&
-                   (settings.mips == MipPolicy::BaseOnly || settings.mips == MipPolicy::FullChain) &&
-                   (settings.compression == Compression::Raw ||
-                    (settings.compression == Compression::Lossless && profile.supportsLossless));
+        std::optional<SettingIssue> UnsupportedSetting(const ImportSettings &settings, const TargetProfile &profile) noexcept {
+            if (settings.version != ImportSchemaVersion)
+                return SettingIssue{"/settings/version", "Use the supported virtual texture import schema."};
+            if (!std::has_single_bit(settings.pageSize) || settings.pageSize < 64 || settings.pageSize > 512)
+                return SettingIssue{"/settings/pageSize", "Use a power-of-two page edge from 64 to 512 texels."};
+            if (settings.border > settings.pageSize / 2)
+                return SettingIssue{"/settings/border", "Limit the border to half the page edge."};
+            if (settings.address != AddressMode::Clamp && settings.address != AddressMode::Repeat)
+                return SettingIssue{"/settings/address", "Select clamp or repeat addressing."};
+            if (settings.mips != MipPolicy::BaseOnly && settings.mips != MipPolicy::FullChain)
+                return SettingIssue{"/settings/mips", "Select the base level or a complete mip chain."};
+            if (settings.compression != Compression::Raw &&
+                (settings.compression != Compression::Lossless || !profile.supportsLossless))
+                return SettingIssue{"/settings/compression", "Use raw pages or select a profile supporting lossless compression."};
+            return std::nullopt;
+        }
+
+        /** @brief Counts only validated page geometry and rejects the first mip that would exceed the target budget. */
+        Result<ImportPlan> PlanMipLevels(const ImportRequest &request, const TargetProfile &profile) {
+            const auto pages = [edge = request.settings.pageSize](const std::uint32_t dimension) -> std::uint64_t {
+                return 1U + (dimension - 1U) / edge;
+            };
+            auto width = request.width;
+            auto height = request.height;
+            std::uint32_t mipCount{};
+            std::uint64_t pageCount{};
+            for (;;) {
+                const auto levelPages = pages(width) * pages(height);
+                if (levelPages > profile.maxPages - pageCount)
+                    return Reject(request.asset, ImportErrors::Capacity, "/profile/maxPages", "Reduce the total page count across mips.");
+                pageCount += levelPages;
+                ++mipCount;
+                if (request.settings.mips == MipPolicy::BaseOnly || (width == 1 && height == 1))
+                    break;
+                width = std::max(1U, width / 2);
+                height = std::max(1U, height / 2);
+            }
+            return Result<ImportPlan>::Success({request.asset, request.sourceRevision, profile, request.settings, request.width, request.height,
+                                                request.format, mipCount, pageCount});
         }
     }  // namespace
 
@@ -64,53 +115,45 @@ namespace Horo::VirtualTexture {
             return plan;
         const auto channels = request.format == PixelFormat::R8 ? 1U : 4U;
         if (request.pixels.size() != static_cast<std::uint64_t>(request.width) * request.height * channels)
-            return Result<ImportPlan>::Failure(
-                MakeError(ImportErrors::InvalidSource,
-                          request.asset.ToString() + " Decoded pixel span must exactly match the tightly packed image."));
+            return Reject(request.asset, ImportErrors::InvalidSource, "/pixels",
+                          "Decoded pixel span must exactly match the tightly packed image.");
         return plan;
     }
 
     /** @copydoc Detail::ValidateMetadata */
     Result<ImportPlan> Detail::ValidateMetadata(const ImportRequest &request, const std::uint64_t currentSourceRevision,
                                                 const TargetProfile &profile) {
-        const auto fail = [&](const ErrorCodeDescriptor &error, const std::string_view reason) {
-            return Result<ImportPlan>::Failure(MakeError(error, request.asset.ToString() + " " + std::string(reason)));
-        };
-        if (!request.asset.IsValid() || request.sourceRevision == 0 || !request.width || !request.height)
-            return fail(ImportErrors::InvalidSource, "Expected a tracked revision and non-empty image.");
-        if (!Configured(profile) || profile.target != request.target)
-            return fail(ImportErrors::Unsupported, "Missing, mismatched or unbounded target profile.");
-        if (request.sourceRevision != currentSourceRevision || request.profileRevision != profile.revision)
-            return fail(ImportErrors::Stale, "Source or target profile revision changed.");
-        if (!Supported(request.settings, profile))
-            return fail(ImportErrors::Unsupported, "Check schema, page edge, border, mip, addressing and compression settings.");
-        if (!Compatible(request.format, request.settings.semantic))
-            return fail(ImportErrors::InvalidSource, "Channel layout is incompatible with the requested semantic.");
+        if (!request.asset.IsValid())
+            return Reject(request.asset, ImportErrors::InvalidSource, "/asset", "Supply a tracked asset identity.");
+        if (!request.sourceRevision)
+            return Reject(request.asset, ImportErrors::InvalidSource, "/sourceRevision", "Supply a nonzero source revision.");
+        if (!request.width || !request.height)
+            return Reject(request.asset, ImportErrors::InvalidSource, request.width ? "/height" : "/width",
+                          "Supply an image with positive width and height.");
+        if (const auto field = MissingProfileField(profile); !field.empty())
+            return Reject(request.asset, ImportErrors::Unsupported, field,
+                          "Supply a valid target, nonzero revision and positive profile limits.");
+        if (profile.target != request.target)
+            return Reject(request.asset, ImportErrors::Unsupported, "/target", "Select the target named by the captured profile.");
+        if (request.sourceRevision != currentSourceRevision)
+            return Reject(request.asset, ImportErrors::Stale, "/sourceRevision", "Capture the current source revision.");
+        if (request.profileRevision != profile.revision)
+            return Reject(request.asset, ImportErrors::Stale, "/profileRevision", "Capture the current target profile revision.");
+        if (const auto issue = UnsupportedSetting(request.settings, profile))
+            return Reject(request.asset, ImportErrors::Unsupported, issue->field, issue->reason);
+        const auto required = RequiredFormat(request.settings.semantic);
+        if (!required)
+            return Reject(request.asset, ImportErrors::InvalidSource, "/settings/semantic", "Select a mask, color or normal semantic.");
+        if (request.format != *required)
+            return Reject(request.asset, ImportErrors::InvalidSource, "/format", "Use R8 for masks and RGBA8 for colors and normals.");
 
         const std::uint64_t texels = static_cast<std::uint64_t>(request.width) * request.height;
         const auto channels = request.format == PixelFormat::R8 ? 1U : 4U;
-        if (std::max(request.width, request.height) > profile.maxDimension || texels > profile.maxSourceBytes / channels)
-            return fail(ImportErrors::Capacity, "Image dimensions or decoded byte count exceed the target limits.");
+        if (std::max(request.width, request.height) > profile.maxDimension)
+            return Reject(request.asset, ImportErrors::Capacity, "/profile/maxDimension", "Reduce image dimensions to the target limit.");
+        if (texels > profile.maxSourceBytes / channels)
+            return Reject(request.asset, ImportErrors::Capacity, "/profile/maxSourceBytes", "Reduce the decoded image size.");
 
-        const auto pages = [edge = request.settings.pageSize](const std::uint32_t dimension) -> std::uint64_t {
-            return 1U + (dimension - 1U) / edge;
-        };
-        auto width = request.width;
-        auto height = request.height;
-        std::uint32_t mipCount{};
-        std::uint64_t pageCount{};
-        for (;;) {
-            const auto levelPages = pages(width) * pages(height);
-            if (levelPages > profile.maxPages - pageCount)
-                return fail(ImportErrors::Capacity, "The complete mip inventory exceeds the page limit.");
-            pageCount += levelPages;
-            ++mipCount;
-            if (request.settings.mips == MipPolicy::BaseOnly || (width == 1 && height == 1))
-                break;
-            width = std::max(1U, width / 2);
-            height = std::max(1U, height / 2);
-        }
-        return Result<ImportPlan>::Success({request.asset, request.sourceRevision, profile, request.settings, request.width, request.height,
-                                            request.format, mipCount, pageCount});
+        return PlanMipLevels(request, profile);
     }
 }  // namespace Horo::VirtualTexture

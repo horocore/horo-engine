@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 #include <string>
+#include <string_view>
 
 namespace Horo::VirtualTexture {
     namespace {
@@ -14,11 +15,17 @@ namespace Horo::VirtualTexture {
             TargetProfile profile{AssetCookTargetId::Parse("linux-x64").Value(), 9, 129, pixels.size(), 9, false};
             ImportRequest request{Assets::AssetId::FromBytes({1}), 3, profile.target, 9, {}, 129, 1, PixelFormat::Rgba8, pixels};
 
-            void Reject(const ErrorCodeDescriptor &expected) const {
+            void Reject(const ErrorCodeDescriptor &expected, std::string_view field) const {
                 const auto result = ValidateImport(request, 3, profile);
                 REQUIRE(result.HasError());
                 CHECK(result.ErrorValue().code.Value() == expected.code.Value());
                 CHECK(result.ErrorValue().message.find(request.asset.ToString()) != std::string::npos);
+                REQUIRE(result.ErrorValue().diagnostics.size() == 1);
+                const auto &issue = result.ErrorValue().diagnostics.front();
+                CHECK(issue.code.Value() == expected.code.Value());
+                CHECK(issue.location.source == request.asset.ToString());
+                CHECK(issue.path == field);
+                CHECK_FALSE(issue.message.empty());
             }
         };
     }  // namespace
@@ -30,7 +37,7 @@ namespace Horo::VirtualTexture {
         CHECK(result.Value().pageCount == 9);
         CHECK(result.Value().mipCount == 8);
         source.profile.maxPages = 8;
-        source.Reject(ImportErrors::Capacity);
+        source.Reject(ImportErrors::Capacity, "/profile/maxPages");
         source.request.settings.mips = MipPolicy::BaseOnly;
         source.profile.maxPages = 2;
         const auto base = ValidateImport(source.request, 3, source.profile);
@@ -44,10 +51,11 @@ namespace Horo::VirtualTexture {
         const auto plan = ValidateImport(source.request, 3, source.profile);
         REQUIRE(plan.HasValue());
         ++source.profile.revision;
-        source.Reject(ImportErrors::Stale);
-        ++source.request.profileRevision;
+        source.Reject(ImportErrors::Stale, "/profileRevision");
         source.request.sourceRevision = 4;
-        source.Reject(ImportErrors::Stale);
+        source.Reject(ImportErrors::Stale, "/sourceRevision");
+        ++source.request.profileRevision;
+        source.Reject(ImportErrors::Stale, "/sourceRevision");
         source.request.settings.address = AddressMode::Repeat;
         REQUIRE(ValidateImport(source.request, 4, source.profile).HasValue());
         CHECK(plan.Value().profile.revision == 9);
@@ -59,81 +67,119 @@ namespace Horo::VirtualTexture {
         Source source;
         SECTION("another target") {
             source.request.target = AssetCookTargetId::Parse("windows-x64").Value();
+            source.Reject(ImportErrors::Unsupported, "/target");
         }
-        SECTION("unconfigured profile") {
+        SECTION("invalid profile target precedes a target mismatch") {
+            source.profile.target = {};
+            source.Reject(ImportErrors::Unsupported, "/profile/target");
+        }
+        SECTION("missing profile revision precedes a stale capture") {
+            source.profile.revision = 0;
+            source.Reject(ImportErrors::Unsupported, "/profile/revision");
+        }
+        SECTION("missing dimension ceiling") {
+            source.profile.maxDimension = 0;
+            source.Reject(ImportErrors::Unsupported, "/profile/maxDimension");
+        }
+        SECTION("missing page ceiling") {
+            source.profile.maxPages = 0;
+            source.Reject(ImportErrors::Unsupported, "/profile/maxPages");
+        }
+        SECTION("missing byte ceiling") {
             source.profile.maxSourceBytes = 0;
+            source.Reject(ImportErrors::Unsupported, "/profile/maxSourceBytes");
         }
         SECTION("unknown schema") {
             ++source.request.settings.version;
+            source.Reject(ImportErrors::Unsupported, "/settings/version");
         }
         SECTION("non power of two") {
             source.request.settings.pageSize = 127;
+            source.Reject(ImportErrors::Unsupported, "/settings/pageSize");
         }
         SECTION("zero edge") {
             source.request.settings.pageSize = 0;
+            source.Reject(ImportErrors::Unsupported, "/settings/pageSize");
         }
         SECTION("oversized border") {
             source.request.settings.border = 65;
+            source.Reject(ImportErrors::Unsupported, "/settings/border");
         }
         SECTION("unknown mip policy") {
             source.request.settings.mips = static_cast<MipPolicy>(255);
+            source.Reject(ImportErrors::Unsupported, "/settings/mips");
         }
         SECTION("unknown addressing") {
             source.request.settings.address = static_cast<AddressMode>(255);
+            source.Reject(ImportErrors::Unsupported, "/settings/address");
         }
         SECTION("unknown encoding") {
             source.request.settings.compression = static_cast<Compression>(255);
+            source.Reject(ImportErrors::Unsupported, "/settings/compression");
         }
         SECTION("no implicit fallback") {
             source.request.settings.compression = Compression::Lossless;
+            source.Reject(ImportErrors::Unsupported, "/settings/compression");
         }
-        source.Reject(ImportErrors::Unsupported);
     }
 
     TEST_CASE("Virtual texture import rejects malformed or ambiguous decoded source", "[vtx][import]") {
         Source source;
         SECTION("invalid asset") {
             source.request.asset = {};
+            source.Reject(ImportErrors::InvalidSource, "/asset");
         }
         SECTION("missing revision") {
             source.request.sourceRevision = 0;
+            source.Reject(ImportErrors::InvalidSource, "/sourceRevision");
         }
-        SECTION("empty image") {
+        SECTION("empty width") {
+            source.request.width = 0;
+            source.Reject(ImportErrors::InvalidSource, "/width");
+        }
+        SECTION("empty height") {
             source.request.height = 0;
+            source.Reject(ImportErrors::InvalidSource, "/height");
         }
         SECTION("missing bytes") {
             source.request.pixels = source.request.pixels.subspan(1);
+            source.Reject(ImportErrors::InvalidSource, "/pixels");
         }
         SECTION("trailing bytes") {
             --source.request.width;
+            source.Reject(ImportErrors::InvalidSource, "/pixels");
         }
         SECTION("unknown format") {
             source.request.format = static_cast<PixelFormat>(255);
+            source.Reject(ImportErrors::InvalidSource, "/format");
         }
         SECTION("unknown semantic") {
             source.request.settings.semantic = static_cast<Semantic>(255);
+            source.Reject(ImportErrors::InvalidSource, "/settings/semantic");
         }
         SECTION("mask in color image") {
             source.request.settings.semantic = Semantic::Mask;
+            source.Reject(ImportErrors::InvalidSource, "/format");
         }
-        source.Reject(ImportErrors::InvalidSource);
     }
 
     TEST_CASE("Virtual texture import checks dimensions and byte products before accessing pixels", "[vtx][import]") {
         Source source;
         SECTION("maximum extent") {
             --source.profile.maxDimension;
+            source.Reject(ImportErrors::Capacity, "/profile/maxDimension");
         }
         SECTION("byte ceiling") {
             --source.profile.maxSourceBytes;
+            source.Reject(ImportErrors::Capacity, "/profile/maxSourceBytes");
         }
         SECTION("channel multiplication would wrap") {
             source.profile.maxDimension = std::numeric_limits<std::uint32_t>::max();
             source.profile.maxSourceBytes = std::numeric_limits<std::uint64_t>::max();
             source.request.width = source.profile.maxDimension;
             source.request.height = source.profile.maxDimension;
+            source.Reject(ImportErrors::Capacity, "/profile/maxSourceBytes");
         }
-        source.Reject(ImportErrors::Capacity);
     }
 
     TEST_CASE("Virtual texture import accepts a one texel lossless mask on a supporting target", "[vtx][import]") {
