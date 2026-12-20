@@ -69,6 +69,8 @@ namespace Horo::Animation::CookedInternal {
         Result<std::vector<Assets::AssetDependency>> Roles(SkeletonId skeleton, std::span<const AnimationClipId> clips,
                                                            const AnimationCookedContext &context) {
             using Return = Result<std::vector<Assets::AssetDependency>>;
+            if (auto valid = ValidateContext(context); valid.HasError())
+                return Return::Failure(std::move(valid).ErrorValue());
             if (clips.size() >= context.limits.dependencies)
                 return Return::Failure(MakeError(AnimationAssetErrors::Capacity));
             const auto count = clips.size() + 1;
