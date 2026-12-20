@@ -110,17 +110,6 @@ namespace Horo::Prefab {
             return input.asset.IsValid() && input.target.IsValid() && input.artifactDigest != Sha256Digest{};
         }
 
-        /** @brief Reads the same canonical residency table without creating a second cache or authority. */
-        std::shared_ptr<const Detail::PrefabTemplateAllocation> FindCached(std::span<const Detail::PrefabTemplateCacheEntry> entries,
-                                                                           const Detail::PrefabTemplateRequest &request) {
-            for (const auto &entry : entries)
-                if (const auto &allocation = entry.resident; allocation && allocation->value.Data().assetId == request.root.asset &&
-                                                             allocation->registry.Revision() == request.registry.Revision() &&
-                                                             allocation->root.Digest() == request.root.artifactDigest &&
-                                                             allocation->target == request.root.target)
-                    return allocation;
-            return {};
-        }
     }  // namespace
 
     /** @copydoc PrefabTemplateProvider::LoadAsync */
@@ -149,11 +138,8 @@ namespace Horo::Prefab {
 
         auto request =
             std::make_shared<Detail::PrefabTemplateRequest>(std::move(input), snapshot, scene->RuntimeId(), cancellation, state_->identity);
-        if (auto allocation = FindCached(state_->cache, *request)) {
-            request->result = std::move(allocation);
-            request->status = PrefabTemplateLoadState::Succeeded;
+        if (state_->ReuseResident(*request))
             return Result<PrefabTemplateLoadHandle>::Success(PrefabTemplateLoadHandle(std::move(request)));
-        }
         // Publication precedes submission; a vector allocation failure cannot abandon
         // accepted worker work.
         state_->requests.push_back(request);

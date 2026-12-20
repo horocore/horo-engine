@@ -56,6 +56,10 @@ namespace Horo::Prefab::Detail {
         [[nodiscard]] Result<void> CheckAdmission(const Assets::AssetRegistrySnapshot &snapshot, Runtime::SceneRuntimeId scene) const;
         /** @brief Completes cancellation only when the shared-loader worker has released its slot. */
         bool CancelRequest(PrefabTemplateRequest &request);
+        /** @brief Transfers a resident match to a fresh request without starting a worker. */
+        bool ReuseResident(PrefabTemplateRequest &request) const;
+        /** @brief Defers duplicate reads while an exact peer owns the worker or dependency closure. */
+        [[nodiscard]] bool HasProducer(const PrefabTemplateRequest &request) const;
         [[nodiscard]] Result<void> Pump();
         /** @brief Advances one admitted request and accounts for newly scheduled workers. */
         void Progress(PrefabTemplateRequest &request, std::size_t &inFlight);
