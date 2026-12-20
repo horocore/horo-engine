@@ -235,6 +235,33 @@ namespace Horo::Prefab {
         Reject(CookedPrefab::Create(data, Limits()), PrefabErrors::CookArtifactInvalid);
     }
 
+    TEST_CASE("Cooked prefab enforces the exact hierarchy depth during creation and reload", "[prefab][cooked][capacity]") {
+        auto data = Candidate();
+        const auto append = [&](std::uint32_t parent) {
+            CookedPrefabEntity entity;
+            entity.parent = CookedPrefabEntitySlot{parent};
+            entity.provenance = {data.assetId, PrefabObjectAddress::Create({}, {100 + parent}).Value(), Digest()};
+            data.entities.push_back(std::move(entity));
+        };
+        constexpr auto ceiling = PrefabHardLimits::SourceHierarchyDepth;
+        for (std::uint32_t parent = 1; parent < ceiling - 1; ++parent)
+            append(parent);
+        const auto bytes = Encoded(data);
+        const auto exact = CookedPrefab::Parse(bytes, data.assetId, Limits());
+        REQUIRE(exact.HasValue());
+        REQUIRE(exact.Value().Data().entities.size() == ceiling);
+        CHECK(exact.Value().Data().entities.back().parent == CookedPrefabEntitySlot{ceiling - 2});
+
+        append(ceiling - 1);
+        Reject(CookedPrefab::Create(data, Limits()), PrefabErrors::HierarchyDepthExceeded);
+        data.entities.back().parent = CookedPrefabEntitySlot{0};
+        const auto repaired = Encoded(data);
+        CHECK(CookedPrefab::Parse(repaired, data.assetId, Limits()).HasValue());
+        PrefabProjectPolicy lower;
+        lower.maximumHierarchyDepth = ceiling - 1;
+        Reject(CookedPrefab::Parse(repaired, data.assetId, Limits(lower)), PrefabErrors::HierarchyDepthExceeded);
+    }
+
     TEST_CASE("Cooked prefab applies caller-lowered collection and hierarchy ceilings", "[prefab][cooked]") {
         PrefabProjectPolicy policy;
         SECTION("objects") {

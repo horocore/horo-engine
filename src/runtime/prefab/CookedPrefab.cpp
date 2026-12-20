@@ -164,6 +164,23 @@ namespace Horo::Prefab {
             return Result<void>::Success();
         }
 
+        /** @brief Record one depth in slot order only after validating the parent against earlier entries. */
+        [[nodiscard]] Result<void> RecordEntityDepth(const CookedPrefabEntity &entity, const PrefabProjectPolicy &policy,
+                                                     std::vector<std::size_t> &depths) {
+            std::size_t depth = 1;
+            if (entity.parent) {
+                if (entity.parent->value >= depths.size())
+                    return Result<void>::Failure(MakeError(PrefabErrors::HierarchyInvalid));
+                depth += depths[entity.parent->value];
+            } else if (!depths.empty()) {
+                return Result<void>::Failure(MakeError(PrefabErrors::HierarchyInvalid));
+            }
+            if (depth > policy.maximumHierarchyDepth)
+                return Result<void>::Failure(MakeError(PrefabErrors::HierarchyDepthExceeded));
+            depths.push_back(depth);
+            return Result<void>::Success();
+        }
+
         /** @brief Checks flattened hierarchy, bounded source evidence and member
          * envelopes before encoding. */
         [[nodiscard]] Result<void> ValidateEntities(const CookedPrefabData &data, const PrefabProjectPolicy &policy) {
@@ -173,14 +190,9 @@ namespace Horo::Prefab {
             sources.reserve(data.entities.size());
             std::vector<std::size_t> depths;
             depths.reserve(data.entities.size());
-            for (std::size_t index = 0; index < data.entities.size(); ++index) {
-                const auto &entity = data.entities[index];
-                if ((index == 0 && entity.parent) || (index != 0 && (!entity.parent || entity.parent->value >= index)))
-                    return Result<void>::Failure(MakeError(PrefabErrors::HierarchyInvalid));
-                const auto depth = entity.parent ? depths[entity.parent->value] + 1 : 1;
-                if (depth > policy.maximumHierarchyDepth)
-                    return Result<void>::Failure(MakeError(PrefabErrors::HierarchyDepthExceeded));
-                depths.push_back(depth);
+            for (const auto &entity : data.entities) {
+                if (auto hierarchy = RecordEntityDepth(entity, policy, depths); hierarchy.HasError())
+                    return hierarchy;
                 if (const auto provenance = ValidateEntityProvenance(entity, policy); provenance.HasError())
                     return provenance;
                 sources.push_back(&entity.provenance);
