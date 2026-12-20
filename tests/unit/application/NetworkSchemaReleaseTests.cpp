@@ -704,6 +704,25 @@ namespace Horo::Application {
             CHECK(difference.Value() == expected);
         }
 
+        TEST_CASE("Dedicated server directories keep one portable spelling across nested siblings", "[network][release][server]") {
+            Package server(NetworkProjectRole::DedicatedServer);
+            const auto plan = ServerPlan();
+            auto input = ServerInput(server, plan);
+            input.libraries = {{"bin/Runtime/Net/a.so", ReleaseArtifactRole::Binary, 3, Sha256Digest{{2}}},
+                               {"bin/Runtime/Other/net/b.so", ReleaseArtifactRole::Binary, 4, Sha256Digest{{3}}},
+                               {"bin/Runtime/Net/Codec/c.so", ReleaseArtifactRole::Binary, 5, Sha256Digest{{4}}}};
+            REQUIRE(AssembleNetworkServerManifest(input).HasValue());
+            SECTION("nonadjacent libraries disagree on a nested directory") {
+                input.libraries.back().path = "bin/Runtime/net/Codec/c.so";
+            }
+            SECTION("different subtrees disagree on their common parent") {
+                input.libraries.back().path = "bin/runtime/Audio/c.so";
+            }
+            RequireError(AssembleNetworkServerManifest(input), NetworkErrors::NetworkTargetManifestInvalid);
+            std::ranges::reverse(input.libraries);
+            RequireError(AssembleNetworkServerManifest(input), NetworkErrors::NetworkTargetManifestInvalid);
+        }
+
         TEST_CASE("Dedicated server files cannot also be portable package directories", "[network][release][server]") {
             Package server(NetworkProjectRole::DedicatedServer);
             const auto plan = ServerPlan();
