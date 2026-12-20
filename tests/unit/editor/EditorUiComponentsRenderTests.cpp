@@ -1006,6 +1006,24 @@ TEST_CASE("Document tabs reserve trailing close padding and distinguish focus fr
     CHECK(action == Ui::DocumentTabAction::Focus);
 }
 
+TEST_CASE("Custom buttons publish resolved names independently of their hidden IDs", "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    RenderMetadataFrame([] {
+        static_cast<void>(Ui::CustomButton("##CaptionAction", {32, 24}, "Kapat"));
+        static_cast<void>(Ui::CustomButton("##HierarchyProjectRoot", {128, 24}, "A##B"));
+    });
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == 2);
+    CHECK(frame.controls[0].role == Horo::Runtime::Ui::UiAccessibilityRole::Button);
+    CHECK(frame.Text(frame.controls[0].name) == "Kapat");
+    CHECK(frame.Text(frame.controls[1].name) == "A##B");
+    CHECK(frame.controls[0].item != frame.controls[1].item);
+}
+
 TEST_CASE("Document tab metadata separates resolved captions from the close action and private identities",
           "[unit][editor][gui][source-tab][accessibility][metadata]") {
     using namespace Horo::Editor;

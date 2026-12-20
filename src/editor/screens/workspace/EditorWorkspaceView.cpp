@@ -24,6 +24,7 @@
 #include <cstring>
 #include <format>
 #include <imgui_internal.h>
+#include <utility>
 
 namespace Horo::Editor {
     constexpr float kMenuBarH = 28.0F;
@@ -592,17 +593,22 @@ namespace Horo::Editor {
         }
 
         /** @brief Draws the workspace caption controls and publishes just the unused strip as draggable. */
-        void DrawCaptionControls(EditorWindowCaption &bar, float width, float height) {
+        void DrawCaptionControls(EditorWindowCaption &bar, float width, float height, const ILocalizationService &localization) {
             const float button = Ui::ScaledLayoutValue(kCaptionButtonWidth);
             bar.height = height;
             bar.dragStart = ImGui::GetCursorScreenPos().x;
             bar.dragEnd = width - 3 * button;
             auto *draw = ImGui::GetWindowDrawList();
             float x = bar.dragEnd;
-            for (auto action : {EditorWindowAction::Minimize, EditorWindowAction::ToggleMaximize, EditorWindowAction::Close}) {
+            const std::pair<EditorWindowAction, const char *> actions[] = {
+                {EditorWindowAction::Minimize, "workspace.window.minimize"},
+                {EditorWindowAction::ToggleMaximize, bar.maximized ? "workspace.window.restore" : "workspace.window.maximize"},
+                {EditorWindowAction::Close, "workspace.window.close"},
+            };
+            for (const auto &[action, key] : actions) {
                 ImGui::SetCursorScreenPos({x, 0});
                 ImGui::PushID(static_cast<int>(action));
-                if (ImGui::InvisibleButton("##CaptionAction", {button, height}, ImGuiButtonFlags_EnableNav))
+                if (Ui::CustomButton("##CaptionAction", {button, height}, localization.Get("editor", key).c_str()))
                     bar.action = action;
                 if (ImGui::IsItemHovered() || ImGui::IsItemFocused())
                     draw->AddRectFilled({x, 0}, {x + button, height},
@@ -690,7 +696,7 @@ namespace Horo::Editor {
             }
             DrawFallbackMenus(viewModel, outCommand, m_context);
             if (integrated)
-                DrawCaptionControls(*m_context.caption, display.x, height);
+                DrawCaptionControls(*m_context.caption, display.x, height, m_context.localization);
             ImGui::EndMenuBar();
         }
 

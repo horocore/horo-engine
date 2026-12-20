@@ -1032,7 +1032,9 @@ namespace Horo::Editor {
         const bool searching = searchBuffer_[0] != 0;
         const auto row = CalculateHierarchyRowLayout(layout.listWidth, 0, layout.uiScale);
         ImGui::SetCursorPosX(layout.outerPadding);
-        const bool pressed = ImGui::InvisibleButton("##HierarchyProjectRoot", {layout.listWidth, row.height}, ImGuiButtonFlags_EnableNav);
+        const std::string title{view.projectName.empty() ? std::string_view{kTextScope.Text(context.localization, "panel.scene")}
+                                                         : view.projectName};
+        const bool pressed = Ui::CustomButton("##HierarchyProjectRoot", {layout.listWidth, row.height}, title.c_str());
         AcceptObjectDrop(std::nullopt, emit);
         if (pressed && !searching)
             rootExpanded_ = !rootExpanded_;
@@ -1045,8 +1047,6 @@ namespace Horo::Editor {
         if (hovered || ImGui::IsItemFocused())
             draw.AddRectFilled(min, max, Theme::U32(Theme::Hover()), 3.0F * layout.uiScale);
         DrawDisclosure(draw, {min.x + row.chevron.minimum + row.chevron.Width() * 0.5F, y}, layout.uiScale, open, hovered);
-        const std::string_view title =
-            view.projectName.empty() ? std::string_view{kTextScope.Text(context.localization, "panel.scene")} : view.projectName;
         const bool truncated = DrawHierarchyLabel({draw,
                                                    *ResolveFont(context.theme.fonts.sansEmphasis),
                                                    Theme::TextPx::Label(),
@@ -1056,7 +1056,7 @@ namespace Horo::Editor {
                                                    Theme::U32(Theme::Text()),
                                                    title});
         if (truncated && hovered)
-            Ui::ShowTooltip(std::string{title}.c_str());
+            Ui::ShowTooltip(title.c_str());
         return open;
     }
 
