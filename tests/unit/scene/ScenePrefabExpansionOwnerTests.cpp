@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <nlohmann/json.hpp>
 #include <semaphore>
 #include <thread>
 
@@ -143,7 +144,7 @@ TEST_CASE("Owned completion rejects changed session revision source and settings
     completed.RequireRejectedAndRetired();
 }
 
-TEST_CASE("A reload adding a child scene retires an already completed prefab expansion", "[native][prefab][jobs][reload]") {
+TEST_CASE("A reload adding unsupported scene content retires an already completed prefab expansion", "[native][prefab][jobs][reload]") {
     CompletedExpansion completed;
     auto &owner = completed.owner;
     auto &request = completed.request;
@@ -155,16 +156,32 @@ TEST_CASE("A reload adding a child scene retires an already completed prefab exp
     request.document.prefabInstances.front().rootTransform.translation.x = 9;
     REQUIRE(owner.Submit(request).HasValue());
     REQUIRE(owner.Join(TestJoin).HasValue());
-    const auto child = Assets::AssetId::Parse("00112233-4455-6677-8899-aabbccddeeff").Value();
-    request.document.childScenes.push_back({{27}, child});
+    const auto supported = request.document;
+    SECTION("child scene") {
+        const auto child = Assets::AssetId::Parse("00112233-4455-6677-8899-aabbccddeeff").Value();
+        request.document.childScenes.push_back({{27}, child});
+    }
+    SECTION("unrecognized component under the same authored revision") {
+        const auto canonical = EncodeSceneSource({supported.objects, supported.prefabInstances});
+        auto source = nlohmann::json::parse(canonical);
+        source["objects"][0]["components"]["futureComponent"] = true;
+        auto decoded = DecodeSceneSource(source.dump());
+        REQUIRE(decoded.HasValue());
+        request.document = std::move(decoded).Value();
+        REQUIRE(request.document.unsupportedComponentOwners == std::vector{supported.objects.front().id});
+        CHECK(EncodeSceneSource({request.document.objects, request.document.prefabInstances}) == canonical);
+    }
     const auto stale = owner.TakeCompleted(request);
     REQUIRE(stale.HasError());
     CHECK(stale.ErrorValue().code.Value() == PrefabErrors::ResolutionStale.code.Value());
     CHECK_FALSE(owner.TakeCompleted(request).Value());
-    CHECK(owner.Submit(request).HasError());
+    const auto rejected = owner.Submit(request);
+    REQUIRE(rejected.HasError());
+    if (!request.document.unsupportedComponentOwners.empty())
+        CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::AdmissionRejected.code.Value());
     CHECK(previous.Value()->Entities()[1].localTransform.translation.x == 3);
 
-    request.document.childScenes.clear();
+    request.document = supported;
     REQUIRE(owner.Submit(request).HasValue());
     REQUIRE(owner.Join(TestJoin).HasValue());
     const auto retry = owner.TakeCompleted(request);
