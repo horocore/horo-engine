@@ -65,6 +65,46 @@ namespace Horo::Editor {
         CHECK(project.registry.Snapshot().Records().size() == 1);
     }
 
+    TEST_CASE("Hierarchy capture validates every selected prefab root before reading source pairs", "[editor][prefab][hierarchy][native]") {
+        Project project;
+        const auto target = PrefabAsset(2).Asset();
+        const std::array roots{project.asset, target, target};
+        const bool mistyped = GENERATE(false, true);
+        const Assets::AssetRecord mesh{target, Assets::AssetTypeId::Parse("core.mesh").Value(),
+                                       ProjectPath::Parse("assets/mesh.obj").Value(), ProjectPath::Parse("assets/mesh.obj.horo").Value()};
+        if (mistyped)
+            REQUIRE(project.registry.Publish({project.record, mesh}).status == Assets::AssetRegistryBuildStatus::Complete);
+        const auto registry = project.registry.Snapshot();
+        // An unreadable earlier source must not mask a root identity error.
+        REQUIRE(std::filesystem::remove(project.source));
+        CancellationSource stop;
+        stop.RequestCancellation();
+        const auto cancelled = project.Capture(registry, roots, ScenePrefabLimits(), stop.Token());
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == Prefab::PrefabErrors::Cancelled.code.Value());
+
+        const auto rejected = project.Capture(registry, roots, ScenePrefabLimits(), {});
+        REQUIRE(rejected.HasError());
+        const auto &reason = mistyped ? Prefab::PrefabErrors::DependencyTypeMismatch : Prefab::PrefabErrors::DependencyUnavailable;
+        CHECK(rejected.ErrorValue().code.Value() == reason.code.Value());
+        REQUIRE(rejected.ErrorValue().diagnostics.size() == 1);
+        const auto &diagnostic = rejected.ErrorValue().diagnostics.front();
+        CHECK(diagnostic.code.Value() == reason.code.Value());
+        CHECK(diagnostic.path == "/roots");
+        CHECK(diagnostic.location.source == (mistyped ? std::string{mesh.sourcePath.String()} : target.ToString()));
+        CHECK(diagnostic.message.find(target.ToString()) != std::string::npos);
+        CHECK(project.registry.Snapshot().Revision() == registry.Revision());
+
+        project.WriteSource("Source root");
+        const auto repaired = ScenePrefabRecord(target, "repaired");
+        WriteDependency(project, repaired);
+        REQUIRE(project.registry.Publish({project.record, repaired}).status == Assets::AssetRegistryBuildStatus::Complete);
+        const auto retry = project.Capture(project.registry.Snapshot(), roots, ScenePrefabLimits(), {});
+        REQUIRE(retry.HasValue());
+        CHECK(retry.Value().sources.inputs.Sources().size() == 2);
+        CHECK(diagnostic.message.find(target.ToString()) != std::string::npos);
+    }
+
     TEST_CASE("Hierarchy capture identifies the exact owner of missing and mistyped prefab dependencies",
               "[editor][prefab][hierarchy][native]") {
         Project project;
