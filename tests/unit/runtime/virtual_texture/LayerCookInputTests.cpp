@@ -108,6 +108,40 @@ namespace Horo::TerrainVirtualTexture {
         CHECK(rejected.ErrorValue().code.Value() == Vtx::ImportErrors::Capacity.code.Value());
     }
 
+    TEST_CASE("Terrain mask capture recovers from incompatible settings and stale evidence at the exact sample limit",
+              "[terrain][vtx][layer-admission]") {
+        Fixture f;
+        auto input = f.Input();
+        auto config = input.configuration.Data();
+        config.limits.maximumTileInteriorQuads = 64;
+        config.limits.maximumSamplesPerAxis = 65;
+        input.configuration = TerrainConfigurationSnapshot::Create(config).Value();
+        input.sourceRevision = TerrainSourceRevision::Create(4).Value();
+        input.settings.semantic = Vtx::Semantic::LinearColor;
+        const auto reject = [&](const ErrorCodeDescriptor &expected) {
+            const auto result = CaptureLayerMask(input);
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == expected.code.Value());
+            CHECK(f.files.stores == 0);
+            ++input.operation;
+        };
+        reject(Vtx::ImportErrors::Unsupported);
+        input.settings.semantic = Vtx::Semantic::Mask;
+        reject(Vtx::ImportErrors::Stale);
+        input.sourceRevision = f.terrain.source.revision;
+        reject(Vtx::ImportErrors::Capacity);
+
+        config.limits.maximumSamplesPerAxis = f.terrain.source.width;
+        input.configuration = TerrainConfigurationSnapshot::Create(config).Value();
+        const auto mask = CaptureLayerMask(input).Value();
+        const auto revision = mask->Revision();
+        CHECK(revision.sourceRevision == input.sourceRevision.Value());
+        CHECK(revision.operation == input.operation);
+        const Vtx::PageCookOptions options{4, 65536, 131072, {}, revision.dependencyFingerprint};
+        REQUIRE(mask->Cook(revision, input.profile, options, f.cache).HasValue());
+        CHECK(f.files.stores > 0);
+    }
+
     TEST_CASE("Terrain masks reject a source bound to its own asset as the layer set", "[terrain][vtx][layer-admission]") {
         Fixture f;
         f.terrain.source.sourceAsset = f.layers.asset;

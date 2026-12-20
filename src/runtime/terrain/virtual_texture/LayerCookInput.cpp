@@ -5,11 +5,22 @@
 #include <new>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 namespace Horo::TerrainVirtualTexture {
     namespace {
         namespace Vtx = VirtualTexture;
         using CaptureResult = Result<Vtx::TextureCookInput::Lease>;
+
+        /** @brief Reject incomplete producer evidence and incompatible mask semantics before decoding Terrain bytes. */
+        Result<void> ValidateCaptureRequest(const LayerCookInput &input) {
+            if (!input.operation || !input.layer.IsValid() || input.materialDependencies == Sha256Digest{})
+                return Result<void>::Failure(
+                    MakeError(Vtx::ImportErrors::InvalidSource, "Provide a layer, material closure and operation."));
+            if (input.settings.semantic != Vtx::Semantic::Mask || input.reference.semantic != Vtx::Semantic::Mask)
+                return Result<void>::Failure(MakeError(Vtx::ImportErrors::Unsupported, "Terrain weights require a mask reference."));
+            return Result<void>::Success();
+        }
 
         /** @brief Match the complete canonical file, including its integrity trailer, against independent Assets evidence. */
         Result<void> CheckSourceDigest(const LayerCookInput &input, const CancellationToken &stop) {
@@ -94,10 +105,8 @@ namespace Horo::TerrainVirtualTexture {
                                                                      const CancellationToken &cancellation) try {
         if (cancellation.IsCancellationRequested())
             return CaptureResult::Failure(MakeError(Vtx::ExtractionCancelled));
-        if (!input.operation || !input.layer.IsValid() || input.materialDependencies == Sha256Digest{})
-            return CaptureResult::Failure(MakeError(Vtx::ImportErrors::InvalidSource, "Provide a layer, material closure and operation."));
-        if (input.settings.semantic != Vtx::Semantic::Mask || input.reference.semantic != Vtx::Semantic::Mask)
-            return CaptureResult::Failure(MakeError(Vtx::ImportErrors::Unsupported, "Terrain weights require a mask reference."));
+        if (auto valid = ValidateCaptureRequest(input); valid.HasError())
+            return CaptureResult::Failure(std::move(valid).ErrorValue());
         const auto decoded = Terrain::DecodeTerrainAuthoringSource(input.sourceBytes, input.sourceAsset,
                                                                    input.configuration.Data().capability, input.limits, cancellation);
         if (decoded.HasError())
