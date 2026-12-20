@@ -26,10 +26,14 @@ namespace Horo::VirtualTexture::Detail {
         };
 
         /** @brief Selects the nearest representable sRGB channel, rounding ties upward. */
-        std::byte EncodeSrgb(const std::uint32_t linear) noexcept {
-            const auto upper = std::ranges::lower_bound(LinearValues, linear);
+        std::byte EncodeSrgb(const std::uint32_t sum, const std::uint32_t count) noexcept {
+            // Compare against the exact mean. At most nine 16-bit samples contribute to a footprint.
+            const auto scaled = [count](const std::uint16_t linear) {
+                return linear * count;
+            };
+            const auto upper = std::ranges::lower_bound(LinearValues, sum, {}, scaled);
             auto index = static_cast<std::size_t>(upper - LinearValues.begin());
-            if (index && linear - LinearValues[index - 1] < LinearValues[index] - linear)
+            if (index && sum - scaled(LinearValues[index - 1]) < scaled(LinearValues[index]) - sum)
                 --index;
             return static_cast<std::byte>(index);
         }
@@ -68,8 +72,10 @@ namespace Horo::VirtualTexture::Detail {
 
             void Write(const std::span<std::byte> destination, const Semantic semantic) const noexcept {
                 for (std::size_t i = 0; i < destination.size(); ++i) {
-                    const auto average = (sums[i] + count / 2) / count;
-                    destination[i] = semantic == Semantic::SrgbColor && i < 3 ? EncodeSrgb(average) : static_cast<std::byte>(average);
+                    if (semantic == Semantic::SrgbColor && i < 3)
+                        destination[i] = EncodeSrgb(sums[i], count);
+                    else
+                        destination[i] = static_cast<std::byte>((sums[i] + count / 2) / count);
                 }
                 if (semantic != Semantic::TangentNormal)
                     return;

@@ -86,8 +86,11 @@ prefix. Cancellation invalidates both staging buffers.
 
 Schema 1 uses integer box filtering. The last footprint incorporates any odd
 trailing row or column. R8 masks, linear color and straight alpha use rounded
-arithmetic means. sRGB channels use a fixed 16-bit linear-light table and nearest
-inverse lookup. Tangent normals use signed RGB sums normalized to unit length
+arithmetic means. sRGB channels use a fixed 16-bit linear-light table and select
+the nearest code to the exact mean, rounding ties upward. Recook sRGB textures
+with reduced mip levels using extraction algorithm 2. Base-only and single-texel
+textures retain their existing settings keys.
+Tangent normals use signed RGB sums normalized to unit length
 before quantization, with positive Z as the fallback for exact cancellation.
 
 `PageEncoding::Resolve` selects raw storage or zlib-wrapped DEFLATE at level 6

@@ -94,6 +94,26 @@ namespace Horo::VirtualTexture {
         CHECK(fixture.Resolve().SettingsDigest() != original);
     }
 
+    TEST_CASE("Only reduced sRGB textures require the revised filtering key", "[vtx][encoding]") {
+        EncodingFixture fixture;
+        const std::array<std::byte, 12> rgba{};
+        auto &request = fixture.request;
+        request.pixels = rgba;
+        request.format = PixelFormat::Rgba8;
+        request.settings.semantic = Semantic::SrgbColor;
+        request.settings.compression = Compression::Raw;
+        // Base-only and single-texel textures retain their original settings keys.
+        CHECK(FormatSha256(fixture.Resolve().SettingsDigest()) ==
+              "sha256:20b6da6ffb9533546877bfc86561894ca2322550a68fc507fe11ef7e107a9607");
+        request.settings.mips = MipPolicy::FullChain;
+        CHECK(FormatSha256(fixture.Resolve().SettingsDigest()) ==
+              "sha256:04ae11e63a48fc51b33ab76cace8908bec8a8ad4f8a8bc9088ffb57686093989");
+        request.width = 1;
+        request.pixels = request.pixels.first(4);
+        CHECK(FormatSha256(fixture.Resolve().SettingsDigest()) ==
+              "sha256:f5c5ea4ea23e01ac0df6446704e2e656c7e7bdf35abc7c7d7ca23afb833bb9f7");
+    }
+
     TEST_CASE("Virtual texture encoding refuses implicit downgrade and obsolete targets", "[vtx][encoding]") {
         EncodingFixture fixture;
         fixture.profile.supportsLossless = false;

@@ -31,7 +31,10 @@ namespace Horo::VirtualTexture {
             const auto &settings = request.settings;
             const auto tool = codec == PageCodec::Raw ? RawTool : DeflateTool;
             const std::string_view target = profile.target.Value();
-            const std::array<std::uint64_t, 19> fields{1,  // VTX page extraction and encoding algorithm version.
+            // Only sRGB reductions changed in extraction algorithm 2. Preserve keys for unaffected images.
+            const bool reducesSrgb = settings.semantic == Semantic::SrgbColor && settings.mips == MipPolicy::FullChain &&
+                                     (request.width > 1 || request.height > 1);
+            const std::array<std::uint64_t, 19> fields{reducesSrgb ? 2U : 1U,
                                                        settings.version,
                                                        settings.pageSize,
                                                        settings.border,
