@@ -8,6 +8,7 @@
 #include <format>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <string_view>
 #include <utility>
 
@@ -132,9 +133,12 @@ namespace Horo::PlatformServices {
 
         [[nodiscard]] Result<void> CheckMappingRow(const PlatformProviderManifestCookInput &input, const PlatformProviderId selected,
                                                    const PlatformCookMapping &row) {
-            if (row.source.empty() || row.source.size() > MaximumSourceBytes || !IsValidUtf8ScalarSequence(row.source))
+            if (row.source.empty() || row.source.size() > MaximumSourceBytes || !IsValidUtf8ScalarSequence(row.source) ||
+                std::ranges::any_of(row.source, [](const char byte) {
+                return byte == '\0' || byte == '\r' || byte == '\n';
+            }))
                 return Result<void>::Failure(MakeDiagnostic(PlatformProviderManifestCookErrors::InvalidInput, "mappings.source",
-                                                            "Mapping source must be nonempty, bounded UTF-8."));
+                                                            "Mapping source must be bounded, nonempty UTF-8 without NUL or line breaks."));
             const auto &mapping = row.evidence;
             if (mapping.mappingRevision != input.mappingRevision || mapping.provider != selected ||
                 mapping.registryFingerprint != input.stableIds.Fingerprint())
@@ -187,6 +191,26 @@ namespace Horo::PlatformServices {
             return Result<void>::Success();
         }
 
+        /** @brief Locate the first conflicting authored row only after the registry rejects the complete batch. */
+        [[nodiscard]] Error MappingFailure(const PlatformProviderManifestCookInput &input) {
+            std::set<PlatformServiceStableIdValue> ids;
+            std::set<Sha256Digest> values;
+            for (const auto &row : input.mappings) {
+                if (IsCancelled(input))
+                    return MakeError(PlatformProviderManifestCookErrors::Cancelled);
+                const auto &mapping = row.evidence;
+                if (DefinitionRegistryDetail::IsZero(mapping.providerValueDigest))
+                    return MakeDiagnostic(PlatformProviderManifestCookErrors::InvalidMapping, row.source, "Mapping evidence is empty.");
+                if (!ids.insert(mapping.id).second)
+                    return MakeDiagnostic(PlatformProviderManifestCookErrors::InvalidMapping, row.source,
+                                          "Stable identity is mapped twice.");
+                if (!values.insert(mapping.providerValueDigest).second)
+                    return MakeDiagnostic(PlatformProviderManifestCookErrors::InvalidMapping, row.source,
+                                          "Provider mapping evidence is reused.");
+            }
+            return MakeDiagnostic(PlatformProviderManifestCookErrors::InvalidMapping, "mappings", "Mapping evidence is invalid.");
+        }
+
         [[nodiscard]] Result<void> ValidateMappings(const PlatformProviderManifestCookInput &input,
                                                     std::vector<PlatformProviderMappingEvidence> &sorted) {
             if (const auto selected = CheckMappingSelection(input); selected.HasError())
@@ -212,8 +236,7 @@ namespace Horo::PlatformServices {
                 return required;
             if (const auto validation = ValidatePlatformProviderMappings(input.stableIds, *provider, input.mappingPolicy, sorted);
                 validation.HasError())
-                return Result<void>::Failure(MakeDiagnostic(PlatformProviderManifestCookErrors::InvalidMapping, "mappings",
-                                                            "Mapping evidence contains duplicate or invalid entries."));
+                return Result<void>::Failure(MappingFailure(input));
             return Result<void>::Success();
         }
 
