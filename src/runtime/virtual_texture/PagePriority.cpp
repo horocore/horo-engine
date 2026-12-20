@@ -13,6 +13,24 @@ namespace Horo::VirtualTexture {
                    frame - source.sourceFrame <= maximumAge;
         }
 
+        /** @brief Match detached observations to the active read before interpreting any candidate. */
+        Result<void> ValidatePriorityInputs(const PageProvider &provider, const PageDemandSource &expected, const PageDemandBatch &batch,
+                                            const PendingPageRead &pending, std::uint64_t frame, const PagePriorityPolicy &policy) {
+            using Return = Result<void>;
+            if (policy.version != 1 || policy.bias < -255 || policy.bias > 255)
+                return Return::Failure(
+                    MakeError(ImportErrors::InvalidSource, "Specify version one priority settings and a valid observation scope."));
+            if (auto check = ValidatePageDemandSource(provider, expected, batch.source); check.HasError())
+                return Return::Failure(check.ErrorValue());
+            if (!Current(expected, pending.scope, frame, policy.maximumAge))
+                return Return::Failure(MakeError(ImportErrors::Stale));
+            if (!pending.scope.reservation || !pending.scope.reservationGeneration || !pending.consumer.id)
+                return Return::Failure(MakeError(ImportErrors::InvalidSource, "Specify a bound reservation and page consumer."));
+            if (const auto summary = batch.Summary(); summary.HasError())
+                return Return::Failure(summary.ErrorValue());
+            return Return::Success();
+        }
+
         /** @brief Each term saturates independently so repeated samples cannot drown out all other signals. */
         PagePriority Score(const PageDemandCandidate &candidate, const PendingPageRead &pending, std::uint8_t motion,
                            const PagePriorityPolicy &policy) noexcept {
@@ -35,13 +53,8 @@ namespace Horo::VirtualTexture {
                                          std::size_t index, const PendingPageRead &pending, std::uint64_t frame, std::uint8_t motion,
                                          const PagePriorityPolicy &policy) {
         using Return = Result<PagePriority>;
-        if (policy.version != 1 || policy.bias < -255 || policy.bias > 255)
-            return Return::Failure(
-                MakeError(ImportErrors::InvalidSource, "Specify version one priority settings and a valid observation scope."));
-        if (auto check = ValidatePageDemandSource(provider, expected, batch.source); check.HasError())
-            return Return::Failure(check.ErrorValue());
-        if (!Current(expected, pending.scope, frame, policy.maximumAge))
-            return Return::Failure(MakeError(ImportErrors::Stale));
+        if (const auto valid = ValidatePriorityInputs(provider, expected, batch, pending, frame, policy); valid.HasError())
+            return Return::Failure(valid.ErrorValue());
         if (index >= batch.candidates.size())
             return Return::Failure(MakeError(ImportErrors::Capacity, "Select a retained page candidate."));
         const auto &candidate = batch.candidates[index];

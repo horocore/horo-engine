@@ -79,6 +79,21 @@ namespace Horo::VirtualTexture {
         SECTION("absent observation") {
             f.candidate.frequency = 0;
         }
+        SECTION("failed readback cannot authorize a candidate") {
+            f.batch.completeness = PageDemandCompleteness::ReadbackFailed;
+        }
+        SECTION("unknown feedback schema value") {
+            f.batch.completeness = static_cast<PageDemandCompleteness>(255);
+        }
+        SECTION("missing reservation") {
+            f.pending.scope.reservation = 0;
+        }
+        SECTION("unbound reservation generation") {
+            f.pending.scope.reservationGeneration = 0;
+        }
+        SECTION("missing consumer") {
+            f.pending.consumer.id = 0;
+        }
         SECTION("same bytes reopened") {
             f.provider = f.texture.Create();
         }
