@@ -1103,6 +1103,21 @@ TEST_CASE("Prefab staging pins release inputs before the first filesystem callba
         CHECK(result.Value().extension == original.Value().extension);
         CHECK(result.Value().archive == original.Value().archive);
     }
+    SECTION("the original runtime roots outlive edits made during the first read") {
+        ReleaseReadFiles files{[&] {
+            fixture.request.runtimePrefabRoots.front() = dependency;
+        }};
+        const auto result = stage(files);
+        REQUIRE(files.reads > 0);
+        REQUIRE(result.HasValue());
+        CHECK(result.Value().extension == original.Value().extension);
+        CHECK(result.Value().archive == original.Value().archive);
+
+        const auto changed = stage(fixture.files);
+        REQUIRE(changed.HasError());
+        CHECK(changed.ErrorValue().code.Value() == PrefabSceneCookErrors::Invalid.code.Value());
+        fixture.AssertRetained(generation);
+    }
     SECTION("target remains bound to the generation") {
         ReleaseReadFiles files{[&] {
             target = AssetCookTargetId::Parse("other-host").Value();

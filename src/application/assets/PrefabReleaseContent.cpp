@@ -208,6 +208,62 @@ namespace Horo::Application {
                 return Result<Json>::Failure(MakeError(Prefab::PrefabErrors::DependencyUnavailable));
             return Result<Json>::Success(std::move(records));
         }
+
+        /** @brief Bound the inventory before copying caller-owned release inputs. */
+        Result<std::size_t> ExpectedAssetCount(const Assets::AssetChunkPlan &chunks, const Assets::AssetArchiveLimits &bounds,
+                                               std::size_t maximumAssets) {
+            if (chunks.Chunks().size() > bounds.maximumChunks)
+                return Result<std::size_t>::Failure(MakeError(Prefab::PrefabErrors::PayloadTooLarge));
+            std::size_t expectedAssets{};
+            for (const auto &chunk : chunks.Chunks()) {
+                if (chunk.assets.size() > maximumAssets - expectedAssets ||
+                    chunk.dependencies.size() > Assets::AssetChunkPlanLimits{}.maximumDependenciesPerChunk)
+                    return Result<std::size_t>::Failure(MakeError(Prefab::PrefabErrors::PayloadTooLarge));
+                expectedAssets += chunk.assets.size();
+            }
+            return Result<std::size_t>::Success(expectedAssets);
+        }
+
+        /** @brief Pin unique valid spawnable roots in manifest order before any filesystem callback. */
+        Result<std::vector<Assets::AssetId>> PinRuntimeRoots(std::span<const Assets::AssetId> runtimePrefabRoots,
+                                                             std::size_t expectedAssets) {
+            if (runtimePrefabRoots.size() > expectedAssets)
+                return Result<std::vector<Assets::AssetId>>::Failure(MakeError(PrefabSceneCookErrors::Invalid));
+            std::vector<Assets::AssetId> roots(runtimePrefabRoots.begin(), runtimePrefabRoots.end());
+            std::ranges::sort(roots);
+            if (std::ranges::adjacent_find(roots) != roots.end() || !std::ranges::all_of(roots, &Assets::AssetId::IsValid))
+                return Result<std::vector<Assets::AssetId>>::Failure(MakeError(PrefabSceneCookErrors::Invalid));
+            return Result<std::vector<Assets::AssetId>>::Success(std::move(roots));
+        }
+
+        /** @brief Build the archive and its evidence from the same verified generation and frozen chunk plan. */
+        Result<PreparedPrefabReleaseContent> PackageReleaseContent(const Assets::AssetCookGenerationContents &contents,
+                                                                   const Assets::AssetChunkPlan &plan,
+                                                                   const Assets::AssetCookGeneration &pinned,
+                                                                   const Assets::AssetArchiveLimits &bounds, Json records,
+                                                                   const CancellationToken &stop) {
+            using Return = Result<PreparedPrefabReleaseContent>;
+            std::vector<Assets::AssetArchiveInput> inputs;
+            inputs.reserve(contents.entries.size());
+            for (std::size_t index = 0; index < contents.entries.size(); ++index)
+                inputs.emplace_back(contents.entries[index].assetId, contents.artifacts[index]);
+            auto archive = Assets::BuildAssetArchive(plan, pinned.target, inputs, bounds);
+            if (archive.HasError())
+                return Return::Failure(archive.ErrorValue());
+            if (stop.IsCancellationRequested())
+                return Return::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
+            const auto digest = ComputeSha256(std::as_bytes(std::span{archive.Value()}));
+            auto json = Json{{"target", pinned.target.Value()},
+                             {"cookManifest", FormatSha256(pinned.manifestDigest)},
+                             {"archive", FormatSha256(digest)},
+                             {"assets", std::move(records)}}
+                            .dump();
+            if (stop.IsCancellationRequested())
+                return Return::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
+            if (json.size() > MaximumExtensionBytes)
+                return Return::Failure(MakeError(Prefab::PrefabErrors::PayloadTooLarge));
+            return Return::Success({std::move(archive).Value(), {"horo.prefab.content", 1, std::move(json)}});
+        }
     }  // namespace
 
     /** @copydoc PreparePrefabReleaseContent */
@@ -225,54 +281,28 @@ namespace Horo::Application {
         Assets::AssetCookLimits cookLimits;
         cookLimits.maximumArtifactBytes = std::min(cookLimits.maximumArtifactBytes, bounds.maximumAssetBytes);
         cookLimits.maximumAssets = std::min(cookLimits.maximumAssets, bounds.maximumAssets);
-        if (chunks.Chunks().size() > bounds.maximumChunks)
-            return Return::Failure(MakeError(Prefab::PrefabErrors::PayloadTooLarge));
-        std::size_t expectedAssets{};
-        for (const auto &chunk : chunks.Chunks()) {
-            if (chunk.assets.size() > cookLimits.maximumAssets - expectedAssets ||
-                chunk.dependencies.size() > Assets::AssetChunkPlanLimits{}.maximumDependenciesPerChunk)
-                return Return::Failure(MakeError(Prefab::PrefabErrors::PayloadTooLarge));
-            expectedAssets += chunk.assets.size();
-        }
-        if (!target.IsValid() || cooked.root.empty() || runtimePrefabRoots.size() > expectedAssets)
+        const auto count = ExpectedAssetCount(chunks, bounds, cookLimits.maximumAssets);
+        if (count.HasError())
+            return Return::Failure(count.ErrorValue());
+        if (!target.IsValid() || cooked.root.empty())
             return Return::Failure(MakeError(PrefabSceneCookErrors::Invalid));
         try {
-            std::vector<Assets::AssetId> roots(runtimePrefabRoots.begin(), runtimePrefabRoots.end());
-            std::ranges::sort(roots);
-            if (std::ranges::adjacent_find(roots) != roots.end() || !std::ranges::all_of(roots, &Assets::AssetId::IsValid))
-                return Return::Failure(MakeError(PrefabSceneCookErrors::Invalid));
+            auto roots = PinRuntimeRoots(runtimePrefabRoots, count.Value());
+            if (roots.HasError())
+                return Return::Failure(roots.ErrorValue());
             // A filesystem callback can rebind any caller-owned release input.
             const auto plan = chunks;
-            const Assets::AssetCookGeneration pinned{target, cooked.bytesDigest, cooked.root, expectedAssets};
+            const Assets::AssetCookGeneration pinned{target, cooked.bytesDigest, cooked.root, count.Value()};
             auto loaded = Assets::ReadCookGenerationContents(files, pinned, bounds.maximumArchiveBytes, cookLimits, stop);
             if (stop.IsCancellationRequested())
                 return Return::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
             if (loaded.HasError())
                 return Return::Failure(loaded.ErrorValue());
             auto &contents = loaded.Value();
-            auto records = ProjectReleaseEvidence(contents, cookLimits, roots, plan, stop);
+            auto records = ProjectReleaseEvidence(contents, cookLimits, roots.Value(), plan, stop);
             if (records.HasError())
                 return Return::Failure(records.ErrorValue());
-            std::vector<Assets::AssetArchiveInput> inputs;
-            inputs.reserve(contents.entries.size());
-            for (std::size_t index = 0; index < contents.entries.size(); ++index)
-                inputs.emplace_back(contents.entries[index].assetId, std::move(contents.artifacts[index]));
-            auto archive = Assets::BuildAssetArchive(plan, pinned.target, inputs, bounds);
-            if (archive.HasError())
-                return Return::Failure(archive.ErrorValue());
-            if (stop.IsCancellationRequested())
-                return Return::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
-            const auto digest = ComputeSha256(std::as_bytes(std::span{archive.Value()}));
-            auto json = Json{{"target", pinned.target.Value()},
-                             {"cookManifest", FormatSha256(pinned.manifestDigest)},
-                             {"archive", FormatSha256(digest)},
-                             {"assets", std::move(records).Value()}}
-                            .dump();
-            if (stop.IsCancellationRequested())
-                return Return::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
-            if (json.size() > MaximumExtensionBytes)
-                return Return::Failure(MakeError(Prefab::PrefabErrors::PayloadTooLarge));
-            return Return::Success({std::move(archive).Value(), {"horo.prefab.content", 1, std::move(json)}});
+            return PackageReleaseContent(contents, plan, pinned, bounds, std::move(records).Value(), stop);
         } catch (const std::bad_alloc &) {
             return Return::Failure(MakeError(Prefab::PrefabErrors::PayloadTooLarge));
         }
