@@ -1,3 +1,4 @@
+#include "AllocationProbe.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/JobAdmission.h"
 #include "Horo/Foundation/JobSystem.h"
@@ -6,7 +7,9 @@
 
 #include <barrier>
 #include <catch2/generators/catch_generators.hpp>
+#include <chrono>
 #include <latch>
+#include <semaphore>
 #include <thread>
 
 namespace Horo::VirtualTexture {
@@ -83,11 +86,17 @@ namespace Horo::VirtualTexture {
             JobSystem other{{.workerCount = 0, .maxQueuedJobs = 1}};
             const auto replacement = fixture.Create();
             auto next = replacement->ReadAsync(other, fixture.request).Value();
+            const auto previous = job.Retirement().value();
+            const auto successor = next.Retirement().value();
             job = std::move(next);
+            CHECK(previous.IsRetired());
+            CHECK_FALSE(next.Retirement());
+            CHECK_FALSE(successor.IsRetired());
             CHECK_FALSE(next.Snapshot());
             CHECK(other.AdmissionSnapshot().queued[2] == 1);
             other.Shutdown(ShutdownPolicy::Drain);
             REQUIRE(job.Poll(*replacement, fixture.request).Value());
+            CHECK(successor.IsRetired());
             fixture.request.generation = provider->Identity();
         }
         CHECK(jobs.AdmissionSnapshot().queued[2] == 0);
@@ -97,12 +106,53 @@ namespace Horo::VirtualTexture {
         CHECK(std::move(retry).Value().Poll(*provider, fixture.request).Value());
     }
 
+    TEST_CASE("Cancelling a running page read keeps the CPU charge live until decode exits", "[vtx][provider][retirement]") {
+        struct DecodePause final {
+            std::size_t extent;
+            std::binary_semaphore entered{0};
+            std::binary_semaphore resume{0};
+
+            static void Observe(std::size_t bytes, void *context) noexcept {
+                auto &pause = *static_cast<DecodePause *>(context);
+                if (bytes == pause.extent) {
+                    pause.extent = 0;
+                    pause.entered.release();
+                    pause.resume.acquire();
+                }
+            }
+        };
+
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        JobSystem jobs{{.workerCount = 0, .maxQueuedJobs = 1}};
+        auto job = provider->ReadAsync(jobs, fixture.request).Value();
+        const auto retirement = job.Retirement().value();
+        DecodePause pause{fixture.generation->encoding.PageBytes()};
+        // Draining a zero-worker scheduler runs the decode on this thread under its local allocation probe.
+        std::jthread worker([&] {
+            Horo::Tests::AllocationProbe::ScopedObserver observer{DecodePause::Observe, &pause};
+            jobs.Shutdown(ShutdownPolicy::Drain);
+        });
+        const bool entered = pause.entered.try_acquire_for(std::chrono::seconds{5});
+        job.Cancel();
+        const bool premature = retirement.IsRetired();
+        pause.resume.release();
+        worker.join();
+        REQUIRE(entered);
+        CHECK_FALSE(premature);
+        CHECK_FALSE(job.Retirement());
+        CHECK(retirement.IsRetired());
+        CHECK(provider->BeginRead(fixture.request).HasValue());
+    }
+
     TEST_CASE("Scheduled page output retains its only slot until owner delivery", "[vtx][provider][async-page]") {
         ProviderFixture fixture;
         const auto provider = fixture.Create();
         JobSystem jobs;
         auto job = provider->ReadAsync(jobs, fixture.request).Value();
         jobs.Shutdown(ShutdownPolicy::Drain);
+        const auto retirement = job.Retirement().value();
+        CHECK_FALSE(retirement.IsRetired());
         const auto snapshot = job.Snapshot();
         REQUIRE(snapshot);
         CHECK(snapshot->state == JobState::Succeeded);
@@ -113,6 +163,7 @@ namespace Horo::VirtualTexture {
         auto result = job.Poll(*provider, fixture.request);
         REQUIRE(result.HasValue());
         REQUIRE(result.Value());
+        CHECK(retirement.IsRetired());
         CHECK(provider->Matches(fixture.request, *result.Value()));
         CHECK(result.Value()->bytes.front() == std::byte{127});
         CHECK_FALSE(job.Snapshot());

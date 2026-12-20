@@ -43,6 +43,7 @@ target_link_libraries(HoroVirtualTextureDemandTests PRIVATE HoroEngine::VirtualT
 horo_register_catch_test(HoroVirtualTextureDemandTests LABELS "unit;assets;headless")
 
 add_executable(HoroVirtualTextureProviderTests
+        support/AllocationProbe.cpp
         unit/runtime/virtual_texture/PageProviderTests.cpp
         unit/runtime/virtual_texture/PageReadJobTests.cpp
         unit/runtime/virtual_texture/PageReplayTests.cpp

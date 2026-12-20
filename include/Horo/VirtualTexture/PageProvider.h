@@ -10,6 +10,7 @@
 #include "Horo/VirtualTexture/PageStore.h"
 #include "Horo/VirtualTexture/TextureReference.h"
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -157,6 +158,26 @@ namespace Horo::VirtualTexture {
 
     class PageProvider;
 
+    /**
+     * @brief Observes one CPU read without pinning its provider, worker or output.
+     * @details A successful delivery transfers the decoded bytes to the caller. The host must account
+     * for those bytes separately until disposal. This signal never releases a World Streaming lease.
+     */
+    class PageReadRetirement final {
+    public:
+        /** @brief True after the read reservation and all undelivered output have been destroyed. Never waits. */
+        [[nodiscard]] bool IsRetired() const noexcept {
+            return retired_ && retired_->load(std::memory_order_acquire);
+        }
+
+    private:
+        friend class PageReadJob;
+
+        explicit PageReadRetirement(std::shared_ptr<const std::atomic<bool>> retired) noexcept : retired_(std::move(retired)) {}
+
+        std::shared_ptr<const std::atomic<bool>> retired_;
+    };
+
     /** @brief Single-owner CPU job. Abandonment discards output without waiting for a worker. */
     class PageReadJob final {
     public:
@@ -167,6 +188,8 @@ namespace Horo::VirtualTexture {
         /** @brief Requests cancellation of unconsumed work without joining the worker. */
         ~PageReadJob();
 
+        /** @brief Capture before polling or cancellation. Empty on moved, consumed or cancelled handles. */
+        [[nodiscard]] std::optional<PageReadRetirement> Retirement() const noexcept;
         /** @brief Returns scheduler progress and terminal evidence, or no snapshot after consumption. */
         [[nodiscard]] std::optional<JobSnapshot> Snapshot() const;
         /** @brief Revokes delivery and requests cancellation without joining. Safe to repeat. */

@@ -171,6 +171,15 @@ namespace Horo::VirtualTexture {
     }
 
     struct PageReadJob::Operation final {
+        // First member is destroyed last, after output, job handle and provider slot.
+        struct RetirementSignal final {
+            std::shared_ptr<std::atomic<bool>> retired = std::make_shared<std::atomic<bool>>(false);
+
+            ~RetirementSignal() {
+                retired->store(true, std::memory_order_release);
+            }
+        } signal;
+
         PageReadHandle read;
         JobHandle job;
         std::optional<PageReadResult> output;
@@ -190,6 +199,13 @@ namespace Horo::VirtualTexture {
     /** @copydoc PageReadJob::~PageReadJob */
     PageReadJob::~PageReadJob() {
         Cancel();
+    }
+
+    /** @copydoc PageReadJob::Retirement */
+    std::optional<PageReadRetirement> PageReadJob::Retirement() const noexcept {
+        if (!operation_)
+            return std::nullopt;
+        return PageReadRetirement{operation_->signal.retired};
     }
 
     /** @copydoc PageReadJob::Snapshot */

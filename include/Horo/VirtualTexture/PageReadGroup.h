@@ -152,6 +152,11 @@ namespace Horo::VirtualTexture {
          */
         [[nodiscard]] Result<std::optional<DecodedPageDemand>> Poll(const PageProvider &active, const PageReadScope &current);
 
+        /** @brief Capture the CPU retirement signal before terminal polling or shutdown. Delivered demand remains host-owned. */
+        [[nodiscard]] std::optional<PageReadRetirement> Retirement() const noexcept {
+            return job_ ? job_->Retirement() : std::nullopt;
+        }
+
         /** @brief Captures owner state without polling the scheduler. Terminal evidence survives repeated shutdown. */
         [[nodiscard]] PageReadSnapshot Snapshot() const noexcept {
             return {scope_, phase_, registeredConsumers_ + static_cast<std::uint64_t>(phase_ != PageReadPhase::Reading),

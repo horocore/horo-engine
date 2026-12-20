@@ -230,6 +230,8 @@ namespace Horo::VirtualTexture {
     TEST_CASE("Demand cannot cross provider or host generations", "[vtx][demand]") {
         DemandFixture f;
         auto group = f.Begin();
+        const auto retirement = group->Retirement().value();
+        CHECK_FALSE(retirement.IsRetired());
         f.jobs.Shutdown(ShutdownPolicy::Drain);
         auto current = f.scope;
         auto active = f.provider;
@@ -266,12 +268,15 @@ namespace Horo::VirtualTexture {
         group->Shutdown();
         CHECK(group->Snapshot() == PageReadSnapshot{f.scope, PageReadPhase::Stale, 3, 2});
         CHECK(group->Poll(*f.provider, f.scope).HasError());
+        CHECK(retirement.IsRetired());
         CHECK(f.provider->BeginRead(f.scope.request).HasValue());
     }
 
     TEST_CASE("Final cancellation and retirement release group admission without waiting", "[vtx][demand]") {
         DemandFixture f;
         auto group = f.Begin();
+        const auto retirement = group->Retirement().value();
+        CHECK_FALSE(retirement.IsRetired());
         SECTION("cancel all demand") {
             REQUIRE(group->Join(*f.provider, f.scope, {2, f.second.Token()}).HasValue());
             f.first.RequestCancellation();
@@ -298,6 +303,7 @@ namespace Horo::VirtualTexture {
             CHECK(group->Poll(*f.provider, f.scope).HasError());
             CHECK(group->Snapshot() == terminal);
         }
+        CHECK(retirement.IsRetired());
         CHECK(f.provider->BeginRead(f.scope.request).HasValue());
     }
 

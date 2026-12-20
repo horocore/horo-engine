@@ -278,6 +278,12 @@ The required policy suspends immediately. Monitor consecutive overflows,
 readback failures and starvation. Reset history at a stream or policy change.
 These CPU decisions never wait on a renderer or retry readback.
 
+Capture `Retirement()` on the job or group before dropping the handle.
+Cancellation alone cannot return the CPU reservation. `IsRetired()` observes
+destruction of the reserved read and any undelivered output. Continue to
+charge delivered bytes separately until disposal. The signal never transfers
+a shared charge or releases a World Streaming lease.
+
 ### Provider replacement and publication
 
 For CPU replacement the host serializes access to one `PageProviderSlot`
