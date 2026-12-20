@@ -159,6 +159,8 @@ namespace Horo::Editor {
         using Return = Result<std::shared_ptr<const DocumentRecoveryRecord>>;
         if (cancellation.IsCancellationRequested())
             return Return::Failure(JobCancelled().ErrorValue());
+        if (!checkpoint.source || checkpoint.source->Data().assetId != checkpoint.record.asset)
+            return Return::Failure(MakeError(Prefab::PrefabErrors::IdentityInvalid));
         if (auto validated = checkpoint.source->ValidateLimits(checkpoint.limits); validated.HasError())
             return Return::Failure(validated.ErrorValue());
         auto encoded = checkpoint.source->SerializeCanonical();
@@ -168,6 +170,8 @@ namespace Horo::Editor {
             return Return::Failure(JobCancelled().ErrorValue());
         auto record = std::make_shared<DocumentRecoveryRecord>(checkpoint.record);
         const auto bytes = std::as_bytes(std::span(encoded.Value()));
+        if (ComputeSha256(bytes) != record->state)
+            return Return::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
         record->payload.assign(bytes.begin(), bytes.end());
         const auto published = checkpoint.acceptedRecovery ? recovery.ReplaceAccepted(*record, *checkpoint.acceptedRecovery, cancellation)
                                                            : recovery.WriteWithReceipt(*record, cancellation);

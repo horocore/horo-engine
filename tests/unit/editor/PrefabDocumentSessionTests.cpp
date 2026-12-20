@@ -583,6 +583,33 @@ namespace Horo::Editor {
         CHECK(fixture.document->Snapshot().externalConflict);
     }
 
+    TEST_CASE("Mismatched prefab checkpoints cannot replace the last durable recovery", "[editor][prefab][session][recovery]") {
+        Fixture fixture;
+        DocumentRecoveryService recovery(fixture.project.directory.path, fixture.project.mutations, fixture.project.files);
+        fixture.Rename("Durable");
+        const auto first = fixture.document->CaptureRecovery().Value().value();
+        const auto saved = WritePrefabRecovery(first, recovery, {});
+        REQUIRE(saved.HasValue());
+        fixture.Rename("Current");
+        const auto next = fixture.document->CaptureRecovery().Value().value();
+        auto mixed = next;
+        SECTION("missing draft") {
+            mixed.source.reset();
+        }
+        SECTION("foreign asset") {
+            mixed.record.asset = Assets::AssetId::FromBytes({99});
+        }
+        SECTION("previous draft paired with the newer revision") {
+            mixed.source = first.source;
+        }
+        REQUIRE(WritePrefabRecovery(mixed, recovery, {}).HasError());
+        const auto persisted = recovery.Inspect(first.record.asset, first.record.document);
+        REQUIRE(persisted.HasValue());
+        REQUIRE(persisted.Value());
+        CHECK(*persisted.Value() == *saved.Value());
+        CHECK(WritePrefabRecovery(next, recovery, {}).HasValue());
+    }
+
     TEST_CASE("Detached prefab recovery checkpoints retain the captured state while the owner continues editing",
               "[editor][prefab][session]") {
         Fixture fixture;
