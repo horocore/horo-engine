@@ -358,31 +358,39 @@ namespace Horo::Assets {
         return Result<std::vector<std::uint8_t>>::Success(std::move(result));
     }
 
-    AssetArchiveProvider::AssetArchiveProvider(std::vector<std::uint8_t> bytes, std::vector<Entry> entries,
-                                               std::vector<AssetChunkDefinition> chunks, std::vector<AssetArchiveMember> members,
-                                               AssetCookTargetId target)
-        : bytes_(std::move(bytes)), entries_(std::move(entries)), chunks_(std::move(chunks)), members_(std::move(members)),
-          target_(std::move(target)), archiveDigest_(Digest(bytes_)) {}
+    AssetArchiveProvider::AssetArchiveProvider(const std::span<const std::uint8_t> bytes, Inventory inventory, AssetCookTargetId target)
+        : entries_(std::move(inventory.entries)), chunks_(std::move(inventory.chunks)), members_(std::move(inventory.members)),
+          target_(std::move(target)), archiveDigest_(Digest(bytes)) {
+        // Each range was read once from the same bounded input. The disjoint sum cannot exceed bytes.size().
+        std::size_t retained{};
+        for (const auto &entry : entries_)
+            retained += entry.size;
+        bytes_.reserve(retained);
+        for (auto &entry : entries_) {
+            const auto payload = bytes.subspan(entry.offset, entry.size);
+            entry.offset = bytes_.size();
+            bytes_.insert(bytes_.end(), payload.begin(), payload.end());
+        }
+    }
 
     /** @copydoc AssetArchiveProvider::Open */
     Result<AssetArchiveProvider> AssetArchiveProvider::Open(const std::span<const std::uint8_t> bytes,
                                                             const AssetCookTargetId &expectedTarget, const AssetArchiveLimits &limits) {
-        auto opened = OpenParsed(bytes, expectedTarget, limits);
+        auto opened = ReadInventory(bytes, expectedTarget, limits);
         if (opened.HasError())
-            return opened;
-        auto provider = std::move(opened).Value();
-        return Result<AssetArchiveProvider>::Success(std::move(provider));
+            return Result<AssetArchiveProvider>::Failure(std::move(opened).ErrorValue());
+        return Result<AssetArchiveProvider>::Success(AssetArchiveProvider{bytes, std::move(opened).Value(), expectedTarget});
     }
 
-    /** @copydoc AssetArchiveProvider::OpenParsed */
-    Result<AssetArchiveProvider> AssetArchiveProvider::OpenParsed(const std::span<const std::uint8_t> bytes,
-                                                                  const AssetCookTargetId &expectedTarget,
-                                                                  const AssetArchiveLimits &limits) {
+    /** @copydoc AssetArchiveProvider::ReadInventory */
+    Result<AssetArchiveProvider::Inventory> AssetArchiveProvider::ReadInventory(const std::span<const std::uint8_t> bytes,
+                                                                                const AssetCookTargetId &expectedTarget,
+                                                                                const AssetArchiveLimits &limits) {
         if (!ValidLimits(limits) || !expectedTarget.IsValid() || bytes.size() > limits.maximumArchiveBytes ||
             bytes.size() < Magic.size() + 4U + 32U)
-            return Result<AssetArchiveProvider>::Failure(MakeError(InvalidArchive));
+            return Result<Inventory>::Failure(MakeError(InvalidArchive));
         if (!HasValidTrailer(bytes))
-            return Result<AssetArchiveProvider>::Failure(MakeError(InvalidArchive));
+            return Result<Inventory>::Failure(MakeError(InvalidArchive));
         Reader reader(bytes.first(bytes.size() - 32U));
         std::span<const std::uint8_t> magic;
         std::uint32_t version{};
@@ -391,23 +399,23 @@ namespace Horo::Assets {
         std::uint32_t chunkCount{};
         if (!reader.Bytes(Magic.size(), magic) || !std::ranges::equal(magic, Magic) || !reader.U32(version) || !reader.U32(featureFlags) ||
             !reader.Text(targetText) || !reader.U32(chunkCount))
-            return Result<AssetArchiveProvider>::Failure(MakeError(InvalidArchive));
+            return Result<Inventory>::Failure(MakeError(InvalidArchive));
         if (version != FormatVersion || featureFlags != 0U)
-            return Result<AssetArchiveProvider>::Failure(MakeError(UnsupportedArchive));
+            return Result<Inventory>::Failure(MakeError(UnsupportedArchive));
         if (targetText != expectedTarget.Value())
-            return Result<AssetArchiveProvider>::Failure(MakeError(TargetMismatch));
+            return Result<Inventory>::Failure(MakeError(TargetMismatch));
         if (chunkCount == 0U || chunkCount > limits.maximumChunks)
-            return Result<AssetArchiveProvider>::Failure(MakeError(ArchiveTooLarge));
+            return Result<Inventory>::Failure(MakeError(ArchiveTooLarge));
 
         auto parsed = ReadArchiveChunks(reader, chunkCount, expectedTarget, limits);
         if (parsed.HasError())
-            return Result<AssetArchiveProvider>::Failure(parsed.ErrorValue());
+            return Result<Inventory>::Failure(parsed.ErrorValue());
         if (!reader.Done())
-            return Result<AssetArchiveProvider>::Failure(MakeError(InvalidArchive));
+            return Result<Inventory>::Failure(MakeError(InvalidArchive));
         auto plan =
             AssetChunkPlan::Create(parsed.Value().chunks, {.maximumChunks = limits.maximumChunks, .maximumAssets = limits.maximumAssets});
         if (plan.HasError())
-            return Result<AssetArchiveProvider>::Failure(MakeError(InvalidArchive));
+            return Result<Inventory>::Failure(MakeError(InvalidArchive));
         auto contents = std::move(parsed).Value();
         std::vector<Entry> entries;
         entries.reserve(contents.assets.size());
@@ -418,10 +426,9 @@ namespace Horo::Assets {
             entries.emplace_back(asset.id, asset.offset, asset.size);
             members.emplace_back(asset.id, std::move(asset.type));
         }
-        return Result<AssetArchiveProvider>::Success(
-            AssetArchiveProvider{std::vector<std::uint8_t>(bytes.begin(), bytes.end()), std::move(entries),
-                                 std::vector<AssetChunkDefinition>{plan.Value().Chunks().begin(), plan.Value().Chunks().end()},
-                                 std::move(members), expectedTarget});
+        return Result<Inventory>::Success(
+            Inventory{std::move(entries), std::vector<AssetChunkDefinition>{plan.Value().Chunks().begin(), plan.Value().Chunks().end()},
+                      std::move(members)});
     }
 
     /** @copydoc AssetArchiveProvider::OpenSelected */
@@ -430,12 +437,12 @@ namespace Horo::Assets {
                                                                     const AssetChunkPlan &expectedPlan,
                                                                     const std::span<const AssetChunkId> selected,
                                                                     const Sha256Digest &baseManifest, const AssetArchiveLimits &limits) {
-        auto opened = OpenParsed(bytes, expectedTarget, limits);
+        auto opened = ReadInventory(bytes, expectedTarget, limits);
         if (opened.HasError())
-            return opened;
-        auto provider = std::move(opened).Value();
+            return Result<AssetArchiveProvider>::Failure(std::move(opened).ErrorValue());
+        auto inventory = std::move(opened).Value();
         const auto authenticated = expectedPlan.Chunks();
-        if (provider.chunks_.size() != authenticated.size() || !std::ranges::equal(provider.chunks_, authenticated, SameChunk))
+        if (inventory.chunks.size() != authenticated.size() || !std::ranges::equal(inventory.chunks, authenticated, SameChunk))
             return Result<AssetArchiveProvider>::Failure(MakeError(InvalidArchive));
         auto order = ResolveAssetChunkMountOrder(expectedPlan, selected, baseManifest);
         if (order.HasError())
@@ -451,17 +458,17 @@ namespace Horo::Assets {
                 return Result<AssetArchiveProvider>::Failure(MakeError(InvalidArchive));
             visible.insert(visible.end(), chunk->assets.begin(), chunk->assets.end());
             const auto index = static_cast<std::size_t>(chunk - authenticated.begin());
-            mounted.push_back(std::move(provider.chunks_[index]));
+            mounted.push_back(std::move(inventory.chunks[index]));
         }
-        provider.chunks_ = std::move(mounted);
+        inventory.chunks = std::move(mounted);
         std::ranges::sort(visible);
-        std::erase_if(provider.entries_, [&visible](const Entry &entry) {
+        std::erase_if(inventory.entries, [&visible](const Entry &entry) {
             return !std::ranges::binary_search(visible, entry.id);
         });
-        std::erase_if(provider.members_, [&visible](const AssetArchiveMember &member) {
+        std::erase_if(inventory.members, [&visible](const AssetArchiveMember &member) {
             return !std::ranges::binary_search(visible, member.id);
         });
-        return Result<AssetArchiveProvider>::Success(std::move(provider));
+        return Result<AssetArchiveProvider>::Success(AssetArchiveProvider{bytes, std::move(inventory), expectedTarget});
     }
 
     /** @copydoc AssetArchiveProvider::StoredByteLength */

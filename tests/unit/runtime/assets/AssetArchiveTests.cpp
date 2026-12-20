@@ -177,6 +177,17 @@ TEST_CASE("Mounted chunk evidence preserves dependency order across optional rem
     CHECK(reduced.Value().MountedChunks()[1].id == common);
     CHECK_FALSE(reduced.Value().Exists(extra, {}).Value());
     CHECK(installed.Value().Load(extra, {}).Value() == inputs.back().bytes);
+    const auto visible = inputs[0].bytes.size() + inputs[1].bytes.size();
+    CHECK(reduced.Value().RetainedEnvelopeBytes() == visible);
+    CHECK(installed.Value().RetainedEnvelopeBytes() == visible + inputs[2].bytes.size());
+    CHECK(reduced.Value().ArchiveDigest() == installed.Value().ArchiveDigest());
+    CHECK(reduced.Value().Load(core, {}).Value() == inputs[0].bytes);
+    CHECK(reduced.Value().Load(shared, {}).Value() == inputs[1].bytes);
+    const auto restored = AssetArchiveProvider::OpenSelected(encoded, target, plan, selection, base);
+    REQUIRE(restored.HasValue());
+    CHECK(restored.Value().RetainedEnvelopeBytes() == installed.Value().RetainedEnvelopeBytes());
+    CHECK(restored.Value().Load(extra, {}).Value() == inputs.back().bytes);
+    CHECK(reduced.Value().Load(extra, {}).HasError());
 }
 
 TEST_CASE("Selected release archive rejects drift and incompatible DLC", "[assets][release][archive]") {

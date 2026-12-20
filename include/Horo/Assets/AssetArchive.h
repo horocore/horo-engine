@@ -94,6 +94,11 @@ namespace Horo::Assets {
             std::span<const std::uint8_t> bytes, const AssetCookTargetId &expectedTarget, const AssetChunkPlan &expectedPlan,
             std::span<const AssetChunkId> selected, const Sha256Digest &baseManifest, const AssetArchiveLimits &limits = {});
 
+        /** @brief Exact envelope storage retained by this mount, excluding archive framing and unmounted assets. */
+        [[nodiscard]] std::size_t RetainedEnvelopeBytes() const noexcept {
+            return bytes_.size();
+        }
+
         /** @brief Returns a visible cooked envelope's exact stored size without copying it.
          * @param id Stable asset identity.
          * @return Verified byte length, or empty when the asset is not mounted.
@@ -130,12 +135,17 @@ namespace Horo::Assets {
             std::size_t size{};
         };
 
-        AssetArchiveProvider(std::vector<std::uint8_t> bytes, std::vector<Entry> entries, std::vector<AssetChunkDefinition> chunks,
-                             std::vector<AssetArchiveMember> members, AssetCookTargetId target);
-        /** @brief Parses the complete archive and retains its internal graph for selected admission. */
-        [[nodiscard]] static Result<AssetArchiveProvider> OpenParsed(std::span<const std::uint8_t> bytes,
-                                                                     const AssetCookTargetId &expectedTarget,
-                                                                     const AssetArchiveLimits &limits);
+        /** @brief Offsets refer to verified input until the provider takes ownership of visible envelopes. */
+        struct Inventory final {
+            std::vector<Entry> entries;
+            std::vector<AssetChunkDefinition> chunks;
+            std::vector<AssetArchiveMember> members;
+        };
+
+        AssetArchiveProvider(std::span<const std::uint8_t> bytes, Inventory inventory, AssetCookTargetId target);
+        /** @brief Verifies the complete archive before any filtering or persistent payload allocation. */
+        [[nodiscard]] static Result<Inventory> ReadInventory(std::span<const std::uint8_t> bytes, const AssetCookTargetId &expectedTarget,
+                                                             const AssetArchiveLimits &limits);
 
         std::vector<std::uint8_t> bytes_;
         std::vector<Entry> entries_;
