@@ -149,6 +149,34 @@ namespace Horo::Network {
         SECTION("each candidate separately supports the RPC but the pair has no shared delivery") {
             CHECK(compare() == NetworkSchemaDifference{NetworkSchemaMismatch::Provider, 2, 0});
         }
+        SECTION("revalidation distinguishes lost delivery support from changed manifest bytes") {
+            enable(server, unordered);
+            const auto a = schema.Manifest(left).Value();
+            const auto b = schema.Manifest(right).Value();
+            const auto revalidate = [&] {
+                return CompareNetworkSchemaManifests(schema, wire.Candidate(client), a, schema, wire.Candidate(server), b);
+            };
+            REQUIRE(revalidate().Value().kind == NetworkSchemaMismatch::None);
+            const auto loseDelivery = [&](Fixture &fixture) {
+                auto &delivery = fixture.host.providers[0].capabilities.delivery;
+                delivery[unordered] = delivery[sequenced] = TransportSupport::Unavailable;
+                REQUIRE(fixture.Assess().Admitted());
+                RequireError(schema.Manifest(wire.Candidate(fixture)), NetworkErrors::TransportDeliveryUnsupported);
+                RequireError(revalidate(), NetworkErrors::TransportDeliveryUnsupported);
+            };
+            SECTION("client installation") {
+                loseDelivery(client);
+            }
+            SECTION("server installation") {
+                loseDelivery(server);
+            }
+            SECTION("changed manifest bytes") {
+                RequireError(CompareNetworkSchemaManifests(schema, left, a + " ", schema, right, b),
+                             NetworkErrors::NetworkTargetManifestInvalid);
+                RequireError(CompareNetworkSchemaManifests(schema, left, a, schema, right, b + " "),
+                             NetworkErrors::NetworkTargetManifestInvalid);
+            }
+        }
         SECTION("both support unordered delivery") {
             enable(server, unordered);
             CHECK(compare().kind == NetworkSchemaMismatch::None);

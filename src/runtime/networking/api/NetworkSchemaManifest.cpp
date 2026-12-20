@@ -158,6 +158,17 @@ namespace Horo::Network {
             return {};
         }
 
+        /** @brief Distinguish unavailable RPC delivery from stale or invalid candidate evidence. */
+        Result<void> RevalidateManifest(const NetworkWireSchema &schema, const NetworkSchemaCandidate &candidate,
+                                        std::string_view manifest) {
+            const auto expected = schema.Manifest(candidate);
+            if (expected.HasError())
+                return Result<void>::Failure(expected.ErrorValue());
+            if (expected.Value() != manifest)
+                return Invalid<void>();
+            return Result<void>::Success();
+        }
+
         /** @brief Pin role constraints and authored requirements independently from the packaged capabilities. */
         Sha256Digest RequirementsDigest(const NetworkSchemaCandidate &input) {
             const auto &policy = input.project.Transport();
@@ -292,12 +303,10 @@ namespace Horo::Network {
                                                                   const NetworkSchemaCandidate &serverTarget,
                                                                   std::string_view serverManifest) {
         using Outcome = Result<NetworkSchemaDifference>;
-        const auto a = client.Manifest(clientTarget);
-        if (a.HasError() || a.Value() != clientManifest)
-            return Invalid<NetworkSchemaDifference>();
-        const auto b = server.Manifest(serverTarget);
-        if (b.HasError() || b.Value() != serverManifest)
-            return Invalid<NetworkSchemaDifference>();
+        if (const auto a = RevalidateManifest(client, clientTarget, clientManifest); a.HasError())
+            return Outcome::Failure(a.ErrorValue());
+        if (const auto b = RevalidateManifest(server, serverTarget, serverManifest); b.HasError())
+            return Outcome::Failure(b.ErrorValue());
         using enum NetworkProjectRole;
         const auto &left = clientTarget.selection;
         const auto &right = serverTarget.selection;
