@@ -870,6 +870,24 @@ namespace Horo::VirtualTexture {
             REQUIRE(rejected.HasError());
             CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Unsupported.code.Value());
         }
+        SECTION("opening identity and current sampling take precedence over detached metadata") {
+            auto changed = descriptor;
+            ++changed.pageBytes;
+            auto current = slot;
+            current.address = AddressMode::Repeat;
+            const auto unsupported = provider->ValidateDescriptor(changed, current, current.required);
+            REQUIRE(unsupported.HasError());
+            CHECK(unsupported.ErrorValue().code.Value() == ImportErrors::Unsupported.code.Value());
+
+            const auto replacement = fixture.Create();
+            const auto stale = replacement->ValidateDescriptor(changed, current, current.required);
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+            replacement->Shutdown();
+            const auto closed = replacement->ValidateDescriptor(changed, current, current.required);
+            REQUIRE(closed.HasError());
+            CHECK(closed.ErrorValue().code.Value() == PageReadErrors::Closed.code.Value());
+        }
         SECTION("identical bytes were reopened") {
             const auto replacement = fixture.Create();
             const auto rejected = replacement->ValidateDescriptor(descriptor, slot, slot.required);

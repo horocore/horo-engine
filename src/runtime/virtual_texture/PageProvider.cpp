@@ -73,6 +73,13 @@ namespace Horo::VirtualTexture {
         std::atomic<std::uint64_t> busyRejections{};
         std::atomic<bool> closed{};
 
+        /** @brief Compare detached sampling and storage fields against this opening after checking ownership and slot compatibility. */
+        bool MatchesDescriptorMetadata(const TextureDescriptor &descriptor, TextureTier admitted) const {
+            return descriptor.tier == admitted && descriptor.image == generation->image &&
+                   descriptor.codec == generation->encoding.Codec() && descriptor.pageBytes == generation->encoding.PageBytes() &&
+                   descriptor.limits == limits;
+        }
+
         /** @brief Validates a request without charging a slot. The caller pins state while using the returned range. */
         static Result<const PageRange *> Lookup(const std::shared_ptr<State> &state, const PageReadRequest &request,
                                                 const CancellationToken &cancellation = {}) {
@@ -414,8 +421,7 @@ namespace Horo::VirtualTexture {
                 return Result<void>::Failure(MakeError(ImportErrors::Stale, "Prepare the binding with the active provider."));
             if (auto match = Detail::MatchTextureReference(reference, generation.image, admitted); match.HasError())
                 return match;
-            if (descriptor.tier != admitted || descriptor.image != generation.image || descriptor.codec != generation.encoding.Codec() ||
-                descriptor.pageBytes != generation.encoding.PageBytes() || descriptor.limits != state->limits)
+            if (!state->MatchesDescriptorMetadata(descriptor, admitted))
                 return Result<void>::Failure(MakeError(ImportErrors::Stale, "Refresh the descriptor for the current tier and limits."));
             if (state->closed.load())
                 return Result<void>::Failure(MakeError(PageReadErrors::Closed));
