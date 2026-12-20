@@ -47,6 +47,7 @@ namespace Horo::UiTemplates {
         /** @brief Checks unique property identities only after the complete registered element-type set is admitted. */
         Result<void> ValidateSchemaProperties(const UiTemplateSchemaSnapshot &schemas, const std::set<Assets::AssetTypeId> &types) {
             std::set<std::pair<Assets::AssetTypeId, Runtime::Ui::UiStylePropertyId>> properties;
+            std::set<std::pair<std::string_view, std::string_view>> documentKeys;
             for (const auto &property : schemas.properties) {
                 if (!types.contains(property.elementType) || !property.property.IsValid())
                     return Invalid("Template property schema identities are invalid or duplicated.");
@@ -54,6 +55,8 @@ namespace Horo::UiTemplates {
                     return Invalid("Template property schema identities are invalid or duplicated.");
                 if (const auto shape = ValidateSchemaShape(property); shape.HasError())
                     return shape;
+                if (!property.documentKey.empty() && !documentKeys.emplace(property.elementType.Value(), property.documentKey).second)
+                    return Invalid("Template properties on one element kind cannot share a document key.");
             }
             return Result<void>::Success();
         }

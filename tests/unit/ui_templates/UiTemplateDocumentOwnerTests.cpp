@@ -44,6 +44,25 @@ namespace Horo::UiTemplates {
         CHECK(catalog.Value().ValidateProperty(Kind(), property, UiTemplateValue{rejected}).HasError());
     }
 
+    TEST_CASE("Template property codec keys are unique within each registered element kind", "[runtime_ui][template][catalog]") {
+        const auto other = Assets::AssetTypeId::Parse("ui.label").Value();
+        const auto first = Identity<UiStylePropertyId>(1);
+        const auto second = Identity<UiStylePropertyId>(2);
+        UiTemplateSchemaSnapshot schemas{{Kind(), other},
+                                         {{Kind(), first, UiTemplateValueKind::Text, "text", {}},
+                                          {other, second, UiTemplateValueKind::Text, "text", {}},
+                                          {Kind(), Identity<UiStylePropertyId>(3), UiTemplateValueKind::Binding, "", {}},
+                                          {Kind(), Identity<UiStylePropertyId>(4), UiTemplateValueKind::Binding, "", {}}},
+                                         {}};
+        REQUIRE(UiTemplateCatalog::Create({Source(1)}, schemas, {}).HasValue());
+        schemas.properties[1].elementType = Kind();
+        const auto rejected = UiTemplateCatalog::Create({Source(1)}, schemas, {});
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == UiErrors::TemplateGraphInvalid.code.Value());
+        schemas.properties[1].documentKey = "caption";
+        CHECK(UiTemplateCatalog::Create({Source(1)}, schemas, {}).HasValue());
+    }
+
     TEST_CASE("Template catalog pins a single binding schema per provider type regardless of contribution order",
               "[runtime_ui][template][headless]") {
         const auto provider = Provider();
