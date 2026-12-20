@@ -4,11 +4,47 @@
 #include "PageProviderFixture.h"
 
 #include <barrier>
+#include <catch2/generators/catch_generators.hpp>
 #include <latch>
 #include <thread>
 
 namespace Horo::VirtualTexture {
     using Tests::ProviderFixture;
+
+    TEST_CASE("Page admission keeps its cancellation source when a host rebinds its token", "[vtx][provider][rebind]") {
+        struct Publication final : Assets::IAssetProvider {
+            Assets::MemoryAssetProvider source;
+            mutable CancellationSource stop;
+            mutable CancellationToken caller{stop.Token()};
+            mutable std::size_t reads{};
+
+            Result<bool> Exists(Assets::AssetId id, const CancellationToken &token) const override {
+                return source.Exists(id, token);
+            }
+
+            Result<std::vector<std::uint8_t>> Load(Assets::AssetId id, const CancellationToken &token) const override {
+                auto bytes = source.Load(id, token);
+                if (++reads == 1) {
+                    stop.RequestCancellation();
+                    caller = {};
+                }
+                return bytes;
+            }
+        } publication;
+
+        ProviderFixture fixture;
+        fixture.Publish(publication.source);
+        const bool cold = GENERATE(false, true);
+        const auto admit = [&] {
+            return cold ? PageProvider::Open(publication, fixture.Selection(), fixture.limits, publication.caller)
+                        : PageProvider::Create(publication, fixture.generation, fixture.limits, publication.caller);
+        };
+        const auto cancelled = admit();
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+        CHECK(publication.reads == 1);
+        CHECK(admit().HasValue());
+    }
 
     namespace {
         /** @brief Keeps a single CPU worker busy until the fixture leaves scope, including on assertion failure. */

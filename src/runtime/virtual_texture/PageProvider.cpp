@@ -239,7 +239,8 @@ namespace Horo::VirtualTexture {
     /** @copydoc PageProvider::Create */
     Result<std::shared_ptr<PageProvider>> PageProvider::Create(const Assets::IAssetProvider &published, PageGenerationLease generation,
                                                                const PageProviderLimits limits, const CancellationToken &cancellation) {
-        return Admit(std::move(generation), limits, cancellation, &published);
+        const auto stop = cancellation;  // Host callbacks may rebind the caller's token.
+        return Admit(std::move(generation), limits, stop, &published);
     }
 
     /** @copydoc PageProvider::Admit */

@@ -52,7 +52,7 @@ namespace Horo::VirtualTexture {
             const Assets::IAssetProvider &provider;
             // A provider callback can change the host selection while the verified root is in flight.
             const PageOpenRequest request;
-            const CancellationToken &stop;
+            const CancellationToken stop;
             std::size_t remaining;
 
             Result<Loaded> Load(const Assets::AssetId id, const Sha256Digest digest) {
@@ -300,7 +300,7 @@ namespace Horo::VirtualTexture {
             auto generation = Restore(publication, limits);
             if (generation.HasError())
                 return OpenResult::Failure(generation.ErrorValue());
-            return Admit(std::move(generation).Value(), limits, cancellation, nullptr);
+            return Admit(std::move(generation).Value(), limits, publication.stop, nullptr);
         } catch (const std::bad_alloc &) {
             return OpenResult::Failure(MakeError(ImportErrors::Capacity));
         } catch (const std::length_error &) {
