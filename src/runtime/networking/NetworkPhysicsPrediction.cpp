@@ -211,24 +211,30 @@ namespace Horo::Network {
         return Result<void>::Success();
     }
 
-    /** @brief Authenticate ownership and the receipt before spending decode work on an immutable owner snapshot. */
-    Snapshot NetworkPhysicsPrediction::Decode(const NetworkPhysicsScope &current, Physics::PhysicsWorld &world,
-                                              const NetworkPhysicsCorrection &correction, const CancellationToken &cancellation,
-                                              std::optional<std::uint64_t> frame) {
+    /** @copydoc NetworkPhysicsPrediction::ValidateCorrection */
+    Result<void> NetworkPhysicsPrediction::ValidateCorrection(const NetworkPhysicsScope &current, Physics::PhysicsWorld &world,
+                                                              const NetworkPhysicsCorrection &correction,
+                                                              const CancellationToken &cancellation, std::optional<std::uint64_t> frame) {
         const auto position = AdmitCorrection(current, world, correction, frame);
         if (position.HasError())
-            return Snapshot::Failure(position.ErrorValue());
+            return Result<void>::Failure(position.ErrorValue());
         const auto tick = correction.receipt.throughTick;
         if (auto validated = ValidateAnchor(world, tick, position.Value().produced); validated.HasError())
-            return Snapshot::Failure(std::move(validated).ErrorValue());
+            return validated;
         if (cancellation.IsCancellationRequested())
-            return Snapshot::Failure(MakeError(NetworkErrors::ReplicationWorldCancelled));
+            return Result<void>::Failure(MakeError(NetworkErrors::ReplicationWorldCancelled));
         // Current-only restores cannot consume a pending suffix. Reject before charging hash or decode work.
         if (!frame && (tick != latest_ || latest_ <= superseded_))
-            return Snapshot::Failure(MakeError(NetworkErrors::MessageDeliveryOutOfOrder));
+            return Result<void>::Failure(MakeError(NetworkErrors::MessageDeliveryOutOfOrder));
         if (correction.canonical.empty() || correction.canonical.size() > limits_.bytes ||
             ComputeSha256(correction.canonical) != correction.hash)
-            return Snapshot::Failure(MakeError(NetworkErrors::MessageEnvelopeInvalid));
+            return Result<void>::Failure(MakeError(NetworkErrors::MessageEnvelopeInvalid));
+        return Result<void>::Success();
+    }
+
+    /** @copydoc NetworkPhysicsPrediction::Decode */
+    Snapshot NetworkPhysicsPrediction::Decode(Physics::PhysicsWorld &world, const NetworkPhysicsCorrection &correction) const {
+        const auto tick = correction.receipt.throughTick;
         auto decoded = world.DecodeStateSnapshot(correction.canonical);
         if (decoded.HasError())
             return decoded;
@@ -242,7 +248,9 @@ namespace Horo::Network {
     Evidence NetworkPhysicsPrediction::RestoreCurrent(const NetworkPhysicsScope &current, Physics::PhysicsWorld &world,
                                                       const NetworkPhysicsCorrection &correction, const CancellationToken &cancellation,
                                                       const NetworkPhysicsDiagnosticTarget *diagnostics) {
-        auto decoded = Decode(current, world, correction, cancellation);
+        if (auto validated = ValidateCorrection(current, world, correction, cancellation); validated.HasError())
+            return Evidence::Failure(std::move(validated).ErrorValue());
+        auto decoded = Decode(world, correction);
         if (decoded.HasError())
             return Evidence::Failure(decoded.ErrorValue());
         const auto evidence = slots_[latest_ % limits_.checkpoints].evidence;
@@ -253,6 +261,27 @@ namespace Horo::Network {
         corrected_ = latest_;
         Clear();
         return Evidence::Success(evidence);
+    }
+
+    /** @copydoc NetworkPhysicsPrediction::PrepareReplayFrames */
+    std::optional<NetworkPhysicsRecovery> NetworkPhysicsPrediction::PrepareReplayFrames(Input::SimulationTick first,
+                                                                                        std::span<Physics::PhysicsResimulationFrame> frames,
+                                                                                        std::size_t &commands) const noexcept {
+        const auto steps = latest_ - first;
+        if (steps > frames.size())
+            return NetworkPhysicsRecovery::TickLimit;
+        commands = 0;
+        for (std::size_t i{}; i < steps; ++i) {
+            const auto tick = first + i + 1;
+            const auto &slot = slots_[tick % limits_.checkpoints];
+            if (slot.evidence.tick != tick || !slot.snapshot.IsValid())
+                return NetworkPhysicsRecovery::HistoryExpired;
+            if (slot.commands > limits_.replay->totalCommands - commands)
+                return NetworkPhysicsRecovery::CommandLimit;
+            frames[i] = {tick, Commands(tick).first(slot.commands)};
+            commands += slot.commands;
+        }
+        return std::nullopt;
     }
 
     /** @copydoc NetworkPhysicsPrediction::Reconcile */
@@ -266,29 +295,21 @@ namespace Horo::Network {
             Shutdown();
             return Replay::Success({reason, first, latest_, 0});
         };
-        auto decoded = Decode(current, world, correction, cancellation, frame);
-        if (decoded.HasError()) {
-            if (decoded.ErrorValue().code.Value() == NetworkErrors::MessageDeliveryExpired.code.Value())
+        auto validated = ValidateCorrection(current, world, correction, cancellation, frame);
+        if (validated.HasError()) {
+            if (validated.ErrorValue().code.Value() == NetworkErrors::MessageDeliveryExpired.code.Value())
                 return recover(NetworkPhysicsRecovery::HistoryExpired);
-            return Replay::Failure(decoded.ErrorValue());
+            return Replay::Failure(validated.ErrorValue());
         }
         const auto &policy = *limits_.replay;
-        const auto steps = latest_ - first;
-        if (steps > policy.ticks)
-            return recover(NetworkPhysicsRecovery::TickLimit);
         std::array<Physics::PhysicsResimulationFrame, Physics::PhysicsResimulationRequest::MaximumTicks> frames{};
         std::size_t count{};
-        for (std::size_t i{}; i < steps; ++i) {
-            const auto tick = first + i + 1;
-            const auto &slot = slots_[tick % limits_.checkpoints];
-            if (slot.evidence.tick != tick || !slot.snapshot.IsValid())
-                return recover(NetworkPhysicsRecovery::HistoryExpired);
-            if (slot.commands > policy.totalCommands - count)
-                return recover(NetworkPhysicsRecovery::CommandLimit);
-            frames[i] = {tick, Commands(tick).first(slot.commands)};
-            count += slot.commands;
-        }
-
+        if (const auto reason = PrepareReplayFrames(first, std::span{frames}.first(policy.ticks), count))
+            return recover(*reason);
+        auto decoded = Decode(world, correction);
+        if (decoded.HasError())
+            return Replay::Failure(decoded.ErrorValue());
+        const auto steps = latest_ - first;
         const Physics::PhysicsResimulationRequest request{current.sceneGeneration, policy.fixedDelta, policy.ticks,
                                                           std::span{frames}.first(steps)};
         auto staged = steps ? world.PrepareStateResimulation(std::move(decoded).Value(), request, cancellation)

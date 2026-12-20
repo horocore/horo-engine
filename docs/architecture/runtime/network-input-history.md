@@ -168,7 +168,12 @@ the checkpoint count and an aggregate command allowance. The host supplies a
 positive increasing frame ordinal to `Reconcile`. One admitted attempt consumes
 that frame, including a cancelled attempt. A duplicate of an already
 published correction leaves the frame available for a newer receipt.
-No wall clock advances the ledger.
+No wall clock advances the ledger. The adapter checks the receipt, live
+checkpoint, cancellation and payload hash before planning replay. It checks
+the entire suffix against the tick and command limits before acquiring a
+decoder slot. A full snapshot pool cannot mask a terminal budget decision.
+Only a replay that fits proceeds to decoding and compatibility checks.
+
 A receipt through N replays the saved commands from N+1 through the latest
 captured M in a private owner candidate. The owner uses its ordinary fixed
 steps. One successful publication exposes only M. A subsequent receipt can

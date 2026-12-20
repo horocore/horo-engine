@@ -279,6 +279,48 @@ namespace Horo::Network {
         CHECK(link.history->Inspect(link.scope, 8).HasError());
     }
 
+    TEST_CASE("Replay budget recovery needs no free decoder slot", "[network][prediction]") {
+        auto limits = ReplayLimits();
+        limits.replay->totalCommands = 1;
+        auto reason = NetworkPhysicsRecovery::CommandLimit;
+        SECTION("tick limit") {
+            limits.replay->ticks = 1;
+            reason = NetworkPhysicsRecovery::TickLimit;
+        }
+        SECTION("aggregate command limit") {}
+        PredictionWorld link(limits);
+        auto &world = *link.fixture.world;
+        link.Predict(6);
+        const auto first = link.Bytes();
+        PredictMovement(link, 7);
+        PredictMovement(link, 8);
+        const auto before = world.PublishedTick();
+        const auto expected = link.Bytes();
+        const auto scratch = link.fixture.Capture();
+        REQUIRE(world.CaptureState().HasError());
+
+        const NetworkPhysicsCorrection correction{link.scope, link.Missing(6), ComputeSha256(first), first};
+        auto invalid = correction;
+        invalid.hash = {};
+        RequireError(link.history->Reconcile(link.scope, world, 1, invalid), NetworkErrors::MessageEnvelopeInvalid);
+        RequireError(link.history->Reconcile(link.scope, world, 1, correction), NetworkErrors::TransportBudgetCapacityExceeded);
+        CancellationSource stop;
+        stop.RequestCancellation();
+        RequireError(link.history->Reconcile(link.scope, world, 2, correction, stop.Token()), NetworkErrors::ReplicationWorldCancelled);
+        REQUIRE(link.history->Inspect(link.scope, 8).HasValue());
+
+        const auto result = link.history->Reconcile(link.scope, world, 3, correction);
+        REQUIRE(result.HasValue());
+        CHECK(result.Value().outcome == reason);
+        CHECK(result.Value().authoritative == 6);
+        CHECK(result.Value().target == 8);
+        CHECK(result.Value().commands == 0);
+        CHECK(Physics::StateTest::SamePublication(before, world.PublishedTick()));
+        CHECK(link.history->Inspect(link.scope, 8).HasError());
+        REQUIRE(scratch.IsValid());
+        CHECK(link.Bytes() == expected);
+    }
+
     TEST_CASE("Replay admission bounds command storage and rejects a different fixed quantum", "[network][prediction]") {
         auto limits = ReplayLimits();
         limits.replay->fixedDelta = Duration::FromNanoseconds(16'666'668);
