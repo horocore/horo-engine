@@ -36,6 +36,21 @@ namespace Horo::Application {
                 return verified;
             return request.assets.validateHostInputs ? request.assets.validateHostInputs() : Result<void>::Success();
         }
+
+        /** @brief Pin bounded cook inputs before the first progress callback can change the caller's request. */
+        Result<PrefabSceneCookRequest> CaptureCookRequest(const PrefabSceneCookRequest &request, bool hasCatalog,
+                                                          const CancellationToken &cancellation) {
+            if (cancellation.IsCancellationRequested())
+                return Result<PrefabSceneCookRequest>::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
+            if (!request.assets.target.IsValid())
+                return Result<PrefabSceneCookRequest>::Failure(MakeError(AssetCookTargetErrors::Invalid));
+            if (!hasCatalog || !request.assets.publicationFiles || !request.assets.newPublicationOperationId ||
+                request.runtimePrefabRoots.size() > request.assets.limits.maximumAssets)
+                return Result<PrefabSceneCookRequest>::Failure(MakeError(PrefabSceneCookErrors::Invalid));
+            if (const auto limits = Prefab::PrefabLimitProfile::Create(request.prefabPolicy); limits.HasError())
+                return Result<PrefabSceneCookRequest>::Failure(limits.ErrorValue());
+            return Result<PrefabSceneCookRequest>::Success(request);
+        }
     }  // namespace
 
     /** @brief Owns redacted prefab preparation evidence until the same activity transfers to AssetCook. */
@@ -125,8 +140,10 @@ namespace Horo::Application {
     Result<Assets::AssetCookReport> PrefabSceneCookHost::CookImpl(const PrefabSceneCookRequest &request,
                                                                   const CancellationToken cancellation,
                                                                   const Release::ReleaseExecutionPlan *releasePlan) {
-        if (request.failedSource)
-            request.failedSource->reset();
+        auto *const failedSource = request.failedSource;
+        if (failedSource)
+            failedSource->reset();
+        auto captured = CaptureCookRequest(request, catalog_ != nullptr, cancellation);
         auto activity = Assets::AssetCookActivity::Begin(request.assets, cancellation, "Cook prefabs and scenes", "prefab.preflight");
         if (activity.HasError())
             return Result<Assets::AssetCookReport>::Failure(activity.ErrorValue());
@@ -134,15 +151,9 @@ namespace Horo::Application {
         auto result = [&]() -> Result<Assets::AssetCookReport> {
             if (cancellation.IsCancellationRequested())
                 return Result<Assets::AssetCookReport>::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
-            if (!request.assets.target.IsValid())
-                return Result<Assets::AssetCookReport>::Failure(MakeError(AssetCookTargetErrors::Invalid));
-            if (!catalog_ || !request.assets.publicationFiles || !request.assets.newPublicationOperationId ||
-                request.runtimePrefabRoots.size() > request.assets.limits.maximumAssets)
-                return Result<Assets::AssetCookReport>::Failure(MakeError(PrefabSceneCookErrors::Invalid));
-            if (const auto limits = Prefab::PrefabLimitProfile::Create(request.prefabPolicy); limits.HasError())
-                return Result<Assets::AssetCookReport>::Failure(limits.ErrorValue());
-            // Freeze the validated target, roots and limits before invoking host code.
-            auto effective = request;
+            if (captured.HasError())
+                return Result<Assets::AssetCookReport>::Failure(captured.ErrorValue());
+            auto effective = std::move(captured).Value();
             auto attempt = effective.assets.newPublicationOperationId();
             if (attempt.HasError())
                 return Result<Assets::AssetCookReport>::Failure(attempt.ErrorValue());
@@ -168,8 +179,8 @@ namespace Horo::Application {
         }();
         if (result.HasError()) {
             diagnostics.Fail(result.ErrorValue());
-            if (request.failedSource && diagnostics.failedSource)
-                *request.failedSource = std::move(diagnostics.failedSource);
+            if (failedSource && diagnostics.failedSource)
+                *failedSource = std::move(diagnostics.failedSource);
         }
         return result;
     }

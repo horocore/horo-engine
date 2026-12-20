@@ -225,6 +225,21 @@ TEST_CASE("Host prefab preparation and generation publication share one operatio
     CHECK(records->records.back().result == BuildOutputResult::Succeeded);
 }
 
+TEST_CASE("Host prefab cook pins publication ownership before the initial progress notification", "[native][prefab-cook][host]") {
+    HostFixture fixture;
+    OperationStore operations{1, 2};
+    fixture.request.assets.operationStore = &operations;
+    fixture.request.assets.progress = {&fixture.request, [](void *context, OperationId, std::string_view phase, float) noexcept {
+        if (phase == "prefab.preflight")
+            static_cast<PrefabSceneCookRequest *>(context)->assets.newPublicationOperationId = {};
+    }};
+    REQUIRE(fixture.Cook().HasValue());
+    CHECK_FALSE(fixture.request.assets.newPublicationOperationId);
+    const auto next = fixture.Cook();
+    REQUIRE(next.HasError());
+    CHECK(next.ErrorValue().code.Value() == PrefabSceneCookErrors::Invalid.code.Value());
+}
+
 TEST_CASE("Host prefab cook handles an operation-store cancellation before source capture", "[native][prefab-cook][host]") {
     HostFixture fixture;
     const auto first = fixture.Cook();
