@@ -321,6 +321,39 @@ namespace Horo::Prefab {
             REQUIRE(current.Value().RegistryRevision() == registry.Snapshot().Revision());
         }
 
+        TEST_CASE("Prefab type mismatches locate the incompatible registry record and authored member", "[unit][prefab][dependency]") {
+            const auto owner = Asset(1);
+            const auto target = Asset(2);
+            const auto resource = Asset(3);
+            Assets::AssetRegistry registry;
+            PublishRegistry(registry,
+                            {Record(owner, "core.prefab", "assets/owner.prefab"), Record(target, "core.mesh", "assets/target.obj"),
+                             Record(resource, "core.mesh", "assets/resource.obj")});
+            const auto check = [&](const PrefabDocument &source, const std::string_view path) {
+                const auto result = BuildPrefabDependencyGraph(registry.Snapshot(), {{source, Revision(1)}}, Limits());
+                REQUIRE(result.HasError());
+                const auto &error = result.ErrorValue();
+                RequireCode(error, PrefabErrors::DependencyTypeMismatch);
+                REQUIRE(error.diagnostics.size() == 1);
+                const auto &note = error.diagnostics.front();
+                CHECK(note.location.source == source.Data().assetId.ToString());
+                CHECK(note.path == path);
+                CHECK(error.message.find(target.ToString()) != std::string::npos);
+                CHECK(error.message.find("core.mesh") != std::string::npos);
+                CHECK(error.message.find("core.prefab") != std::string::npos);
+            };
+            SECTION("source") {
+                check(Concrete(target), "/assetId");
+            }
+            SECTION("variant parent") {
+                check(Variant(owner, target, Revision(2)), "/composition/variantParent");
+            }
+            SECTION("first authored placement of a repeated nested prefab") {
+                check(Nested(owner, target, resource, Revision(2)), "/composition/nestedPlacements/0/sourceAsset");
+            }
+            REQUIRE(BuildPrefabDependencyGraph(registry.Snapshot(), {{Concrete(owner, {target}), Revision(1)}}, Limits()).HasValue());
+        }
+
         TEST_CASE("Prefab dependency graph rejects incoherent registry type source and authored revisions", "[unit][prefab][dependency]") {
             const Assets::AssetId outer = Asset(1);
             const Assets::AssetId nested = Asset(2);

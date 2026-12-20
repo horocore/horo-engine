@@ -68,6 +68,31 @@ namespace Horo::Prefab {
             return error;
         }
 
+        /** @brief Locates the first serialized member requiring this registry identity to be a prefab. */
+        Error TypeMismatch(const Assets::AssetRecord &record, const PrefabDocumentData &owner) {
+            std::string path = "/assetId";
+            if (owner.assetId != record.id) {
+                if (owner.composition->variantParent) {
+                    path = "/composition/variantParent";
+                } else {
+                    const auto &placements = owner.composition->nestedPlacements;
+                    const auto placement = std::ranges::find_if(placements, [&](const NestedPrefabPlacement &item) {
+                        return item.sourcePrefab.Asset() == record.id;
+                    });
+                    path = std::format("/composition/nestedPlacements/{}/sourceAsset", placement - placements.begin());
+                }
+            }
+            auto error = MakeError(PrefabErrors::DependencyTypeMismatch,
+                                   std::format("Prefab {} requires {} to be {} at {}, but the registry reports {}.",
+                                               owner.assetId.ToString(), record.id.ToString(), PrefabAssetType, path, record.type.Value()));
+            error.diagnostics.push_back({.code = DiagnosticCode{error.code.Value()},
+                                         .severity = DiagnosticSeverity::Note,
+                                         .message = std::string{PrefabErrors::DependencyTypeMismatch.remediationHint},
+                                         .location = {.source = owner.assetId.ToString()},
+                                         .path = std::move(path)});
+            return error;
+        }
+
         /** @brief Charges work before inserting a graph-owned item. */
         [[nodiscard]] Result<void> Charge(PrefabExpansionBudget &budget) {
             return budget.Consume(1);
@@ -119,7 +144,7 @@ namespace Horo::Prefab {
                 if (record == nullptr)
                     return Result<void>::Failure(UnavailableDependency(id, PrefabErrors::DependencyUnavailable));
                 if (record->type.Value() != PrefabAssetType)
-                    return Result<void>::Failure(MakeError(PrefabErrors::DependencyTypeMismatch));
+                    return Result<void>::Failure(TypeMismatch(*record, document));
                 if (const auto captured = CaptureNode(nodes, *record, source->sourceRevision, budget); captured.HasError())
                     return captured;
             }
@@ -194,7 +219,7 @@ namespace Horo::Prefab {
                 return Result<PrefabDependencyEdge>::Failure(UnavailableDependency(target, PrefabErrors::MissingPrefabSource, &document));
             const auto kind = DependencyKind(document, target);
             if (kind != PrefabDependencyKind::Resource && record->type.Value() != PrefabAssetType)
-                return Result<PrefabDependencyEdge>::Failure(MakeError(PrefabErrors::DependencyTypeMismatch));
+                return Result<PrefabDependencyEdge>::Failure(TypeMismatch(*record, document));
             if (kind != PrefabDependencyKind::Resource)
                 if (auto revisions = CaptureEdgeRevisions(capture, document, target, kind, source->second->sourceRevision);
                     revisions.HasError())
