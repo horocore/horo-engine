@@ -222,6 +222,85 @@ namespace Horo::Runtime {
         }
     }
 
+    TEST_CASE("Revoked terrain preparation stops before the next attachment and preserves the active publication",
+              "[scene][cell_attachment][assets][rollback]") {
+        Fixture fixture;
+        const auto world = W::CandidateTestSupport::Manifest();
+        const auto cell = W::CandidateTestSupport::Candidate(world);
+        const auto &row = cell.Payloads()[1];
+        const auto definition = SceneDefinitionBuilder{{1}, {1}}.Build().Value();
+        const auto revision = IdentityFrom<W::CellAttachmentRevision>(1);
+        SceneCellAttachmentContext context{definition.Id(), definition.Revision(), cell.Operation(), revision, 1, 1};
+        const auto manifest = [&](W::CellAttachmentRevision version) {
+            W::CellAttachmentReference first{row.provider,
+                                             fixture.dependency.id,
+                                             IdentityFrom<W::CellAttachmentSubresource>(1),
+                                             version,
+                                             row.version,
+                                             W::StreamingCellPayloadRequirement::Optional,
+                                             fixture.digest,
+                                             fixture.pin.Bytes().size()};
+            auto second = first;
+            second.subresource = IdentityFrom<W::CellAttachmentSubresource>(2);
+            const std::array references{first, second};
+            return W::CellAttachmentManifest::Create(cell, version, references, {2, 2 * first.bytes}).Value();
+        };
+        AttachmentLifetime lifetime;
+        unsigned factories{};
+        unsigned validations{};
+        std::function<void()> revoke;
+        const auto prepare = [&](const W::CellAttachmentReference &, Assets::AssetPayloadLease, const RuntimeSceneDefinition &,
+                                 RuntimeSceneView) {
+            ++factories;
+            if (revoke)
+                revoke();
+            return Result<std::unique_ptr<SceneActivationCandidate>>::Success(std::make_unique<FeatureCandidate>(lifetime));
+        };
+        const SceneCellAttachmentProvider provider{row.provider, IdentityFrom<W::StreamingRuntimeServiceId>(1),
+                                                   IdentityFrom<W::StreamingRuntimeServiceRevision>(1), row.version, prepare};
+        auto owner =
+            SceneCellAttachmentParticipant::Create(context, manifest(revision), {provider}, {{fixture.dependency.id, fixture.pin}}).Value();
+        auto active = owner->Prepare(definition, *fixture.service.ActiveScene()).Value();
+        active->Publish();
+        REQUIRE(lifetime.publications == 2);
+        factories = 0;
+        const auto *expected = &W::CellAttachmentErrors::Closed;
+        lifetime.onValidation = [&] {
+            ++validations;
+        };
+        SECTION("cancellation during the factory skips validation") {
+            revoke = [&] {
+                owner->RequestCancellation();
+            };
+        }
+        SECTION("cancellation during successful validation retires the unadopted candidate") {
+            lifetime.onValidation = [&] {
+                ++validations;
+                owner->RequestCancellation();
+            };
+        }
+        SECTION("manifest replacement during failed optional validation aborts the whole attempt") {
+            expected = &W::CellAttachmentErrors::Stale;
+            lifetime.ready = false;
+            lifetime.onValidation = [&] {
+                if (++validations == 1) {
+                    context.manifestRevision = IdentityFrom<W::CellAttachmentRevision>(2);
+                    REQUIRE(owner->Replace(context, manifest(context.manifestRevision), {provider}, {{fixture.dependency.id, fixture.pin}})
+                                .HasValue());
+                }
+            };
+        }
+        W::TestSupport::RequireError(owner->Prepare(definition, *fixture.service.ActiveScene()), *expected);
+        CHECK(factories == 1);
+        CHECK(validations == (revoke ? 0U : 1U));
+        CHECK(lifetime.shutdowns == 1);
+        REQUIRE(owner->ActiveStatus().size() == 2);
+        CHECK(owner->ActiveStatus().front().reference.revision == revision);
+        active->Shutdown();
+        CHECK(lifetime.shutdowns == 3);
+        CHECK(owner->ActiveStatus().empty());
+    }
+
     TEST_CASE("Retired terrain attachments release evicted bytes while replacement status remains current",
               "[scene][cell_attachment][assets][lifetime]") {
         Fixture fixture;

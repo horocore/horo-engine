@@ -175,23 +175,10 @@ namespace Horo::Runtime {
                 candidates_.reserve(state_->manifest.References().size());
                 status_.reserve(state_->manifest.References().size());
                 for (const auto &reference : state_->manifest.References()) {
-                    if (const auto ready = ReferenceReady(*state_, reference); ready.HasError()) {
-                        if (reference.requirement == W::StreamingCellPayloadRequirement::Required)
-                            return ready;
-                        status_.emplace_back(reference, false, ready.ErrorValue());
-                        continue;
-                    }
-                    auto candidate = Provider(*state_, reference.provider)
-                                         ->prepare(reference, Artifact(*state_, reference.asset)->lease, definition, scene);
-                    if (candidate.HasValue() && !candidate.Value())
-                        candidate = Result<std::unique_ptr<SceneActivationCandidate>>::Failure(MakeError(W::CellAttachmentErrors::Invalid));
-                    if (candidate.HasValue()) {
-                        if (const auto valid = candidate.Value()->ValidatePublication(); valid.HasError()) {
-                            candidate.Value()->Shutdown();
-                            candidate = Result<std::unique_ptr<SceneActivationCandidate>>::Failure(valid.ErrorValue());
-                        }
-                    }
+                    auto candidate = PrepareOne(reference, definition, scene);
                     if (candidate.HasError()) {
+                        if (const auto owner = CheckOwner(); owner.HasError())
+                            return owner;
                         if (reference.requirement == W::StreamingCellPayloadRequirement::Required)
                             return Result<void>::Failure(candidate.ErrorValue());
                         status_.emplace_back(reference, false, candidate.ErrorValue());
@@ -204,6 +191,30 @@ namespace Horo::Runtime {
             }
 
         private:
+            /** @brief Retires a detached child if a provider callback revoked the preparation. */
+            Result<std::unique_ptr<SceneActivationCandidate>> PrepareOne(const W::CellAttachmentReference &reference,
+                                                                         const RuntimeSceneDefinition &definition,
+                                                                         const RuntimeSceneView &scene) const {
+                using Return = Result<std::unique_ptr<SceneActivationCandidate>>;
+                if (const auto ready = ReferenceReady(*state_, reference); ready.HasError())
+                    return Return::Failure(ready.ErrorValue());
+                auto candidate =
+                    Provider(*state_, reference.provider)->prepare(reference, Artifact(*state_, reference.asset)->lease, definition, scene);
+                if (candidate.HasError())
+                    return candidate;
+                if (!candidate.Value())
+                    return Return::Failure(MakeError(W::CellAttachmentErrors::Invalid));
+                auto valid = CheckOwner();
+                if (valid.HasValue())
+                    valid = candidate.Value()->ValidatePublication();
+                if (valid.HasValue())
+                    valid = CheckOwner();
+                if (valid.HasValue())
+                    return candidate;
+                candidate.Value()->Shutdown();
+                return Return::Failure(valid.ErrorValue());
+            }
+
             /** @brief Distinguish stale replacement from cancellation at each provider callback boundary. */
             Result<void> CheckOwner() const {
                 if (published_ || !state_)
