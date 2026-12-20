@@ -6,6 +6,7 @@
 #include <format>
 #include <limits>
 #include <new>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -39,16 +40,17 @@ namespace Horo::Application {
             return {};
         }
 
-        /** @brief Preserve the source field even in consumers displaying only the primary error message. */
-        Imported Reject(const EffectImportReference &reference, const ErrorCodeDescriptor &reason, std::string_view expected) {
+        /** @brief Keep the first failure as the queue summary and every unresolved site in source order. */
+        void ReportReference(std::optional<Error> &failure, const EffectImportReference &reference, const ErrorCodeDescriptor &reason,
+                             std::string_view expected) {
             auto message = std::format("{} Expected {} {} at {} (line {}).", reason.summary, expected, reference.asset.ToString(),
                                        reference.field, reference.line);
-            auto error = MakeError(reason, message);
-            error.diagnostics.push_back({.code = DiagnosticCode{reason.code.Value()},
-                                         .message = std::move(message),
-                                         .location = {.line = reference.line},
-                                         .path = reference.field});
-            return Imported::Failure(std::move(error));
+            if (!failure)
+                failure = MakeError(reason, message);
+            failure->diagnostics.push_back({.code = DiagnosticCode{reason.code.Value()},
+                                            .message = std::move(message),
+                                            .location = {.line = reference.line},
+                                            .path = reference.field});
         }
     }  // namespace
 
@@ -83,6 +85,7 @@ namespace Horo::Application {
                     return Imported::Failure(std::move(order).ErrorValue());
             }
             std::set<Assets::AssetId> dependencies;
+            std::optional<Error> failure;
             for (const auto &reference : decoded.references) {
                 if (cancellation.IsCancellationRequested())
                     return Imported::Failure(MakeError(Assets::AssetSourceErrors::Cancelled));
@@ -92,14 +95,15 @@ namespace Horo::Application {
                     reference.field.find_first_of("\r\n\0", 0, 3) != std::string::npos)
                     return Imported::Failure(MakeError(Invalid));
                 const auto *record = registry_.Find(reference.asset);
-                if (!record)
-                    return Reject(reference, Missing, expected);
-                if (record->type.Value() != expected)
-                    return Reject(reference, WrongType, expected);
-                dependencies.insert(reference.asset);
+                if (!record || record->type.Value() != expected)
+                    ReportReference(failure, reference, record ? WrongType : Missing, expected);
+                else
+                    dependencies.insert(reference.asset);
             }
             if (cancellation.IsCancellationRequested())
                 return Imported::Failure(MakeError(Assets::AssetSourceErrors::Cancelled));
+            if (failure)
+                return Imported::Failure(std::move(*failure));
             return Imported::Success({.type = Assets::AssetTypeId::Parse(EffectType).Value(),
                                       .editorPayload = std::move(decoded.editorPayload),
                                       .dependencies = {dependencies.begin(), dependencies.end()}});

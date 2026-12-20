@@ -42,7 +42,9 @@ namespace Horo::Application {
         REQUIRE(registry.Publish({Record(Texture, "core.texture"), Record(Material, "core.material"), Record(Child, "core.vfx.effect")})
                     .status == AssetRegistryBuildStatus::Complete);
         const VfxEffectImporter pinned{registry.Snapshot(), Decode(Document())};
-        REQUIRE(registry.Publish({Record(Child, "core.material")}).status == AssetRegistryBuildStatus::Complete);
+        REQUIRE(
+            registry.Publish({Record(Texture, "core.texture"), Record(Material, "core.material"), Record(Child, "core.material")}).status ==
+            AssetRegistryBuildStatus::Complete);
         const auto imported = pinned.Import({}, {});
         REQUIRE(imported.HasValue());
         CHECK(imported.Value().type.Value() == "core.vfx.effect");
@@ -62,20 +64,24 @@ namespace Horo::Application {
         const auto source = temp.Path() / "smoke.vfx";
         std::ofstream{source} << "fixture";
         auto document = Document();
-        std::string_view expected;
+        AssetRegistry registry;
+        std::vector<std::string_view> expected;
         SECTION("material") {
             document.references = {document.references[2]};
-            expected = "core.material";
+            expected = {"core.material"};
         }
         SECTION("texture") {
             document.references = {document.references[1]};
-            expected = "core.texture";
+            expected = {"core.texture"};
         }
         SECTION("child effect") {
             document.references.resize(1);
-            expected = "core.vfx.effect";
+            expected = {"core.vfx.effect"};
         }
-        AssetRegistry registry;
+        SECTION("mistyped child and all missing sites including repeated texture uses") {
+            REQUIRE(registry.Publish({Record(Child, "core.material")}).status == AssetRegistryBuildStatus::Complete);
+            expected = {"core.vfx.effect", "core.texture", "core.material", "core.texture"};
+        }
         AssetImporterCatalog catalog;
         REQUIRE(catalog
                     .Register({.contributionId = "test.effect",
@@ -99,13 +105,26 @@ namespace Horo::Application {
         CHECK_FALSE(item.result);
         CHECK(item.absoluteSourcePath == source);
         REQUIRE(item.diagnostics.size() == 1);
-        const auto &diagnostic = item.diagnostics.front();
-        const auto &reference = document.references.front();
-        CHECK(diagnostic.code == "asset.import.effect.missing");
-        CHECK(diagnostic.line == static_cast<int>(reference.line));
-        CHECK(diagnostic.message.find(reference.field) != std::string::npos);
-        CHECK(diagnostic.message.find(expected) != std::string::npos);
-        CHECK(diagnostic.message.find(reference.asset.ToString()) != std::string::npos);
+        REQUIRE(item.preparationError);
+        const auto &error = *item.preparationError;
+        const auto &summary = item.diagnostics.front();
+        CHECK(summary.code == error.code.Value());
+        CHECK(summary.message == error.message);
+        CHECK(summary.line == static_cast<int>(document.references.front().line));
+        REQUIRE(error.diagnostics.size() == document.references.size());
+        CHECK(error.message == error.diagnostics.front().message);
+        CHECK(error.code.Value() == error.diagnostics.front().code.Value());
+        for (std::size_t i = 0; i < document.references.size(); ++i) {
+            const auto &reference = document.references[i];
+            const auto &diagnostic = error.diagnostics[i];
+            const auto code = registry.Snapshot().Find(reference.asset) ? "asset.import.effect.type" : "asset.import.effect.missing";
+            CHECK(diagnostic.code.Value() == code);
+            CHECK(diagnostic.location.line == reference.line);
+            CHECK(diagnostic.path == reference.field);
+            CHECK(diagnostic.message.find(reference.field) != std::string::npos);
+            CHECK(diagnostic.message.find(expected.at(i)) != std::string::npos);
+            CHECK(diagnostic.message.find(reference.asset.ToString()) != std::string::npos);
+        }
     }
 
     TEST_CASE("Effect import rejects malformed, excessive or cancelled decoder outputs", "[assets][vfx][import]") {
@@ -140,6 +159,10 @@ namespace Horo::Application {
         REQUIRE(registry.Publish({Record(Texture, "core.texture")}).status == AssetRegistryBuildStatus::Complete);
         DecodedEffectImport document{{1}, {}};
         document.references.resize(4096, {Texture, EffectReferenceKind::Texture, "/texture", 1});
+        const VfxEffectImporter missing{{}, Decode(document)};
+        const auto rejected = missing.Import({}, {});
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().diagnostics.size() == document.references.size());
         const VfxEffectImporter valid{registry.Snapshot(), Decode(document)};
         const auto accepted = valid.Import({}, {});
         REQUIRE(accepted.HasValue());
