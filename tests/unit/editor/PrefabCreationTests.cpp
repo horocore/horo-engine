@@ -164,6 +164,54 @@ namespace Horo::Editor {
         CHECK(fixture.files.writes == 2);
     }
 
+    TEST_CASE("Prefab creation rejects unregistered portable source and sidecar collisions", "[prefab][creation][native]") {
+        Creation fixture;
+        fixture.destination = fixture.root / "assets/tree.prefab";
+        const auto foreign = fixture.root / "assets" / GENERATE("Tree.PREFAB", "Tree.prefab.HORO");
+        const auto fork = GENERATE(false, true);
+        const auto draft = ScenePrefabDocument(PrefabAsset(91).Asset(), {{.localId = {0}, .name = "Tree"}});
+        const auto create = [&] {
+            if (fork)
+                return CreatePrefabFork(draft, fixture.root, fixture.destination, fixture.asset, fixture.registry.Snapshot(),
+                                        fixture.mutations, fixture.files);
+            return fixture.Run();
+        };
+        const auto before = fixture.document.Snapshot();
+        std::ofstream{foreign, std::ios::binary} << "foreign";
+        REQUIRE(fixture.Read(foreign) == "foreign");
+        const auto rejected = create();
+        fixture.CheckUncommitted(rejected);
+        CHECK(rejected.error->code.Value() == Assets::AssetSourceErrors::Conflict.code.Value());
+        CHECK(fixture.files.writes == 0);
+        CHECK(fixture.Read(foreign) == "foreign");
+        CHECK(fixture.document.State() == before.state);
+        CHECK(fixture.document.Revision() == before.revision);
+        CHECK_FALSE(fixture.history.CanUndo());
+        CHECK_FALSE(fixture.history.CanRedo());
+        fixture.destination = fixture.root / "assets/tree-copy.prefab";
+        REQUIRE(create().committed);
+        CHECK(fixture.files.writes == 2);
+    }
+
+    TEST_CASE("Prefab creation preserves directory inventory failures without native fallback", "[prefab][creation][native]") {
+        struct DeniedInventory final : TestSupport::NativePublicationFiles {
+            Result<std::vector<FileDirectoryEntry>> ListDirectory(const std::filesystem::path &, std::size_t maximumEntries,
+                                                                  const CancellationToken &) const override {
+                CHECK(maximumEntries == 8192);
+                return Result<std::vector<FileDirectoryEntry>>::Failure(MakeError(Assets::AssetSourceErrors::Authority));
+            }
+        } files;
+
+        Creation fixture;
+        const auto draft = ScenePrefabDocument(PrefabAsset(91).Asset(), {{.localId = {0}, .name = "Tree"}});
+        const auto rejected = CreatePrefabFork(draft, fixture.root, fixture.destination, fixture.asset, fixture.registry.Snapshot(),
+                                               fixture.mutations, files);
+        fixture.CheckUncommitted(rejected);
+        CHECK(rejected.error->code.Value() == Assets::AssetSourceErrors::Authority.code.Value());
+        CHECK_FALSE(std::filesystem::exists(fixture.destination));
+        CHECK_FALSE(std::filesystem::exists(std::filesystem::path{fixture.destination}.concat(".horo")));
+    }
+
     TEST_CASE("Prefab exclusive publication failures preserve original dirty state history and authored subtree",
               "[prefab][creation][native]") {
         const auto failAt = GENERATE(1U, 2U);
