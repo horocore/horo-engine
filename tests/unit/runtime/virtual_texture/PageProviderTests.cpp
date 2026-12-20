@@ -117,6 +117,40 @@ namespace Horo::VirtualTexture {
         CHECK(slot.Drained());
     }
 
+    TEST_CASE("Texture budget preflight distinguishes an impossible selection from an occupied update slot",
+              "[vtx][qualification][admission]") {
+        ProviderFixture fixture;
+        Assets::MemoryAssetProvider source;
+        fixture.Publish(source);
+        const auto request = fixture.Selection();
+        PageProviderSlot slot{request.asset, fixture.limits, request.maximumGenerationBytes};
+        auto pending = slot.Begin(request).Value();
+        REQUIRE(pending.Prepare(source).HasValue());
+
+        auto impossible = request;
+        SECTION("decoded page exceeds the granted bytes") {
+            impossible.profile.formats = PageFormats::Rgba8Only;
+        }
+        SECTION("inventory has room for only the root") {
+            impossible.limits.maximumAssets = 1;
+        }
+        const auto rejected = slot.Begin(impossible);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Capacity.code.Value());
+        const auto retry = slot.Begin(request);
+        REQUIRE(retry.HasError());
+        CHECK(retry.ErrorValue().code.Value() == PageReadErrors::Busy.code.Value());
+
+        const auto installed = slot.Commit(std::move(pending), request);
+        REQUIRE(installed.HasValue());
+        fixture.request.generation = installed.Value();
+        const auto page = slot.Current()->BeginRead(fixture.request).Value().Complete();
+        REQUIRE(page.HasValue());
+        CHECK(page.Value().bytes.front() == std::byte{127});
+        slot.Shutdown();
+        CHECK(slot.Drained());
+    }
+
     TEST_CASE("Read pressure counts shared provider denials once per opening", "[vtx][provider][pressure]") {
         ProviderFixture fixture;
         const auto provider = fixture.Create();

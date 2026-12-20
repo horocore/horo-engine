@@ -274,6 +274,13 @@ namespace Horo::VirtualTexture {
                 return Generation::Failure(verified.ErrorValue());
             return Generation::Success(std::move(candidate));
         }
+
+        /** @brief Require a read slot and enough inventory capacity for the root and at least one pack. */
+        bool HasPublicationCapacity(const PageOpenRequest &request, const PageProviderLimits &limits) noexcept {
+            return limits.maximumOutstanding > 0 && limits.maximumAssetBytes > 0 && request.limits.maximumAssets >= 2 &&
+                   request.maximumGenerationBytes > Detail::MinimumManifestBytes &&
+                   request.limits.maximumArtifactBytes >= Detail::MinimumManifestBytes;
+        }
     }  // namespace
 
     /** @copydoc Detail::ValidateSelection */
@@ -287,8 +294,7 @@ namespace Horo::VirtualTexture {
             limits.maximumPageBytes < minimumChannels * MinimumPageEdge * MinimumPageEdge)
             return Result<void>::Failure(
                 MakeError(ImportErrors::Capacity, "Budget at least one source texel and one decoded page in an admitted format."));
-        if (!limits.maximumOutstanding || !limits.maximumAssetBytes || request.limits.maximumAssets < 2 ||
-            request.maximumGenerationBytes <= MinimumManifestBytes || request.limits.maximumArtifactBytes < MinimumManifestBytes)
+        if (!HasPublicationCapacity(request, limits))
             return Result<void>::Failure(MakeError(ImportErrors::Capacity));
         return Result<void>::Success();
     }
