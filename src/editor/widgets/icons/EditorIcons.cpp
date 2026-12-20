@@ -312,7 +312,10 @@ namespace Horo::Editor::Ui {
             IconDescriptor{"action.more_vertical", DrawMoreVerticalIcon, 0xE5D4},
             IconDescriptor{"action.visibility", DrawVisibilityOnIcon},
             IconDescriptor{"action.visibility_off", DrawVisibilityOffIcon},
-            IconDescriptor{"action.lock", [](const IconDrawContext &ctx) { DrawLockIcon(ctx); }},
+            IconDescriptor{"action.lock",
+                           [](const IconDrawContext &ctx) {
+            DrawLockIcon(ctx);
+        }},
             IconDescriptor{"hierarchy.generic", DrawHierarchyGenericIcon},
             IconDescriptor{"hierarchy.mesh", DrawHierarchyMeshIcon},
             IconDescriptor{"primitive.camera", DrawCameraIcon},
@@ -361,7 +364,10 @@ namespace Horo::Editor::Ui {
             IconDescriptor{"asset.ai_state_machine", DrawGenericIcon, 0xE889},
             IconDescriptor{"asset.ai_utility", DrawGenericIcon, 0xE9B0},
             IconDescriptor{"asset.ai_environment_query", DrawGenericIcon, 0xE8B6},
-            IconDescriptor{"action.lock_open", [](const IconDrawContext &ctx) { DrawLockIcon(ctx, true); }},
+            IconDescriptor{"action.lock_open",
+                           [](const IconDrawContext &ctx) {
+            DrawLockIcon(ctx, true);
+        }},
         };
 
         struct IconTokenAlias {

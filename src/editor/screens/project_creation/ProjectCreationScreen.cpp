@@ -89,8 +89,7 @@ namespace Horo::Editor {
                     SaveRecentProjectsToDisk(recent);
 
                     static_cast<void>(
-                        host_.Navigate(GuiRoute{GuiRouteKind::ProjectLoading,
-                                                ProjectLoadingRouteParameters{root, request->projectName}}));
+                        host_.Navigate(GuiRoute{GuiRouteKind::ProjectLoading, ProjectLoadingRouteParameters{root, request->projectName}}));
                 }
             }
 

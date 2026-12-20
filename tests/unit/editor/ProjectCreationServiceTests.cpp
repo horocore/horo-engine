@@ -42,7 +42,8 @@ namespace {
         REQUIRE((std::filesystem::is_directory(root / "Assets/Shaders")));
         REQUIRE((std::filesystem::is_regular_file(root / "Assets/Scenes/main.horo")));
         CHECK(Horo::Runtime::SaveProjectId::Parse(snapshot.projectId).HasValue());
-        const auto identity = Horo::Assets::DecodeAssetIdentitySidecar("Assets/Scenes/main.horo", Read(root / "Assets/Scenes/main.horo.horo"));
+        const auto identity =
+            Horo::Assets::DecodeAssetIdentitySidecar("Assets/Scenes/main.horo", Read(root / "Assets/Scenes/main.horo.horo"));
         REQUIRE(identity.HasValue());
         const auto contents = Read(root / "Assets/Scenes/main.horo");
         const auto scene = Horo::SceneSource::DecodeSceneSource(contents);
@@ -51,12 +52,16 @@ namespace {
         REQUIRE_FALSE(objects.empty());
         CHECK(objects.front().components.camera.has_value());
         CHECK(objects.front().editorState.background.has_value());
-        CHECK(std::ranges::count_if(objects, [](const auto &object) { return object.components.light.has_value(); }) == 2);
+        CHECK(std::ranges::count_if(objects, [](const auto &object) {
+            return object.components.light.has_value();
+        }) == 2);
         CHECK(std::ranges::any_of(objects, [](const auto &object) {
             return object.primitiveMesh && object.primitiveMesh->type == Horo::Runtime::PrimitiveMeshType::Cylinder &&
                    object.editorState.tint.has_value();
         }));
-        CHECK(std::ranges::count_if(objects, [](const auto &object) { return object.editorState.tiledFloor; }) == 10);
+        CHECK(std::ranges::count_if(objects, [](const auto &object) {
+            return object.editorState.tiledFloor;
+        }) == 10);
         for (const auto &object : objects) {
             CHECK_FALSE(object.name.starts_with("Tile seam "));
             const bool concrete = object.name == "Platform" || object.name.ends_with(" wall") || object.name.ends_with(" ramp") ||
@@ -65,7 +70,9 @@ namespace {
             if (object.primitiveMesh && object.primitiveMesh->type == Horo::Runtime::PrimitiveMeshType::Cylinder)
                 CHECK(std::get<Horo::Runtime::CylinderMeshParameters>(object.primitiveMesh->parameters).radialSegments == 256);
         }
-        CHECK(std::ranges::any_of(objects, [](const auto &object) { return object.name == "Platform" && object.primitiveMesh; }));
+        CHECK(std::ranges::any_of(objects, [](const auto &object) {
+            return object.name == "Platform" && object.primitiveMesh;
+        }));
         CHECK(Horo::SceneSource::EncodeSceneSource({objects, {}}) == contents);
         auto malformed = contents;
         const auto color = malformed.find("\"background\"");

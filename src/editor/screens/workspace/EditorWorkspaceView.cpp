@@ -3,7 +3,6 @@
 #include "EditorWorkspaceActiveDocument.h"
 #include "EditorWorkspaceViewCommandData.h"
 #include "EditorWorkspaceViewModel.h"
-#include "SidebarPanel.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/EditorUiLayout.h"
@@ -12,6 +11,7 @@
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "Horo/Editor/WorkspaceLayout.h"
+#include "SidebarPanel.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
@@ -586,8 +586,8 @@ namespace Horo::Editor {
                 return false;
             float needed = titleWidth + Ui::ScaledLayoutValue(3 * kCaptionButtonWidth + 96);
             for (const auto &menu : GetEditorMenuModel().menus)
-                needed += ImGui::CalcTextSize(context.localization.Get("editor", menu.labelKey).c_str()).x +
-                          2 * ImGui::GetStyle().ItemSpacing.x;
+                needed +=
+                    ImGui::CalcTextSize(context.localization.Get("editor", menu.labelKey).c_str()).x + 2 * ImGui::GetStyle().ItemSpacing.x;
             return width >= needed;
         }
 
@@ -1068,8 +1068,8 @@ namespace Horo::Editor {
             const Ui::ScopedContentRegion body{SidebarPanel::Body(id.c_str(), ImGui::GetContentRegionAvail())};
             const auto available = ImGui::GetContentRegionAvail();
             GuiLive::InvokeVirtual<&IWorkspacePanel::DrawPanel>(m_context.theme.liveReload, *panel, ImGui::GetCursorScreenPos(),
-                                                                ImVec2{std::max(1.0F, available.x), std::max(1.0F, available.y)},
-                                                                viewModel, outCommand, m_context);
+                                                                ImVec2{std::max(1.0F, available.x), std::max(1.0F, available.y)}, viewModel,
+                                                                outCommand, m_context);
             return;
         }
         GuiLive::InvokeVirtual<&IWorkspacePanel::DrawPanel>(m_context.theme.liveReload, *panel, ImGui::GetWindowPos(),

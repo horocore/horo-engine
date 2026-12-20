@@ -621,8 +621,8 @@ namespace Horo::Editor {
                 const auto &color = paint[index].display.tint;
                 const auto &linear = paint[index].linear;
                 base = {linear.x, linear.y, linear.z, 1.0F};
-                if (overlay.tintStrength == paint[index].display.tintStrength && overlay.tint.x == color.x &&
-                    overlay.tint.y == color.y && overlay.tint.z == color.z)
+                if (overlay.tintStrength == paint[index].display.tintStrength && overlay.tint.x == color.x && overlay.tint.y == color.y &&
+                    overlay.tint.z == color.z)
                     overlay = {};
             }
             if (reflectedProgram_) {

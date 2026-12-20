@@ -57,7 +57,8 @@ namespace Horo::Editor {
     };
 
     /** @brief Workspace-facing outcome of one Hierarchy gesture. */
-    using HierarchyPanelIntent = std::variant<HierarchyEditIntent, HierarchyMoveIntent, HierarchyPrefabCreationIntent, HierarchyAssetPlacementIntent>;
+    using HierarchyPanelIntent =
+        std::variant<HierarchyEditIntent, HierarchyMoveIntent, HierarchyPrefabCreationIntent, HierarchyAssetPlacementIntent>;
 
     /** @brief Synchronous recipient of frame commands, borrowed only while drawing. */
     using HierarchyIntentSink = std::function<void(HierarchyPanelIntent)>;

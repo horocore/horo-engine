@@ -86,10 +86,12 @@ namespace Horo::Editor {
         /** @brief Submits a command tied to the currently observed session. */
         void Apply(const XRSimulatorView &snapshot, XRSimulatorCommandKind kind);
         /** @brief Emphasis for the current simulator action. */
-        enum class ActionStyle { Secondary, Primary };
+        enum class ActionStyle {
+            Secondary,
+            Primary
+        };
         /** @brief Displays a full-width localized control. */
-        [[nodiscard]] bool Button(const EditorGuiContext &context, const char *key,
-                                  ActionStyle style = ActionStyle::Secondary) const;
+        [[nodiscard]] bool Button(const EditorGuiContext &context, const char *key, ActionStyle style = ActionStyle::Secondary) const;
         /** @brief Reads and admits a scenario against the exact session. */
         void ImportScenario(const XR::XRSessionId &session, IXRSimulatorArtifacts &port);
         /** @brief Exports a capture and reports committed publication separately from durability. */

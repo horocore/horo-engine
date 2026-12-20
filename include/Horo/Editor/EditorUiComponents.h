@@ -475,7 +475,7 @@ namespace Horo::Editor::Ui {
         ComponentSize componentSize{ComponentSize::Small};
         ComboControlSurface surface{ComboControlSurface::Default};
         UiIcon leadingIcon{UiIcon::None}; /**< Optional semantic icon before the selected value. */
-        bool borderless{}; /**< Omit the idle frame on floating toolbars. */
+        bool borderless{};                /**< Omit the idle frame on floating toolbars. */
     };
 
     /** @brief Renders the shared keyboard- and mouse-operable dropdown over borrowed labels.

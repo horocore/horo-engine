@@ -560,11 +560,11 @@ namespace Horo::Editor {
 
         /** @brief Builds the 3D starter from editable, portable scene primitives in the project's staging area. */
         [[nodiscard]] std::string DaylightStarterScene() {
-            using SceneSource::SceneObjectSnapshot;
-            using SceneSource::ScenePreviewColor;
-            using Runtime::PrimitiveMeshType;
             using Math::Quaternion;
             using Math::Vec3;
+            using Runtime::PrimitiveMeshType;
+            using SceneSource::SceneObjectSnapshot;
+            using SceneSource::ScenePreviewColor;
             constexpr ScenePreviewColor yellow{255, 157, 8};
             constexpr Vec3 up{0, 1, 0};
             constexpr Vec3 right{1, 0, 0};
@@ -572,7 +572,8 @@ namespace Horo::Editor {
             objects.reserve(48);
             const auto add = [&](std::string name, Vec3 position, Quaternion rotation = {}) -> SceneObjectSnapshot & {
                 const auto id = objects.size() + 1;
-                return objects.emplace_back(SceneObjectSnapshot{.id = {id}, .name = std::move(name),
+                return objects.emplace_back(SceneObjectSnapshot{.id = {id},
+                                                                .name = std::move(name),
                                                                 .localTransform = {.translation = position, .rotation = rotation}});
             };
             const auto box = [&](std::string name, Vec3 position, Vec3 size, std::optional<ScenePreviewColor> tint = {},
@@ -589,13 +590,14 @@ namespace Horo::Editor {
                 if (accent)
                     object.editorState.tint = yellow;
             };
-            auto &camera = add("Overview", {9.5F, 6.7F, 10.4F}, Quaternion::FromAxisAngle(up, 0.74F) * Quaternion::FromAxisAngle(right, -0.37F));
+            auto &camera =
+                add("Overview", {9.5F, 6.7F, 10.4F}, Quaternion::FromAxisAngle(up, 0.74F) * Quaternion::FromAxisAngle(right, -0.37F));
             camera.components.camera = Runtime::CameraComponent{.farPlane = 100.0F};
             camera.editorState.background = ScenePreviewColor{105, 161, 220};
-            add("Sun", {-6, 9, 4}, Quaternion::FromAxisAngle(up, -0.75F) * Quaternion::FromAxisAngle(right, -0.93F))
-                .components.light = Runtime::LightComponent{.color = {1, 0.92F, 0.78F}, .intensity = 2.8F};
-            add("Sky fill", {4, 8, -6}, Quaternion::FromAxisAngle(up, 2.39F) * Quaternion::FromAxisAngle(right, -0.65F))
-                .components.light = Runtime::LightComponent{.color = {0.64F, 0.8F, 1}, .intensity = 0.20F};
+            add("Sun", {-6, 9, 4}, Quaternion::FromAxisAngle(up, -0.75F) * Quaternion::FromAxisAngle(right, -0.93F)).components.light =
+                Runtime::LightComponent{.color = {1, 0.92F, 0.78F}, .intensity = 2.8F};
+            add("Sky fill", {4, 8, -6}, Quaternion::FromAxisAngle(up, 2.39F) * Quaternion::FromAxisAngle(right, -0.65F)).components.light =
+                Runtime::LightComponent{.color = {0.64F, 0.8F, 1}, .intensity = 0.20F};
 
             const auto concrete = [&](std::string name, Vec3 position, Vec3 size, Quaternion rotation = {}) {
                 box(std::move(name), position, size, ScenePreviewColor{180, 175, 172}, rotation).editorState.tiledFloor = true;
@@ -656,12 +658,13 @@ namespace Horo::Editor {
             if (request.includeStarterContent) {
                 const std::filesystem::path starterScene =
                     staging / std::filesystem::path{std::u8string{request.defaultScene.begin(), request.defaultScene.end()}};
-                const std::string scene = request.templateId == "3d-starter" ? DaylightStarterScene()
-                                                                            : "{\n  \"schemaVersion\": 1,\n  \"objects\": []\n}\n";
+                const std::string scene =
+                    request.templateId == "3d-starter" ? DaylightStarterScene() : "{\n  \"schemaVersion\": 1,\n  \"objects\": []\n}\n";
                 const auto assetId = NewAuthoringId();
                 if (assetId.HasError()) {
                     writer.Fail(assetId.ErrorValue());
-                    return StagingPreparationFailure{ProjectCreationErrorCode::IdentityPreparationFailed, "Unable to identify starter scene."};
+                    return StagingPreparationFailure{ProjectCreationErrorCode::IdentityPreparationFailed,
+                                                     "Unable to identify starter scene."};
                 }
                 auto sidecar = starterScene;
                 sidecar += ".horo";

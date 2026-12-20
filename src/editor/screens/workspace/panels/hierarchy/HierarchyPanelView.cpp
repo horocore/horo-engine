@@ -13,8 +13,8 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
-#include <cstring>
 #include <cmath>
+#include <cstring>
 #include <format>
 #include <optional>
 #include <string_view>
@@ -129,8 +129,7 @@ namespace Horo::Editor {
         }
 
         /** @brief Draws one hierarchy toolbar button and reports a primary-button activation. */
-        bool DrawToolbarButton(const char *id, const ToolbarGlyph glyph, const ImVec2 minimum, const char *tooltip,
-                               const float uiScale) {
+        bool DrawToolbarButton(const char *id, const ToolbarGlyph glyph, const ImVec2 minimum, const char *tooltip, const float uiScale) {
             const ImVec2 size{kToolbarButtonSize * uiScale, kToolbarButtonSize * uiScale};
             ImGui::SetCursorScreenPos(minimum);
             ImGui::InvisibleButton(id, size);
@@ -750,7 +749,8 @@ namespace Horo::Editor {
     void HierarchyPanelView::DrawRowActions(const RowFrame &frame, const RowControls &controls) {
         if (frame.node.type == HierarchyNodeType::PrefabInstance || frame.node.type == HierarchyNodeType::PrefabMember)
             return;
-        if (frame.geometry.layout.visibilityAction.Width() <= 0.0F || (!frame.selected && !controls.IsHovered(frame) && !frame.node.effectivelyLocked))
+        if (frame.geometry.layout.visibilityAction.Width() <= 0.0F ||
+            (!frame.selected && !controls.IsHovered(frame) && !frame.node.effectivelyLocked))
             return;
         const float actionIconSize =
             std::max(0.0F, std::min({15.0F * frame.uiScale, frame.geometry.layout.visibilityAction.Width() - 4.0F * frame.uiScale,
@@ -910,15 +910,20 @@ namespace Horo::Editor {
         const auto line = [&](const std::string_view name, float indent, ImVec4 color) {
             const auto pos = ImGui::GetCursorScreenPos();
             const float height = unit * 1.4F;
-            static_cast<void>(DrawHierarchyLabel({*ImGui::GetWindowDrawList(), *ImGui::GetFont(), unit,
-                                                  {pos.x + indent, pos.y}, {pos.x + width, pos.y + height},
-                                                  pos.y + height * 0.5F, Theme::U32(color), name}));
+            static_cast<void>(DrawHierarchyLabel({*ImGui::GetWindowDrawList(),
+                                                  *ImGui::GetFont(),
+                                                  unit,
+                                                  {pos.x + indent, pos.y},
+                                                  {pos.x + width, pos.y + height},
+                                                  pos.y + height * 0.5F,
+                                                  Theme::U32(color),
+                                                  name}));
             ImGui::Dummy({std::min(width, indent + ImGui::CalcTextSize(name.data(), name.data() + name.size()).x), height});
         };
         if (dropAllowed_) {
             const auto *parent = dragSource_->parent ? editSession_.Find(dragSource_->parent->value) : nullptr;
-            const auto root = view.projectName.empty() ? std::string_view{kTextScope.Text(context.localization, "panel.scene")}
-                                                       : view.projectName;
+            const auto root =
+                view.projectName.empty() ? std::string_view{kTextScope.Text(context.localization, "panel.scene")} : view.projectName;
             line(parent ? std::string_view{parent->name} : root, 0, Theme::Text());
             const auto pos = ImGui::GetCursorScreenPos();
             const auto color = Theme::U32(Theme::Accent());
@@ -974,7 +979,8 @@ namespace Horo::Editor {
         ImGui::PushID(identity, end.ptr);
         ImGui::SetCursorPosX(drawLayout.outerPadding);
         const ImVec2 rowMin = ImGui::GetCursorScreenPos();
-        const HierarchyRowGeometry geometry = BuildRowGeometry(rowMin, drawLayout.listWidth, row.depth + 1, drawLayout.uiScale, node.children.empty());
+        const HierarchyRowGeometry geometry =
+            BuildRowGeometry(rowMin, drawLayout.listWidth, row.depth + 1, drawLayout.uiScale, node.children.empty());
         if (ImGui::IsMouseHoveringRect(geometry.actionsMin, geometry.actionsMax) ||
             (!node.children.empty() && ImGui::IsMouseHoveringRect(geometry.chevronMin, geometry.chevronMax)))
             ImGui::SetNextItemAllowOverlap();
@@ -1017,7 +1023,7 @@ namespace Horo::Editor {
 
     /** @copydoc HierarchyPanelView::DrawProjectRoot */
     bool HierarchyPanelView::DrawProjectRoot(const HierarchyIntentSink &emit, const RowDrawLayout &layout, const HierarchyPanelFrame &view,
-                                              const EditorGuiContext &context) {
+                                             const EditorGuiContext &context) {
         const auto &session = view.session;
         if (session.hierarchyRevealObject && session.hierarchyRevealRevision != lastReveal_) {
             rootExpanded_ = true;
@@ -1039,10 +1045,16 @@ namespace Horo::Editor {
         if (hovered || ImGui::IsItemFocused())
             draw.AddRectFilled(min, max, Theme::U32(Theme::Hover()), 3.0F * layout.uiScale);
         DrawDisclosure(draw, {min.x + row.chevron.minimum + row.chevron.Width() * 0.5F, y}, layout.uiScale, open, hovered);
-        const std::string_view title = view.projectName.empty() ? std::string_view{kTextScope.Text(context.localization, "panel.scene")}
-                                                               : view.projectName;
-        const bool truncated = DrawHierarchyLabel({draw, *ResolveFont(context.theme.fonts.sansEmphasis), Theme::TextPx::Label(),
-                                                    {min.x + row.typeIcon.minimum, min.y}, max, y, Theme::U32(Theme::Text()), title});
+        const std::string_view title =
+            view.projectName.empty() ? std::string_view{kTextScope.Text(context.localization, "panel.scene")} : view.projectName;
+        const bool truncated = DrawHierarchyLabel({draw,
+                                                   *ResolveFont(context.theme.fonts.sansEmphasis),
+                                                   Theme::TextPx::Label(),
+                                                   {min.x + row.typeIcon.minimum, min.y},
+                                                   max,
+                                                   y,
+                                                   Theme::U32(Theme::Text()),
+                                                   title});
         if (truncated && hovered)
             Ui::ShowTooltip(std::string{title}.c_str());
         return open;

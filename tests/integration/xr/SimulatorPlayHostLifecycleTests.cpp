@@ -126,8 +126,8 @@ namespace {
 
     TEST_CASE("Desktop simulator binds only an explicit origin and releases it on detach", "[xr][simulator][lifecycle]") {
         Fixture fixture;
-        auto created = SimulatorPlayHost::Create({fixture.router, fixture.host->DispatchSource(),
-                                                  Runtime::FrameSchedulerConfig{}.fixedStep, {}, true});
+        auto created = SimulatorPlayHost::Create(
+            {fixture.router, fixture.host->DispatchSource(), Runtime::FrameSchedulerConfig{}.fixedStep, {}, true});
         Require(created);
         auto &host = *created.Value();
         auto port = fixture.router.ActionCollection(fixture.context);

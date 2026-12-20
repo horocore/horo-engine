@@ -299,8 +299,7 @@ namespace Horo::Editor {
             return;
         const bool gridVisible = gridOverride_.value_or(!viewModel.hasViewportBackground && context.settings.settings.gridOverlay);
         const bool hasRenderedViewport =
-            DrawBoundViewportSurface(drawList, surfaceLayout, ImGui::GetIO().DisplayFramebufferScale, viewportSurface_,
-                                     gridVisible,
+            DrawBoundViewportSurface(drawList, surfaceLayout, ImGui::GetIO().DisplayFramebufferScale, viewportSurface_, gridVisible,
                                      viewportSurface_ ? SelectedViewportLight(viewModel, prefabActive) : nullptr);
 
         if (prefabActive) {

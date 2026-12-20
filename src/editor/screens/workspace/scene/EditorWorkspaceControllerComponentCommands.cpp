@@ -5,8 +5,8 @@
 #include "Horo/Runtime/Scene/TriggerVolumeComponent.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/sequence/SequenceSceneRecording.h"
 
@@ -108,8 +108,7 @@ namespace Horo::Editor {
                     auto state = object->editorState;
                     state.visible = cmd.editorStatePayload->visible;
                     state.locked = cmd.editorStatePayload->locked;
-                    HandleDocumentCommandResult(SceneState().commands.Execute(
-                                                    SetSceneObjectEditorStateCommand{*cmd.objectPayload, state}),
+                    HandleDocumentCommandResult(SceneState().commands.Execute(SetSceneObjectEditorStateCommand{*cmd.objectPayload, state}),
                                                 "Update object editor state");
                 }
                 break;

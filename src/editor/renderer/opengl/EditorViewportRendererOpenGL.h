@@ -53,14 +53,17 @@ namespace Horo::Editor {
         [[nodiscard]] Result<void> RequestDirectionalShadowProfile(const Render::DirectionalShadowProfile &profile) override;
 
         void RequestGrid(const EditorViewportGridOptions &options) noexcept override;
+
         /** @copydoc IEditorViewportRenderer::RequestDaylightSky */
         void RequestDaylightSky(bool enabled) noexcept override {
             daylightSky_ = enabled;
         }
+
         /** @copydoc IEditorViewportRenderer::RequestSurfacePaint */
         void RequestSurfacePaint(std::span<const EditorViewportSurfacePaint> paint) noexcept override {
             pendingPaint_ = paint;
         }
+
         void RequestLightVisualizer(const EditorViewportLightVisualizerOptions &options) noexcept override;
         [[nodiscard]] EditorViewportExtent RequestedExtent() const noexcept override;
         [[nodiscard]] Math::ClipDepthRange ClipDepthRange() const noexcept override;
@@ -98,7 +101,8 @@ namespace Horo::Editor {
                                                       const std::optional<EditorViewportDirectionalShadowView> &shadow, float aspect,
                                                       Render::RenderTargetHandle target, SurfacePaint paint, bool overlays = true);
         [[nodiscard]] Result<void> RenderCameraCrossFadeSource(const Render::StaticMeshPassDescriptor &descriptor,
-                                                               const EditorViewportCameraCrossFade &crossFade, float aspect, SurfacePaint paint);
+                                                               const EditorViewportCameraCrossFade &crossFade, float aspect,
+                                                               SurfacePaint paint);
         /** @brief Resolves the paired scene into the output, optionally blending over a resolved source camera. */
         [[nodiscard]] Result<void> ResolveSceneEdges(float weight) const;
         [[nodiscard]] Result<void> DrawShadowCascade(const Render::RenderSceneView &scene, const Render::DirectionalShadowFrame &frame,

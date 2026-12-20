@@ -213,8 +213,8 @@ namespace Horo::Editor::SceneDocumentDetail {
     };
 
     using SceneCommandDelta =
-        std::variant<CreatedObjectDelta, RenamedObjectDelta, ReparentedObjectDelta, TransformedObjectDelta, TransformedObjectsDelta, CameraChangedDelta,
-                     LightChangedDelta, TriggerVolumeChangedDelta, AudioSourceChangedDelta, CharacterChangedDelta,
+        std::variant<CreatedObjectDelta, RenamedObjectDelta, ReparentedObjectDelta, TransformedObjectDelta, TransformedObjectsDelta,
+                     CameraChangedDelta, LightChangedDelta, TriggerVolumeChangedDelta, AudioSourceChangedDelta, CharacterChangedDelta,
                      AudioListenerChangedDelta, NavigationComponentsChangedDelta, EditorStateChangedDelta, ComponentAddedDelta,
                      ComponentRemovedDelta, BehaviorsChangedDelta, GameplayComponentsChangedDelta, DeletedObjectsDelta,
                      CreatedPrefabInstanceDelta, PrefabInstanceTransformDelta, PrefabInstanceReparentDelta, DeletedPrefabInstancesDelta,
