@@ -9,6 +9,14 @@
 #include <utility>
 
 namespace Horo::Editor {
+    namespace {
+        /** @brief Check all replacement inputs before retiring any live previews. */
+        [[nodiscard]] bool ValidPreviewInputs(const PCGPreviewInputs &inputs) noexcept {
+            return inputs.spatial.IsValid() && inputs.schema && inputs.maximumPointsPerOutput > 0 &&
+                   inputs.maximumPointsPerOutput <= 65'536 && inputs.evaluation.providerContent != Sha256Digest{};
+        }
+    }  // namespace
+
     PCGWorkspaceState::Preview::Preview(const DocumentInstanceId document, std::unique_ptr<PCGPreviewSession> session) noexcept
         : document(document), session(std::move(session)) {}
 
@@ -88,8 +96,7 @@ namespace Horo::Editor {
         // Document query also enforces the workspace/document owner lane before touching preview state.
         if (const auto documents = m_pcg->documents.Snapshots(); documents.HasError())
             return Result<void>::Failure(documents.ErrorValue());
-        if (!inputs.schema || inputs.maximumPointsPerOutput == 0 || inputs.maximumPointsPerOutput > 65'536 ||
-            inputs.evaluation.providerContent == Sha256Digest{})
+        if (!ValidPreviewInputs(inputs))
             return Result<void>::Failure(MakeError(PCGDocumentError(PCGDocumentCommandFailureReason::Invalid)));
         for (auto &owner : m_pcg->previews)
             static_cast<void>(owner.session->Cancel());

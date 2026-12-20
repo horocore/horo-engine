@@ -201,6 +201,16 @@ namespace Horo::PCG {
         CHECK(snapshot.Surfaces().size() == 1);
     }
 
+    TEST_CASE("PCG spatial checks reject transferred leases without invalidating the new owner", "[unit][pcg][spatial]") {
+        auto snapshot = CapturePCGSpatialSnapshot(Candidate()).Value();
+        const auto transferred = std::move(snapshot);
+        REQUIRE_FALSE(snapshot.IsValid());
+        CheckError(ValidatePCGSpatialSnapshotCurrent(snapshot, Current()), PCGErrors::SpatialInputInvalid);
+        CheckError(ReplacePCGSpatialSnapshot(snapshot, Candidate(2, 2)), PCGErrors::SpatialReplacementInvalid);
+        REQUIRE(ValidatePCGSpatialSnapshotCurrent(transferred, Current()).HasValue());
+        CHECK(ReplacePCGSpatialSnapshot(transferred, Candidate(2, 2)).HasValue());
+    }
+
     TEST_CASE("PCG spatial replacement retains old readers and enforces lineage", "[unit][pcg][spatial]") {
         auto old = CapturePCGSpatialSnapshot(Candidate()).Value();
         const auto retainedReader = old;
