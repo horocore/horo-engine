@@ -216,9 +216,10 @@ namespace Horo::VirtualTexture {
             Cancel();
             return Return::Failure(MakeError(ExtractionCancelled));
         }
-        if (expected != read.request || active.Identity() != read.request.generation) {
+        const auto identity = active.Identity();
+        if (expected != read.request || identity != read.request.generation) {
             Cancel();
-            return Return::Failure(MakeError(ImportErrors::Stale));
+            return Return::Failure(MakeError(identity == PageGenerationId{} ? PageReadErrors::Closed : ImportErrors::Stale));
         }
         const auto snapshot = Snapshot();
         if (snapshot && !snapshot->terminalResult)

@@ -202,7 +202,10 @@ namespace Horo::VirtualTexture {
             }
             SECTION("shutdown") {
                 provider->Shutdown();
-                CHECK(job.Poll(*provider, fixture.request).HasError());
+                const auto closed = job.Poll(*provider, fixture.request);
+                REQUIRE(closed.HasError());
+                CHECK(closed.ErrorValue().code.Value() == PageReadErrors::Closed.code.Value());
+                CHECK_FALSE(job.Snapshot());
                 return;
             }
         }
@@ -220,7 +223,9 @@ namespace Horo::VirtualTexture {
         REQUIRE(job.Snapshot()->state == JobState::Succeeded);
         SECTION("same bytes reopened") {
             const auto replacement = fixture.Create();
-            CHECK(job.Poll(*replacement, original).HasError());
+            const auto stale = job.Poll(*replacement, original);
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
         }
         SECTION("newer request") {
             ++fixture.request.operation;
@@ -234,7 +239,10 @@ namespace Horo::VirtualTexture {
         }
         SECTION("provider retired") {
             provider->Shutdown();
-            CHECK(job.Poll(*provider, original).HasError());
+            const auto closed = job.Poll(*provider, original);
+            REQUIRE(closed.HasError());
+            CHECK(closed.ErrorValue().code.Value() == PageReadErrors::Closed.code.Value());
+            CHECK_FALSE(job.Snapshot());
             return;
         }
         CHECK_FALSE(job.Snapshot());
@@ -307,7 +315,14 @@ namespace Horo::VirtualTexture {
         next.Shutdown(ShutdownPolicy::Drain);
         slot.Shutdown();
         CHECK_FALSE(slot.Drained());
-        pending.Cancel();
+        SECTION("cancel pending delivery") {
+            pending.Cancel();
+        }
+        SECTION("poll the retired provider") {
+            const auto closed = pending.Poll(*current, fixture.request);
+            REQUIRE(closed.HasError());
+            CHECK(closed.ErrorValue().code.Value() == PageReadErrors::Closed.code.Value());
+        }
         CHECK(slot.Drained());
     }
 }  // namespace Horo::VirtualTexture
