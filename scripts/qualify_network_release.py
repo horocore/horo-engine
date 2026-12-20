@@ -26,6 +26,7 @@ CASES = {
     "travel": "HoroNetworkRuntimeTests::World travel handoff requires the exact prior binding and distinguishes prepare from commit",
     "reconnect": "HoroNetworkRuntimeTests::Confirmed disconnect reserves only the verified principal and requires another initial receipt",
     "shutdown": "HoroNetworkModeHostIntegrationTests::Concrete host disconnect and shutdown fence queued client travel at the canonical safe point",
+    "drain": "HoroNetworkModeHostIntegrationTests::A generation-scoped server drain excludes late arrivals and bounds established work",
     "limits": "HoroNetworkApiTests::Malformed traffic tick cancellation close and shutdown preserve bounded accounting",
     "disabled": "HoroNetworkApiTests::disabled transport instrumentation avoids extra statistics sampling",
     "compatibility": "HoroNetworkSchemaReleaseTests::Offline automation checks both verified trees in canonical role order",
@@ -36,6 +37,9 @@ CASES = {
 WORKLOADS = {(8, 128, 0), (2, 128, 0), (8, 67, 0), (8, 67, 1)}
 DIMENSIONS = {"peers": 16, "objects": 4096, "ticks": 128, "tick_hz": 20,
               "latency_ticks": 1, "loss_per_10000": 200, "clock_samples": 128}
+# NET-006.9 charges one work unit per fixed-size record.
+RECORD_BYTES = 96
+MAX_ELIGIBLE_TICKS = 32
 COUNTERS = ("packets_per_tick", "world_work", "overlap", "total_bytes", "total_lost",
             "fixture_bytes", "min_jain_ppm", "max_age", *DIMENSIONS)
 
@@ -49,6 +53,15 @@ def require(condition, reason):
         raise GateFailure(reason)
 
 
+def percentiles(line, key, reason):
+    """The scale fixture emits ordered p50/p95/p99 triples from the same 128 ticks."""
+    samples = re.findall(rf"\b{key}=([0-9]{{1,12}})/([0-9]{{1,12}})/([0-9]{{1,12}})(?= |$)", line)
+    require(len(samples) == 1, reason)
+    middle, high, tail = map(int, samples[0])
+    require(middle <= high <= tail and tail > 0, reason)
+    return middle, high, tail
+
+
 def measurement(line):
     """Copy a fixed set of numeric counters, never arbitrary test output."""
     fields = {}
@@ -56,10 +69,11 @@ def measurement(line):
         matches = re.findall(rf"\b{key}=([0-9]{{1,18}})(?= |$)", line)
         require(len(matches) == 1, "invalid_measurement")
         fields[key] = int(matches[0])
-    samples = re.findall(r"\bcpu_us=([0-9]{1,12})/([0-9]{1,12})/([0-9]{1,12})(?= |$)", line)
-    require(len(samples) == 1, "invalid_cpu_sample")
-    middle, high, tail = map(int, samples[0])
-    require(middle <= high <= tail and tail > 0, "invalid_cpu_sample")
+    middle, high, tail = percentiles(line, "cpu_us", "invalid_cpu_sample")
+    fields["ledger_p99_bytes"] = percentiles(line, "active_ledger_bytes", "invalid_ledger_sample")[2]
+    fields["scheduled_p99_bytes"] = percentiles(line, "scheduled_bytes", "invalid_traffic_sample")[2]
+    require(fields["scheduled_p99_bytes"] <= fields["world_work"] * RECORD_BYTES, "traffic_budget")
+    require(fields["max_age"] <= MAX_ELIGIBLE_TICKS, "starvation")
     fields.update(cpu_p50_us=middle, cpu_p95_us=high, cpu_p99_us=tail)
     require(all(fields[key] == expected for key, expected in DIMENSIONS.items()), "workload_changed")
     require(800000 <= fields["min_jain_ppm"] <= 1000000, "fairness")
@@ -125,7 +139,8 @@ def fingerprints(binaries):
     return result
 
 
-def qualify(build, ceiling):
+def qualify(build, ceiling, ledger_limit=None):
+    require(ledger_limit is None or ledger_limit > 0, "invalid_ledger_budget")
     require(0 < ceiling <= 1000000 // DIMENSIONS["tick_hz"], "invalid_cpu_budget")
     build = build.resolve(strict=True)
     metadata = json.loads(run_ctest(build, "--show-only=json-v1"))
@@ -136,11 +151,13 @@ def qualify(build, ceiling):
         run_ctest(build, "--timeout", "60", "--test-output-size-passed", "8192", "--output-junit", str(report))
         rows = checked_results(ET.parse(report).getroot())
     require(before == fingerprints(paths), "build_changed")
-    passed = all(row["cpu_p99_us"] <= ceiling for row in rows)
+    cpu_ok = max(row["cpu_p99_us"] for row in rows) <= ceiling
+    ledger_ok = ledger_limit is None or max(row["ledger_p99_bytes"] for row in rows) <= ledger_limit
     return {
-        "format": "horo-network-local-v1", "passed": passed, "checks": list(CASES),
+        "format": "horo-network-local-v1", "passed": cpu_ok and ledger_ok, "checks": list(CASES),
         "host_os": platform.system(), "host_arch": platform.machine(), "test_binary_sha256": before,
         "workload": "NET-006.9", "backend": "deterministic", "cpu_p99_limit_us": ceiling,
+        "ledger_p99_limit_bytes": ledger_limit, "max_eligible_ticks": MAX_ELIGIBLE_TICKS,
         "measurements": rows,
     }
 
@@ -149,9 +166,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", required=True, type=Path)
     parser.add_argument("--max-cpu-p99-us", required=True, type=int)
+    parser.add_argument("--max-ledger-p99-bytes", type=int, help="Limit p99 active replication ledger bytes in every workload")
     args = parser.parse_args()
     try:
-        result = qualify(args.build, args.max_cpu_p99_us)
+        result = qualify(args.build, args.max_cpu_p99_us, args.max_ledger_p99_bytes)
     except GateFailure as failure:
         result = {"passed": False, "reason": str(failure)}
     except (OSError, ValueError, KeyError, TypeError, IndexError, ET.ParseError, subprocess.SubprocessError):

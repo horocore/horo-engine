@@ -11,11 +11,13 @@ import qualify_network_release as gate
 
 
 def sample(rate=8, work=128, overlap=0):
+    scheduled = work * 96
     return (
         f"NET-006.9 packets_per_tick={rate} world_work={work} peers=16 overlap={overlap} objects=4096 "
         "ticks=128 tick_hz=20 latency_ticks=1 loss_per_10000=200 clock_samples=128 fixture_bytes=1207424 "
         "cohort_bytes=2952 total_bytes=1572864 total_lost=351 min_jain_ppm=990117 max_age=4 "
-        "p50/p95/p99 cpu_us=508/687/807 active_ledger_bytes=93312/96768/96768"
+        "p50/p95/p99 cpu_us=508/687/807 active_ledger_bytes=93312/96768/96768 "
+        f"scheduled_bytes={scheduled}/{scheduled}/{scheduled}"
     )
 
 
@@ -53,6 +55,12 @@ def test_any_unverified_contract_stops_qualification(reason):
     ("peers=16", "peers=16 peers=16"),
     ("min_jain_ppm=990117", "min_jain_ppm=799999"),
     ("total_lost=351", "total_lost=0"),
+    ("max_age=4", "max_age=33"),
+    ("93312/96768/96768", "0/0/0"),
+    ("93312/96768/96768", "93312/92200/96768"),
+    ("active_ledger_bytes=", "unknown="),
+    ("scheduled_bytes=", "unknown="),
+    ("12288/12288/12288", "12288/12288/12289"),
     ("508/687/807", "0/0/0"),
     ("508/687/807", "508/450/807"),
 ])
@@ -141,3 +149,30 @@ def test_runner_failure_returns_sanitized_nonzero_without_shell(tmp_path, capsys
     monkeypatch.setattr(sys, "argv", ["gate", "--build", str(tmp_path), "--max-cpu-p99-us", "900"])
     assert gate.main() == 1
     assert json.loads(capsys.readouterr().out) == {"passed": False, "reason": "qualification_unavailable"}
+
+
+@pytest.mark.parametrize("limit,passed", [(96768, True), (96767, False)])
+def test_ledger_limit_compares_the_worst_tail_and_preserves_evidence(tmp_path, monkeypatch, capsys, limit, passed):
+    build = tmp_path / "profile"
+    install_runner(monkeypatch, build)
+    original = sample
+
+    def varied(rate, work, overlap):
+        row = original(rate, work, overlap)
+        return row if overlap else row.replace("96768", "94464")
+
+    monkeypatch.setattr(sys.modules[__name__], "sample", varied)
+    monkeypatch.setattr(sys, "argv", ["gate", "--build", str(build), "--max-cpu-p99-us", "900",
+                                      "--max-ledger-p99-bytes", str(limit)])
+    assert gate.main() == (0 if passed else 1)
+    report = json.loads(capsys.readouterr().out)
+    assert report["passed"] is passed
+    assert report["ledger_p99_limit_bytes"] == limit
+    assert max(row["ledger_p99_bytes"] for row in report["measurements"]) == 96768
+    assert {row["scheduled_p99_bytes"] for row in report["measurements"]} == {6432, 12288}
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+def test_invalid_ledger_limit_is_rejected_before_start(tmp_path, limit):
+    with pytest.raises(gate.GateFailure, match="invalid_ledger_budget"):
+        gate.qualify(tmp_path, 1000, limit)

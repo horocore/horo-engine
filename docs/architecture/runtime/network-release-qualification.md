@@ -11,11 +11,14 @@ cmake --build build/net --target HoroNetworkModeHostIntegrationTests \
     HoroNetworkRuntimeTests HoroReplicationInboundApplyTests HoroNetworkApiTests \
     HoroNetworkTransportNullTests HoroNetworkPhysicsPredictionTests HoroNetworkSchemaReleaseTests
 python3 scripts/qualify_network_release.py --build build/net \
-    --max-cpu-p99-us 50000 >network-local.json
+    --max-cpu-p99-us 50000 --max-ledger-p99-bytes 131072 >network-local.json
 ```
 
 A profile must choose its own p99 CPU allowance. The example uses an entire
-20 Hz tick, the maximum accepted limit. Require exit status zero before
+20 Hz tick, the maximum accepted limit. The optional second limit allows
+128 KiB for the p99 active replication ledger across all peers in each
+workload. An omitted limit appears as `null` in the report. Choose a value
+appropriate for the target ABI. Require exit status zero before
 continuing promotion. A missing, skipped, renamed or failing case, a changed
 test executable, incomplete workload or exceeded budget fails the command.
 Keep the JSON with the build revision. Failures before measurement return a
@@ -28,7 +31,11 @@ deterministic replication fixture measures four combinations of packet
 limits, eligible work and peer overlap for 16 peers and 4096 objects.
 Each row reports 128 ticks, one tick of simulated latency and a loss setting
 of 200 per 10000. Compare timings on the same host class and build profile.
-The CPU samples cover the replication fixture only.
+The CPU samples cover the replication fixture only. Ledger bytes count the
+resident dormancy records. They exclude allocator overhead and other process
+memory. The gate also rejects eligibility ages above the configured 32 ticks
+and p99 scheduled payload beyond the per-tick work allowance of one 96-byte
+record per unit. The shutdown checks include a generation-bound server drain.
 
 The report identifies the tested binaries by SHA-256. It cannot certify a
 packaged executable, a live identity provider or another platform. Keep
