@@ -12,12 +12,6 @@
 
 namespace Horo::PCG {
     namespace {
-        constexpr std::size_t GraphEnvelopeBytes = 46;
-        constexpr std::size_t EncodedNodeHeaderBytes = 26;
-        constexpr std::size_t EncodedPinHeaderBytes = 12;
-        constexpr std::size_t EncodedEdgeBytes = 40;
-        constexpr std::size_t EncodedInputHeaderBytes = 26;
-
         template <typename T> [[nodiscard]] Result<T> Rejected(const ErrorCodeDescriptor &descriptor) {
             return Result<T>::Failure(MakeError(descriptor));
         }
@@ -145,22 +139,23 @@ namespace Horo::PCG {
 
         [[nodiscard]] bool FitsEncodedSource(const PCGGraphSourceData &data, const std::size_t maximumBytes) noexcept {
             std::size_t remaining = maximumBytes;
-            if (!ConsumeEncodedBytes(remaining, GraphEnvelopeBytes))
+            if (!ConsumeEncodedBytes(remaining, Detail::GraphEnvelopeBytes))
                 return false;
             for (const PCGGraphNode &node : data.nodes) {
-                if (!ConsumeEncodedBytes(remaining, EncodedNodeHeaderBytes) || !ConsumeEncodedBytes(remaining, node.payload.size()))
+                if (!ConsumeEncodedBytes(remaining, Detail::EncodedNodeHeaderBytes) || !ConsumeEncodedBytes(remaining, node.payload.size()))
                     return false;
                 for (const PCGGraphPin &pin : node.pins) {
                     const std::size_t defaultBytes = pin.defaultValue.has_value() ? EncodedValueBytes(*pin.defaultValue) : 0;
-                    if (!ConsumeEncodedBytes(remaining, EncodedPinHeaderBytes + defaultBytes))
+                    if (!ConsumeEncodedBytes(remaining, Detail::EncodedPinHeaderBytes + defaultBytes))
                         return false;
                 }
             }
-            if (data.edges.size() > remaining / EncodedEdgeBytes || !ConsumeEncodedBytes(remaining, data.edges.size() * EncodedEdgeBytes))
+            if (data.edges.size() > remaining / Detail::EncodedEdgeBytes ||
+                !ConsumeEncodedBytes(remaining, data.edges.size() * Detail::EncodedEdgeBytes))
                 return false;
             for (const PCGExposedInput &input : data.exposedInputs) {
                 const std::size_t valueBytes = EncodedValueBytes(input.defaultValue);
-                if (!ConsumeEncodedBytes(remaining, EncodedInputHeaderBytes + input.key.size() + valueBytes))
+                if (!ConsumeEncodedBytes(remaining, Detail::EncodedInputHeaderBytes + input.key.size() + valueBytes))
                     return false;
             }
             return true;

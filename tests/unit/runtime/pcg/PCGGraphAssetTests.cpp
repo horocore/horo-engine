@@ -1,3 +1,4 @@
+#include "../../../support/AllocationProbe.h"
 #include "Horo/PCG/PCGErrors.h"
 #include "Horo/PCG/PCGGraphAsset.h"
 
@@ -175,6 +176,51 @@ namespace Horo::PCG {
         context.limits.maximumSourceBytes = bytes.Value().size() - 1;
         RequireError(DeserializePCGGraphAsset(bytes.Value(), context), PCGErrors::GraphSourceCapacityExceeded);
         RequireError(SerializePCGGraphAsset(ValidAsset(), bytes.Value().size() - 1), PCGErrors::GraphSourceCapacityExceeded);
+    }
+
+    TEST_CASE("PCG graph source checks remaining wire bytes before reserving declared records", "[unit][pcg][graph][decode]") {
+        auto context = Context();
+        context.tier = PCGOperationalTier::High;
+        auto data = ValidData();
+        data.tier = context.tier;
+        const auto asset = PCGGraphAsset::Create(std::move(data), context).Value();
+        const auto source = SerializePCGGraphAsset(asset).Value();
+        auto truncated = source;
+        // Schema 1.1 stores three big-endian section counts after the 34-byte prefix.
+        constexpr std::size_t header = 46;
+        std::fill(truncated.begin() + 34, truncated.begin() + header, 0);
+        const auto limits = GraphSourceLimitsForTier(context.tier).Value();
+        auto declareCount = [&](std::size_t offset, std::size_t count) {
+            truncated[offset] = static_cast<std::uint8_t>(count >> 8U);
+            truncated[offset + 1] = static_cast<std::uint8_t>(count);
+        };
+        SECTION("missing nodes") {
+            truncated.resize(header);
+            declareCount(36, limits.maximumNodes);
+        }
+        SECTION("missing edges") {
+            truncated.resize(header);
+            declareCount(40, limits.maximumEdges);
+        }
+        SECTION("missing exposed inputs") {
+            truncated.resize(header);
+            declareCount(44, limits.maximumExposedInputs);
+        }
+        SECTION("pin headers leave no bytes for the declared payload") {
+            declareCount(36, 1);
+            declareCount(header + 20, limits.maximumPinsPerNode);
+            truncated.resize(header + 26 + limits.maximumPinsPerNode * 12);
+        }
+        Horo::Tests::AllocationProbe::Measurement allocations;
+        const auto rejected = [&] {
+            Horo::Tests::AllocationProbe::ScopedMeasurement probe;
+            auto result = DeserializePCGGraphAsset(truncated, context);
+            allocations = probe.Snapshot();
+            return result;
+        }();
+        RequireError(rejected, PCGErrors::GraphSourceMalformed);
+        CHECK(allocations.largestRequest < limits.maximumPinsPerNode * sizeof(PCGGraphPin));
+        REQUIRE(DeserializePCGGraphAsset(source, context).HasValue());
     }
 
     TEST_CASE("PCG graph schema migration is explicit bounded and revalidated", "[unit][pcg][graph][migration]") {

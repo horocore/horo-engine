@@ -1,6 +1,7 @@
 target_sources(HoroPCGPublicHeaderConsumer PRIVATE support/PCGNodeCatalogPublicHeaderConsumer.cpp)
 
 add_executable(HoroPCGTests
+        support/AllocationProbe.cpp
         unit/runtime/pcg/PCGNodeCatalogTests.cpp
         unit/runtime/pcg/PCGPointTransformationTests.cpp
         unit/runtime/pcg/PCGPointNoiseTests.cpp

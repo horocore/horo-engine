@@ -1,5 +1,5 @@
 #include "Horo/PCG/PCGErrors.h"
-#include "Horo/PCG/PCGGraphAsset.h"
+#include "PCGGraphAssetInternal.h"
 
 #include <algorithm>
 #include <array>
@@ -12,7 +12,6 @@
 namespace Horo::PCG {
     namespace {
         constexpr std::array<std::uint8_t, 4> GraphMagic{'H', 'P', 'C', 'G'};
-        constexpr std::size_t FixedHeaderBytes = 46;
 
         template <typename T> [[nodiscard]] Result<T> Failed(const ErrorCodeDescriptor &descriptor) {
             return Result<T>::Failure(MakeError(descriptor));
@@ -135,7 +134,7 @@ namespace Horo::PCG {
 
     /** @copydoc SerializePCGGraphAsset */
     Result<std::vector<std::uint8_t>> SerializePCGGraphAsset(const PCGGraphAsset &asset, const std::size_t maximumOutputBytes) {
-        if (maximumOutputBytes < FixedHeaderBytes || maximumOutputBytes > PCGGraphSourceHardLimits::SourceBytes)
+        if (maximumOutputBytes < Detail::GraphEnvelopeBytes || maximumOutputBytes > PCGGraphSourceHardLimits::SourceBytes)
             return Failed<std::vector<std::uint8_t>>(PCGErrors::GraphSourceCapacityExceeded);
         const PCGGraphSourceData &data = asset.Data();
         ByteWriter writer{maximumOutputBytes};
