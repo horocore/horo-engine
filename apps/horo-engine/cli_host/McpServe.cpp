@@ -39,20 +39,45 @@ namespace Horo::Application::Internal {
             }
         };
 
+        Result<void> Cancelled() {
+            return Result<void>::Failure(MakeError(Cli::CliErrors::ExecutionCancelled));
+        }
+
         Result<void> WriteReplies(const McpServeChannel &channel, const std::vector<std::string> &replies) {
             for (const auto &reply : replies) {
+                if (channel.stopped())
+                    return Cancelled();
                 if (const auto written = channel.write(reply); written.HasError())
                     return written;
             }
             return Result<void>::Success();
         }
 
-        Result<void> PumpOwners(const Mcp::McpController &controller) {
+        Result<void> PumpOwners(const Mcp::McpController &controller, const McpServeChannel &channel) {
             for (const auto owner : Owners) {
+                if (channel.stopped())
+                    return Cancelled();
                 if (const auto pumped = controller.Pump(owner); pumped.HasError())
                     return Result<void>::Failure(pumped.ErrorValue());
             }
             return Result<void>::Success();
+        }
+
+        /** @brief Recheck cancellation after application work before admitting any new requests. */
+        Result<void> DispatchRead(const McpLifetime &lifetime, const McpServeChannel &channel, const std::string_view bytes) {
+            if (channel.pumpApplication) {
+                if (auto pumped = channel.pumpApplication(); pumped.HasError())
+                    return pumped;
+                if (channel.stopped())
+                    return Cancelled();
+            }
+            // Feed limits are MCP-owned. A native chunk has at most 64 bytes/newlines.
+            auto replies = lifetime.transport->Feed(bytes);
+            if (replies.HasError())
+                return Result<void>::Failure(replies.ErrorValue());
+            if (const auto written = WriteReplies(channel, replies.Value()); written.HasError())
+                return written;
+            return PumpOwners(*lifetime.controller, channel);
         }
 
         /** @brief Runs only protocol I/O and owner pumping; the caller owns reverse shutdown on every result. */
@@ -61,22 +86,14 @@ namespace Horo::Application::Internal {
                 auto read = channel.read();
                 if (read.HasError())
                     return Result<void>::Failure(read.ErrorValue());
+                if (channel.stopped())
+                    return Cancelled();
                 if (read.Value().disconnected)
-                    break;
-                if (channel.pumpApplication) {
-                    if (auto pumped = channel.pumpApplication(); pumped.HasError())
-                        return pumped;
-                }
-                // Feed limits are MCP-owned. A native chunk has at most 64 bytes/newlines.
-                auto replies = lifetime.transport->Feed(read.Value().bytes);
-                if (replies.HasError())
-                    return Result<void>::Failure(replies.ErrorValue());
-                if (const auto written = WriteReplies(channel, replies.Value()); written.HasError())
-                    return written;
-                if (const auto pumped = PumpOwners(*lifetime.controller); pumped.HasError())
-                    return pumped;
+                    return Result<void>::Success();
+                if (auto dispatched = DispatchRead(lifetime, channel, read.Value().bytes); dispatched.HasError())
+                    return dispatched;
             }
-            return channel.stopped() ? Result<void>::Failure(MakeError(Cli::CliErrors::ExecutionCancelled)) : Result<void>::Success();
+            return Cancelled();
         }
     }  // namespace
 

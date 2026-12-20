@@ -96,6 +96,52 @@ TEST_CASE("Headless MCP discards partial frames and stops without presentation r
     REQUIRE(cancelled.ErrorValue().code.Value() == Cli::CliErrors::ExecutionCancelled.code.Value());
 }
 
+TEST_CASE("Headless MCP withdraws pending tool calls when a channel callback stops the host", "[cli][mcp]") {
+    auto adapter = std::make_shared<Adapter>();
+    Channel channel{.reads = {{R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"host.test","arguments":{}}})"
+                               "\n"}}};
+    auto view = channel.View();
+    unsigned pumps{};
+    unsigned expectedPumps = 1;
+    view.pumpApplication = [&] {
+        ++pumps;
+        channel.stop = true;
+        return Result<void>::Success();
+    };
+    SECTION("input completes after stop") {
+        expectedPumps = 0;
+        view.read = [&, read = view.read] {
+            channel.stop = true;
+            return read();
+        };
+    }
+    SECTION("the application stops during its pump") {}
+    const auto result = ServeApprovedMcp(Registry(adapter), view);
+    REQUIRE(result.HasError());
+    CHECK(result.ErrorValue().code.Value() == Cli::CliErrors::ExecutionCancelled.code.Value());
+    CHECK(pumps == expectedPumps);
+    CHECK(channel.output.empty());
+    CHECK(adapter->calls == 0);
+}
+
+TEST_CASE("Stopping after the first MCP reply suppresses remaining writes and queued owner work", "[cli][mcp]") {
+    auto adapter = std::make_shared<Adapter>();
+    Channel channel{.reads = {{R"({"jsonrpc":"2.0","id":1,"method":"tools/list"})"
+                               "\n"
+                               R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"host.test","arguments":{}}})"
+                               "\n"}}};
+    auto view = channel.View();
+    view.write = [&, write = view.write](std::string_view bytes) {
+        channel.stop = true;
+        return write(bytes);
+    };
+    const auto result = ServeApprovedMcp(Registry(adapter), view);
+    REQUIRE(result.HasError());
+    CHECK(result.ErrorValue().code.Value() == Cli::CliErrors::ExecutionCancelled.code.Value());
+    CHECK(nlohmann::json::parse(channel.output).at("id") == 1);
+    CHECK(adapter->calls == 0);
+}
+
 TEST_CASE("Headless MCP reports channel and startup failures without fallback", "[cli][mcp]") {
     Channel channel;
     REQUIRE(ServeApprovedMcp(nullptr, channel.View()).HasError());
