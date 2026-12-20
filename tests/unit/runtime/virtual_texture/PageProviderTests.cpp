@@ -49,6 +49,9 @@ namespace Horo::VirtualTexture {
         SECTION("missing page budget") {
             request.profile.maxPages = 0;
         }
+        SECTION("undefined target format policy") {
+            request.profile.formats = static_cast<PageFormats>(255);
+        }
         SECTION("no pack capacity") {
             request.limits.maximumAssets = 1;
             expected = &ImportErrors::Capacity;
@@ -406,6 +409,12 @@ namespace Horo::VirtualTexture {
         }
         SECTION("profile replacement") {
             ++request.profile.revision;
+        }
+        SECTION("target no longer accepts masks") {
+            request.profile.formats = PageFormats::Rgba8Only;
+        }
+        SECTION("same revision with a narrower but compatible layout policy") {
+            request.profile.formats = PageFormats::R8Only;
         }
         SECTION("same revision with changed limits") {
             ++request.profile.maxPages;

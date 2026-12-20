@@ -34,6 +34,8 @@ namespace Horo::VirtualTexture {
             // Only sRGB reductions changed in extraction algorithm 2. Preserve keys for unaffected images.
             const bool reducesSrgb = settings.semantic == Semantic::SrgbColor && settings.mips == MipPolicy::FullChain &&
                                      (request.width > 1 || request.height > 1);
+            // Keep the original capability word for targets accepting both pixel formats.
+            const auto capabilities = (static_cast<std::uint64_t>(profile.formats) << 1U) | profile.supportsLossless;
             const std::array<std::uint64_t, 19> fields{reducesSrgb ? 2U : 1U,
                                                        settings.version,
                                                        settings.pageSize,
@@ -49,7 +51,7 @@ namespace Horo::VirtualTexture {
                                                        profile.maxDimension,
                                                        profile.maxSourceBytes,
                                                        profile.maxPages,
-                                                       profile.supportsLossless,
+                                                       capabilities,
                                                        static_cast<std::uint64_t>(codec),
                                                        codec == PageCodec::Raw ? 0U : CompressionLevel,
                                                        target.size()};

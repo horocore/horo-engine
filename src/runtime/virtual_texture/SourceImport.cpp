@@ -132,7 +132,7 @@ namespace Horo::VirtualTexture {
                           "Supply an image with positive width and height.");
         if (const auto field = MissingProfileField(profile); !field.empty())
             return Reject(request.asset, ImportErrors::Unsupported, field,
-                          "Supply a valid target, nonzero revision and positive profile limits.");
+                          "Supply a valid target, revision, format policy and positive limits.");
         if (profile.target != request.target)
             return Reject(request.asset, ImportErrors::Unsupported, "/target", "Select the target named by the captured profile.");
         if (request.sourceRevision != currentSourceRevision)
@@ -146,6 +146,11 @@ namespace Horo::VirtualTexture {
             return Reject(request.asset, ImportErrors::InvalidSource, "/settings/semantic", "Select a mask, color or normal semantic.");
         if (request.format != *required)
             return Reject(request.asset, ImportErrors::InvalidSource, "/format", "Use R8 for masks and RGBA8 for colors and normals.");
+
+        if ((request.format == PixelFormat::R8 && profile.formats == PageFormats::Rgba8Only) ||
+            (request.format == PixelFormat::Rgba8 && profile.formats == PageFormats::R8Only))
+            return Reject(request.asset, ImportErrors::Unsupported, "/profile/formats",
+                          "Select a target that supports the required channel layout without conversion.");
 
         const std::uint64_t texels = static_cast<std::uint64_t>(request.width) * request.height;
         const auto channels = request.format == PixelFormat::R8 ? 1U : 4U;

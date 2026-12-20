@@ -128,6 +128,42 @@ namespace Horo::VirtualTexture {
         CHECK(stale.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
     }
 
+    TEST_CASE("Target page formats constrain both raw and lossless storage without conversion", "[vtx][encoding][formats]") {
+        EncodingFixture fixture;
+        std::array<std::byte, 12> rgba{};
+        bool color{};
+        SECTION("raw mask") {
+            fixture.request.settings.compression = Compression::Raw;
+        }
+        SECTION("lossless mask") {}
+        SECTION("raw color") {
+            color = true;
+            fixture.request.settings.compression = Compression::Raw;
+        }
+        SECTION("lossless color") {
+            color = true;
+        }
+        if (color) {
+            fixture.request.format = PixelFormat::Rgba8;
+            fixture.request.settings.semantic = Semantic::SrgbColor;
+            fixture.request.pixels = rgba;
+        }
+        const auto unrestricted = fixture.Resolve();
+        fixture.profile.formats = color ? PageFormats::R8Only : PageFormats::Rgba8Only;
+        const auto denied = PageEncoding::Resolve(fixture.request, 3, fixture.profile);
+        REQUIRE(denied.HasError());
+        CHECK(denied.ErrorValue().code.Value() == ImportErrors::Unsupported.code.Value());
+        REQUIRE(denied.ErrorValue().diagnostics.size() == 1);
+        CHECK(denied.ErrorValue().diagnostics.front().path == "/profile/formats");
+        fixture.profile.formats = color ? PageFormats::Rgba8Only : PageFormats::R8Only;
+        const auto supported = fixture.Resolve();
+        CHECK(supported.Codec() == unrestricted.Codec());
+        CHECK(supported.SettingsDigest() != unrestricted.SettingsDigest());
+        CHECK(supported.SettingsDigest() == fixture.Resolve().SettingsDigest());
+        fixture.profile.formats = static_cast<PageFormats>(255);
+        CHECK(PageEncoding::Resolve(fixture.request, 3, fixture.profile).HasError());
+    }
+
     TEST_CASE("Virtual texture encoding refuses invalid worker buffers and cancellation", "[vtx][encoding]") {
         const auto plan = EncodingFixture{}.Resolve();
         std::vector<std::byte> page(plan.PageBytes());

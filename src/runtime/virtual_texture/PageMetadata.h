@@ -20,7 +20,11 @@ namespace Horo::VirtualTexture::Detail {
             return "/profile/maxDimension";
         if (!profile.maxSourceBytes)
             return "/profile/maxSourceBytes";
-        return profile.maxPages ? std::string_view{} : "/profile/maxPages";
+        if (!profile.maxPages)
+            return "/profile/maxPages";
+        if (profile.formats > PageFormats::Rgba8Only)
+            return "/profile/formats";
+        return {};
     }
 
     /** @brief Rejects incomplete configuration before any provider access. */

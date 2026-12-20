@@ -94,7 +94,11 @@ Tangent normals use signed RGB sums normalized to unit length
 before quantization, with positive Z as the fallback for exact cancellation.
 
 `PageEncoding::Resolve` selects raw storage or zlib-wrapped DEFLATE at level 6
-for the exact target. Unsupported lossless requests fail. The effective settings
+for the exact target. The target accepts both decoded layouts by default or
+can restrict admission to R8 masks or RGBA8 color and normals. Unsupported
+layouts and lossless requests fail before extraction. No channel conversion
+is implicit. The capability word retains lossless support in bit 0 and the
+profile’s layout policy in bits 1–2, preserving the original default keys. The effective settings
 digest includes the schema, source revision, image semantics and dimensions,
 filter and page geometry, profile limits and revision, target name, codec,
 algorithm version and encoder version. The Assets host combines this digest with
