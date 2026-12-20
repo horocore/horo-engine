@@ -3,6 +3,7 @@
 #include "Horo/VirtualTexture/PageProviderSlot.h"
 #include "RecordingImmutableFiles.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <span>
 #include <utility>
@@ -113,6 +114,24 @@ namespace Horo::TerrainVirtualTexture {
         const auto rejected = CaptureLayerMask(f.Input());
         REQUIRE(rejected.HasError());
         CHECK(rejected.ErrorValue().code.Value() == Vtx::ImportErrors::InvalidSource.code.Value());
+    }
+
+    TEST_CASE("A projected terrain mask cannot accept edits bypassing its source evidence", "[terrain][vtx][recapture]") {
+        Fixture f;
+        const auto input = f.Input();
+        const auto mask = CaptureLayerMask(input).Value();
+        const auto base = mask->Revision();
+        auto next = base;
+        ++next.sourceRevision;
+        ++next.operation;
+        const std::array pixel{std::byte{127}};
+        const auto edited = mask->ReplaceRegion(base, next, {0, 0, 1, 1, pixel});
+        REQUIRE(edited.HasError());
+        CHECK(edited.ErrorValue().code.Value() == Vtx::ImportErrors::Unsupported.code.Value());
+        CHECK(mask->Revision() == base);
+        CHECK(f.files.stores == 0);
+        Vtx::PageCookOptions options{4, 65536, 131072, {}, base.dependencyFingerprint};
+        CHECK(mask->Cook(base, input.profile, options, f.cache).HasValue());
     }
 
     TEST_CASE("Terrain mask retains exact layer bytes and recooks the edited border and mip", "[terrain][vtx]") {

@@ -84,7 +84,8 @@ namespace Horo::TerrainVirtualTexture {
             const Vtx::ImportRequest request{revision.asset,         revision.sourceRevision, input.profile.target,
                                              input.profile.revision, input.settings,          source.width,
                                              source.height,          Vtx::PixelFormat::R8,    mask};
-            return Vtx::TextureCookInput::Capture(request, input.reference, input.admitted, input.profile, revision, stop);
+            return Vtx::TextureCookInput::Capture(request, input.reference, input.admitted, input.profile, revision, stop,
+                                                  Vtx::TextureCookInput::EditPolicy::RecaptureOnly);
         }
     }  // namespace
 
