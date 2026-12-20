@@ -53,6 +53,17 @@ namespace Horo::VirtualTexture {
         SECTION("undefined target format policy") {
             request.profile.formats = static_cast<PageFormats>(255);
         }
+        SECTION("the only admitted layout cannot fit one source texel") {
+            request.profile.formats = PageFormats::Rgba8Only;
+            request.profile.maxSourceBytes = 3;
+            limits.maximumPageBytes = 64 * 64 * 4;
+            expected = &ImportErrors::Capacity;
+        }
+        SECTION("the only admitted layout cannot fit its smallest decoded page") {
+            request.profile.formats = PageFormats::Rgba8Only;
+            limits.maximumPageBytes = 64 * 64 * 4 - 1;
+            expected = &ImportErrors::Capacity;
+        }
         SECTION("no pack capacity") {
             request.limits.maximumAssets = 1;
             expected = &ImportErrors::Capacity;

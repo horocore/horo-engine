@@ -282,7 +282,12 @@ namespace Horo::VirtualTexture {
             return Result<void>::Failure(MakeError(ImportErrors::InvalidSource));
         if (!Configured(request.profile))
             return Result<void>::Failure(MakeError(ImportErrors::Unsupported, "Supply a complete target profile before activation."));
-        if (!limits.maximumOutstanding || !limits.maximumAssetBytes || !limits.maximumPageBytes || request.limits.maximumAssets < 2 ||
+        const std::size_t minimumChannels = request.profile.formats == PageFormats::Rgba8Only ? 4 : 1;
+        if (request.profile.maxSourceBytes < minimumChannels ||
+            limits.maximumPageBytes < minimumChannels * MinimumPageEdge * MinimumPageEdge)
+            return Result<void>::Failure(
+                MakeError(ImportErrors::Capacity, "Budget at least one source texel and one decoded page in an admitted format."));
+        if (!limits.maximumOutstanding || !limits.maximumAssetBytes || request.limits.maximumAssets < 2 ||
             request.maximumGenerationBytes <= MinimumManifestBytes || request.limits.maximumArtifactBytes < MinimumManifestBytes)
             return Result<void>::Failure(MakeError(ImportErrors::Capacity));
         return Result<void>::Success();

@@ -57,7 +57,7 @@ namespace Horo::VirtualTexture {
         std::optional<SettingIssue> UnsupportedSetting(const ImportSettings &settings, const TargetProfile &profile) noexcept {
             if (settings.version != ImportSchemaVersion)
                 return SettingIssue{"/settings/version", "Use the supported virtual texture import schema."};
-            if (!std::has_single_bit(settings.pageSize) || settings.pageSize < 64 || settings.pageSize > 512)
+            if (!std::has_single_bit(settings.pageSize) || settings.pageSize < Detail::MinimumPageEdge || settings.pageSize > 512)
                 return SettingIssue{"/settings/pageSize", "Use a power-of-two page edge from 64 to 512 texels."};
             if (settings.border > settings.pageSize / 2)
                 return SettingIssue{"/settings/border", "Limit the border to half the page edge."};

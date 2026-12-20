@@ -10,6 +10,8 @@
 #include <string_view>
 
 namespace Horo::VirtualTexture::Detail {
+    inline constexpr std::size_t MinimumPageEdge = 64;
+
     /** @brief Returns the first missing profile field or an empty path for a complete configuration. */
     inline std::string_view MissingProfileField(const TargetProfile &profile) noexcept {
         if (!profile.target.IsValid())
