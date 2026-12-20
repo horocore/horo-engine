@@ -1,4 +1,5 @@
 #include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Foundation/JobAdmission.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/VirtualTexture/PageProviderSlot.h"
 #include "PageProviderFixture.h"
@@ -130,10 +131,16 @@ namespace Horo::VirtualTexture {
         const auto rejected = provider->ReadAsync(jobs, small);
         REQUIRE(rejected.HasError());
         CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Capacity.code.Value());
-        CHECK(provider->ReadAsync(jobs, fixture.request).HasError());
+        const auto pressure = provider->ReadAsync(jobs, fixture.request);
+        REQUIRE(pressure.HasError());
+        CHECK(pressure.ErrorValue().code.Value() == PageReadErrors::Busy.code.Value());
+        REQUIRE(pressure.ErrorValue().cause.Get());
+        CHECK(IsJobAdmissionPressure(*pressure.ErrorValue().cause.Get()));
         CHECK(provider->BeginRead(fixture.request).HasValue());
         jobs.Shutdown(ShutdownPolicy::Cancel);
-        CHECK(provider->ReadAsync(jobs, fixture.request).HasError());
+        const auto stopped = provider->ReadAsync(jobs, fixture.request);
+        REQUIRE(stopped.HasError());
+        CHECK(stopped.ErrorValue().code.Value() != PageReadErrors::Busy.code.Value());
         CHECK(provider->BeginRead(fixture.request).HasValue());
     }
 

@@ -1,5 +1,6 @@
 #include "Horo/VirtualTexture/PageProvider.h"
 
+#include "Horo/Foundation/JobAdmission.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "PublicationRead.h"
 #include "TextureCompatibility.h"
@@ -34,8 +35,8 @@ namespace Horo::VirtualTexture {
         const ErrorCodeDescriptor Busy{.domain = ErrorDomainId{"horo.vtx.provider"},
                                        .code = ErrorCode{"vtx.provider.busy"},
                                        .defaultSeverity = ErrorSeverity::Info,
-                                       .summary = "All virtual texture read slots are reserved.",
-                                       .remediationHint = "Retry after a reservation is released.",
+                                       .summary = "Virtual texture read or scheduler capacity is exhausted.",
+                                       .remediationHint = "Retry when read and scheduler capacity are available.",
                                        .retryable = true,
                                        .deprecatedBy = std::nullopt};
     }  // namespace PageReadErrors
@@ -264,8 +265,12 @@ namespace Horo::VirtualTexture {
                 work->output.emplace(std::move(decoded).Value());
                 return context.UpdateProgress("page.decode", 1.0F);
             });
-            if (job.HasError())
-                return Return::Failure(job.ErrorValue());
+            if (job.HasError()) {
+                auto error = std::move(job).ErrorValue();
+                if (IsJobAdmissionPressure(error))
+                    return Return::Failure(WrapError(PageReadErrors::Busy, std::move(error)));
+                return Return::Failure(std::move(error));
+            }
             operation->job = std::move(job).Value();
             return Return::Success(PageReadJob(std::move(operation)));
         } catch (const std::bad_alloc &) {
