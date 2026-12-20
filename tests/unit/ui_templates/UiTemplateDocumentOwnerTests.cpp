@@ -416,6 +416,71 @@ namespace Horo::UiTemplates {
         CHECK(read(encoded.Value()).HasValue());
     }
 
+    TEST_CASE("Template source lookups use only the retained leases that expanded each dependency",
+              "[runtime_ui][template][catalog-lifetime]") {
+        auto document = Document();
+        auto root = Source(1);
+        auto dependency = Source(2);
+        SerializedUiId asset{};
+        asset.back() = 2;
+        dependency.dependency.asset = {Assets::AssetId::FromBytes(asset)};
+        auto reference = Reference(2);
+        reference.asset = dependency.dependency.asset;
+        const auto schemas = Catalog(root);
+        const auto catalog = [&](std::vector<UiTemplateDocument> sources) {
+            auto result = UiTemplateCatalog::Create(std::move(sources), schemas->Schemas(), {});
+            REQUIRE(result.HasValue());
+            return std::make_shared<UiTemplateCatalog>(std::move(result).Value());
+        };
+
+        const auto checkRetirement = [&] {
+            auto second = SecondInstance();
+            second.accepted = reference;
+            document.instances.push_back(second);
+            const auto firstCatalog = catalog({root, dependency});
+            const auto secondCatalog = catalog({dependency});
+            const std::array leases{UiTemplateCatalogLease{Reference(1), firstCatalog}, UiTemplateCatalogLease{reference, secondCatalog}};
+            const auto owner = UiTemplateDocumentOwner::Create(document, leases, schemas, UiTemplateLimits{});
+            REQUIRE(owner.HasValue());
+            const auto snapshot = owner.Value()->Capture();
+            REQUIRE(snapshot.AcceptedTemplate(reference).HasValue());
+            REQUIRE(snapshot.AcceptedTemplateSource(reference).HasValue());
+            secondCatalog->Shutdown();
+            const auto typed = snapshot.AcceptedTemplate(reference);
+            const auto bytes = snapshot.AcceptedTemplateSource(reference);
+            REQUIRE(typed.HasError());
+            REQUIRE(bytes.HasError());
+            CHECK(typed.ErrorValue().code.Value() == UiErrors::TemplateGraphShutdown.code.Value());
+            CHECK(bytes.ErrorValue().code.Value() == UiErrors::TemplateGraphShutdown.code.Value());
+            CHECK(snapshot.AcceptedTemplate(Reference(1)).HasValue());
+            CHECK(snapshot.Flatten().HasValue());
+        };
+
+        SECTION("An unrelated catalog entry is outside the accepted closure") {
+            const auto owner = UiTemplateDocumentOwner::Create(document, catalog({root, dependency}));
+            REQUIRE(owner.HasValue());
+            const auto snapshot = owner.Value()->Capture();
+            const auto typed = snapshot.AcceptedTemplate(reference);
+            const auto bytes = snapshot.AcceptedTemplateSource(reference);
+            REQUIRE(typed.HasError());
+            REQUIRE(bytes.HasError());
+            CHECK(typed.ErrorValue().code.Value() == UiErrors::TemplateMissing.code.Value());
+            CHECK(bytes.ErrorValue().code.Value() == UiErrors::TemplateMissing.code.Value());
+        }
+        SECTION("An incidental copy cannot replace a retired direct lease") {
+            checkRetirement();
+        }
+        SECTION("A nested dependency can be shared with a second instance") {
+            root.nested = {{Identity<UiTemplateInstanceId>(3), root.root, reference, document.instances.front().arguments, {}}};
+            const auto owner = UiTemplateDocumentOwner::Create(document, catalog({root, dependency}));
+            REQUIRE(owner.HasValue());
+            const auto snapshot = owner.Value()->Capture();
+            CHECK(snapshot.AcceptedTemplate(reference).HasValue());
+            CHECK(snapshot.AcceptedTemplateSource(reference).HasValue());
+            checkRetirement();
+        }
+    }
+
     TEST_CASE("Template owner rejects retired schema authority and mismatched catalog leases on reopen",
               "[runtime_ui][template][catalog-lifetime]") {
         const auto live = Catalog(Source(1));
