@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
+#include <memory>
+#include <utility>
 #include <catch2/catch_test_macros.hpp>
 
 namespace Horo::VirtualTexture {
@@ -44,11 +47,13 @@ namespace Horo::VirtualTexture {
                 return std::move(result).Value();
             }
 
-            Result<Assets::AssetCookGeneration> Publish(const PageGenerationLease &prior, const PageGenerationLease &candidate) {
+            Result<Assets::AssetCookGeneration> Publish(const PageGenerationLease &prior, const PageGenerationLease &candidate,
+                                                       std::function<Result<void>()> afterWriterAcquired = {}) {
                 auto lock = files.native.TryAcquireExclusive(root.path / ".cook-writer.lock", "virtual texture fixture");
                 REQUIRE(lock.HasValue());
                 Application::VirtualTexturePublication host{root.path, profile.target, options.limits, maximumBytes, {.files = &files}};
                 host.policy.writerLease = &lock.Value();
+                host.policy.afterWriterAcquired = std::move(afterWriterAcquired);
                 host.policy.newOperationId = [&] {
                     return Result<Assets::AssetId>::Success(Assets::AssetId::FromBytes({99, ++operation}));
                 };
@@ -116,6 +121,42 @@ namespace Horo::VirtualTexture {
         CHECK(project.Publish({}, first).HasError());
         CHECK(Assets::ResolveCurrentCookGeneration(project.files, project.root.path).Value().manifestDigest ==
               published.Value().manifestDigest);
+    }
+
+    TEST_CASE("Texture publication pins the admitted leases across the writer checkpoint", "[vtx][publication][native]") {
+        Project project;
+        auto previous = project.Cook();
+        REQUIRE(project.Publish({}, previous).HasValue());
+        ++project.request.sourceRevision;
+        const auto current = project.Cook();
+        const auto ready = project.Publish(previous, current);
+        REQUIRE(ready.HasValue());
+        ++project.request.sourceRevision;
+        auto candidate = project.Cook();
+        SECTION("rebinding the caller's stale base cannot authorize replacement") {
+            const auto rejected = project.Publish(previous, candidate, [&] {
+                previous = current;
+                return Result<void>::Success();
+            });
+            REQUIRE(previous == current);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        }
+        SECTION("dropping the caller's last candidate lease cannot invalidate a pending publication") {
+            const std::weak_ptr<const PageGeneration> observed = candidate;
+            const auto rejected = project.Publish(current, candidate, [&] {
+                candidate.reset();
+                CHECK_FALSE(observed.expired());
+                return Result<void>::Failure(MakeError(ExtractionCancelled));
+            });
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+            CHECK(observed.expired());
+        }
+        const auto selected = Assets::ResolveCurrentCookGeneration(project.files, project.root.path);
+        REQUIRE(selected.HasValue());
+        CHECK(selected.Value().manifestDigest == ready.Value().manifestDigest);
+        CHECK(Assets::ReadCookGenerationContents(project.files, ready.Value(), project.maximumBytes).HasValue());
     }
 
     TEST_CASE("Texture cancellation or publication failure never selects a partial replacement", "[vtx][publication][native]") {
