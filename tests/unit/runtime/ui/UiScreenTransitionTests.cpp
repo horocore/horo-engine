@@ -412,6 +412,40 @@ namespace Horo::Runtime::Ui {
             CHECK(f.screen.Progress().operation.sequence == 3);
         }
 
+        TEST_CASE("Screen composition rejects a completed closure after losing its asset authority",
+                  "[runtime_ui][screen_transition][stale]") {
+            Fixture f;
+            f.Boot();
+            auto old = f.screen.Acquire().Value();
+            const auto operation = f.screen.Begin(f.Request(2), 1).Value();
+            f.Pump();
+            bool stopped = false;
+            SECTION("registry replaced before the host consumes the load") {
+                f.Publish(2);
+            }
+            SECTION("registry replaced between asset preparation and composition") {
+                REQUIRE(f.screen.PrepareAssets(operation, 1).HasValue());
+                REQUIRE(f.screen.LoadedDocument());
+                f.Publish(2);
+            }
+            SECTION("loader stopped before the host consumes the load") {
+                f.loader.Shutdown();
+                stopped = true;
+            }
+            const auto result = f.screen.PrepareAssets(operation, 2);
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == UiErrors::AssetRegistryStale.code.Value());
+            CHECK(f.screen.Progress().state == UiScreenTransitionState::Failed);
+            CHECK_FALSE(f.screen.LoadedDocument());
+            CHECK(f.screen.IsCurrent(old));
+            REQUIRE(f.screen.CollectRetired().HasValue());
+            if (!stopped) {
+                f.Ready(3, 3);
+                CHECK(f.screen.Commit(f.screen.Progress().operation, UiStructuralCommitPoint::ApplyQueuedOwnerThreadCommands, 3) ==
+                      UiScreenTransitionCommitResult::Committed);
+            }
+        }
+
         TEST_CASE("A prepared screen cannot publish after its asset authority changes", "[runtime_ui][screen_transition][stale]") {
             Fixture f;
             bool initial = false;

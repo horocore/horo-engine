@@ -79,6 +79,19 @@ namespace Horo::Runtime::Ui {
             return Result<void>::Failure(*failures.detail);
         }
 
+        /** @brief Consume the result once, then recheck its publication on every composition request. */
+        Result<void> AdmitAssets() {
+            if (!loaded) {
+                auto result = loading->TakeResult();
+                if (result.HasError())
+                    return Reject(result.ErrorValue());
+                loaded.emplace(std::move(result).Value());
+            }
+            if (!loading->HasCurrentPublication())
+                return Reject(MakeError(UiErrors::AssetRegistryStale));
+            return Result<void>::Success();
+        }
+
         /** @brief Reads the current exact route guard without changing route ownership. */
         Result<UiRouteStackGuard> Guard() const {
             if (!current || !current->Current())
@@ -311,19 +324,17 @@ namespace Horo::Runtime::Ui {
         if (const auto progress = Poll(now); progress.state != LoadCompleted && progress.state != AwaitingComposition)
             return Failure() ? Result<void>::Failure(*Failure()) : Fail<void>(UiErrors::AssetLoadNotReady);
         auto &s = *storage_;
-        if (s.loaded)
-            return Result<void>::Success();
-        auto loaded = s.loading->TakeResult();
-        if (loaded.HasError())
-            return s.Reject(loaded.ErrorValue());
-        s.loaded.emplace(std::move(loaded).Value());
+        if (auto admitted = s.AdmitAssets(); admitted.HasError())
+            return admitted;
         s.progress.state = AwaitingComposition;
         return Result<void>::Success();
     }
 
     /** @copydoc UiScreenTransition::LoadedDocument */
     const CookedUiDocument *UiScreenTransition::LoadedDocument() const noexcept {
-        return storage_ && !storage_->collecting && storage_->loaded ? &storage_->loaded->document : nullptr;
+        return storage_ && !storage_->collecting && storage_->loaded && storage_->loading->HasCurrentPublication()
+                   ? &storage_->loaded->document
+                   : nullptr;
     }
 
     /** @copydoc UiScreenTransition::Prepare */
