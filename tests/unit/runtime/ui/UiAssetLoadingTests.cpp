@@ -379,14 +379,14 @@ namespace Horo::Runtime::Ui {
             JobSystem jobs{JobSystemConfig{2, 16}};
             Assets::AssetLoadService assetLoads{jobs, provider.Value(), 4};
             UiRuntimeAssetLoadService loader{registry, assetLoads};
-            const auto load = [&] {
-                auto request = loader.LoadAsync(registry.Snapshot(), Request(root, rootType));
+            const auto load = [&](UiRuntimeAssetLoadService &service) {
+                auto request = service.LoadAsync(registry.Snapshot(), Request(root, rootType));
                 REQUIRE(request.HasValue());
                 auto handle = std::move(request).Value();
                 REQUIRE(handle.Wait().HasValue());
                 return handle.TakeResult();
             };
-            auto result = load();
+            auto result = load(loader);
             REQUIRE(result.HasValue());
             auto prepared = std::move(result).Value().CreateInstance({UiOwnershipGeneration::Create(3).Value(), 1, 1});
             REQUIRE(prepared.HasValue());
@@ -400,11 +400,26 @@ namespace Horo::Runtime::Ui {
             REQUIRE(ResolveUiLocalizedAssets(instance, german, selection).HasValue());
             REQUIRE(selection.front() == neutral);
 
+            const auto checkMissingNeutral = [&](UiRuntimeAssetLoadService &service) {
+                const auto rejected = load(service);
+                REQUIRE(rejected.HasError());
+                const auto &error = rejected.ErrorValue();
+                CHECK(error.code.Value() == UiErrors::AssetMissing.code.Value());
+                CHECK(error.message.find(neutral.ToString()) != std::string::npos);
+                CHECK(error.message.find(texture.Value()) != std::string::npos);
+            };
+            Assets::MemoryAssetProvider incomplete;
+            incomplete.Insert(root, Artifact(root, rootType, {bytes.begin(), bytes.end()}));
+            incomplete.Insert(variant, Artifact(variant, texture, {7}));
+            Assets::AssetLoadService incompleteLoads{jobs, incomplete, 4};
+            UiRuntimeAssetLoadService incompleteLoader{registry, incompleteLoads};
+            checkMissingNeutral(incompleteLoader);
+            incompleteLoader.Shutdown();
+            incompleteLoads.Shutdown();
+
             REQUIRE(registry.Publish({Record(root, rootType), Record(variant, texture)}).status ==
                     Assets::AssetRegistryBuildStatus::Complete);
-            const auto rejected = load();
-            REQUIRE(rejected.HasError());
-            CHECK(rejected.ErrorValue().code.Value() == UiErrors::AssetMissing.code.Value());
+            checkMissingNeutral(loader);
             CHECK(instance.State() == UiRuntimeInstanceState::Active);
             REQUIRE(instance.FindAsset(neutral) != nullptr);
             CHECK(instance.FindAsset(neutral)->payload->front() == 8);
