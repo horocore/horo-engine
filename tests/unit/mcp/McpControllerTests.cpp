@@ -7,6 +7,7 @@
 #include "Horo/Mcp/McpLocalTransport.h"
 #include "McpAuthorizationTestSupport.h"
 
+#include <algorithm>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
@@ -18,6 +19,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 using namespace Horo;
 using namespace Horo::Mcp;
@@ -212,6 +214,24 @@ namespace {
         REQUIRE(result.HasValue());
         return std::move(result).Value();
     }
+
+    /** @brief Opens both adapter types against the same registry, controller and admission policy. */
+    struct Clients {
+        std::shared_ptr<McpInProcessAdapter> embedded;
+        std::shared_ptr<McpLocalTransport> local;
+
+        explicit Clients(const std::shared_ptr<McpController> &controller) {
+            auto manager = McpSessionManager::Create(controller, {}, Test::Authorization());
+            REQUIRE(manager.HasValue());
+            const auto admission = Test::Authenticate({.clientIdentity = "test-client", .registryRevision = 1});
+            auto direct = McpInProcessAdapter::Start(manager.Value(), admission);
+            auto transport = McpLocalTransport::Start(manager.Value(), admission);
+            REQUIRE(direct.HasValue());
+            REQUIRE(transport.HasValue());
+            embedded = std::move(direct).Value();
+            local = std::move(transport).Value();
+        }
+    };
 
     /** @brief Sends a JSON-RPC request through the local transport and returns its successful result. */
     nlohmann::json LocalResult(McpLocalTransport &transport, const McpRequest &request) {
@@ -614,27 +634,20 @@ TEST_CASE("Local and in-process MCP replies redact nested Save failure details",
         return Result<nlohmann::json>::Failure(std::move(failure));
     };
     auto controller = Controller(adapter);
-    auto manager = McpSessionManager::Create(controller, {}, Test::Authorization());
-    REQUIRE(manager.HasValue());
-    const auto admission = Test::Authenticate({.clientIdentity = "test-client", .registryRevision = 1});
-    const auto embedded = McpInProcessAdapter::Start(manager.Value(), admission);
-    const auto local = McpLocalTransport::Start(manager.Value(), admission);
-    REQUIRE(embedded.HasValue());
-    REQUIRE(local.HasValue());
-    const auto embeddedCall = embedded.Value()->Call(Call("embedded-save"));
+    const auto [embedded, local] = Clients(controller);
+    const auto embeddedCall = embedded->Call(Call("embedded-save"));
     REQUIRE(embeddedCall.HasValue());
-    const auto localCall = LocalResult(*local.Value(), Call("local-save"));
+    const auto localCall = LocalResult(*local, Call("local-save"));
     REQUIRE(controller->BindOwner(McpOwnerContext::Editor).HasValue());
     const auto pumped = controller->Pump(McpOwnerContext::Editor);
     REQUIRE(pumped.HasValue());
     REQUIRE(pumped.Value() == 2);
 
-    const auto embeddedStatus = embedded.Value()->Call(
+    const auto embeddedStatus = embedded->Call(
         {.id = "embedded-status", .method = "operations/get", .params = {{"operationId", embeddedCall.Value().at("operationId")}}});
     REQUIRE(embeddedStatus.HasValue());
     const auto localStatus =
-        LocalResult(*local.Value(),
-                    {.id = "local-status", .method = "operations/get", .params = {{"operationId", localCall.at("operationId")}}});
+        LocalResult(*local, {.id = "local-status", .method = "operations/get", .params = {{"operationId", localCall.at("operationId")}}});
     CHECK(localStatus.at("status") == "failed");
     CHECK(embeddedStatus.Value().at("status") == "failed");
     const auto &failure = localStatus.at("error");
@@ -647,24 +660,61 @@ TEST_CASE("Local and in-process MCP replies redact nested Save failure details",
     CHECK(embeddedStatus.Value().dump().find("private-fixture") == std::string::npos);
 }
 
+TEST_CASE("Measure authenticated MCP discovery on both adapters", "[.][mcp-discovery-cost]") {
+    auto adapter = std::make_shared<Adapter>();
+    auto controller = Controller(adapter);
+    const auto [embedded, local] = Clients(controller);
+
+    const McpRequest request{.id = 1, .method = "tools/list"};
+    const auto expected = embedded->Call(request);
+    REQUIRE(expected.HasValue());
+    REQUIRE(expected.Value().at("tools").size() == 1);
+    REQUIRE(LocalResult(*local, request) == expected.Value());
+    constexpr std::string_view frame = R"({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}})"
+                                       "\n";
+    const auto reference = local->Feed(frame);
+    REQUIRE(reference.HasValue());
+    REQUIRE(reference.Value().size() == 1);
+
+    // Time only the host call. Keep correctness checks and sorting outside the measurement.
+    const auto measure = [](const char *name, const auto &invoke, const auto &baseline) {
+        using Clock = std::chrono::steady_clock;
+        constexpr std::size_t Samples = 2000;
+        std::vector<Clock::duration> timings(Samples);
+        for (auto &elapsed : timings) {
+            const auto start = Clock::now();
+            const auto response = invoke();
+            elapsed = Clock::now() - start;
+            if (response.HasError() || response.Value() != baseline)
+                FAIL("Discovery changed during measurement");
+        }
+        std::ranges::sort(timings);
+        const auto percentile = [&](std::size_t percent) {
+            return std::chrono::duration<double, std::micro>(timings[Samples * percent / 100 - 1]).count();
+        };
+        SUCCEED(name << " discovery (us), p50 " << percentile(50) << ", p95 " << percentile(95) << ", p99 " << percentile(99));
+    };
+    measure("embedded", [&] {
+        return embedded->Call(request);
+    }, expected.Value());
+    measure("local", [&] {
+        return local->Feed(frame);
+    }, reference.Value());
+    CHECK(adapter->calls == 0);
+}
+
 TEST_CASE("local and embedded MCP adapters share queued execution and request cancellation", "[mcp][controller]") {
     auto adapter = std::make_shared<Adapter>();
     auto controller = Controller(adapter);
-    auto manager = McpSessionManager::Create(controller, {}, Test::Authorization());
-    REQUIRE(manager.HasValue());
-    const McpSessionAdmission admission = Test::Authenticate({.clientIdentity = "test-client", .registryRevision = 1});
-    auto embedded = McpInProcessAdapter::Start(manager.Value(), admission);
-    auto local = McpLocalTransport::Start(manager.Value(), admission);
-    REQUIRE(embedded.HasValue());
-    REQUIRE(local.HasValue());
-    const auto first = embedded.Value()->Call(Call("embedded"));
+    const auto [embedded, local] = Clients(controller);
+    const auto first = embedded->Call(Call("embedded"));
     REQUIRE(first.HasValue());
-    const auto second = LocalResult(*local.Value(), Call("local"));
+    const auto second = LocalResult(*local, Call("local"));
     CHECK(first.Value()["status"] == "queued");
     CHECK(second["status"] == "queued");
     CHECK(adapter->calls == 0);
-    REQUIRE(embedded.Value()->Cancel("embedded").HasValue());
-    REQUIRE(local.Value()
+    REQUIRE(embedded->Cancel("embedded").HasValue());
+    REQUIRE(local
                 ->Feed(R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"local"}})"
                        "\n")
                 .HasValue());
@@ -672,12 +722,40 @@ TEST_CASE("local and embedded MCP adapters share queued execution and request ca
     CHECK(controller->Pump(McpOwnerContext::Editor).Value() == 0);
     CHECK(adapter->calls == 0);
     const auto firstStatus =
-        embedded.Value()->Call({.id = "status", .method = "operations/get", .params = {{"operationId", first.Value()["operationId"]}}});
+        embedded->Call({.id = "status", .method = "operations/get", .params = {{"operationId", first.Value()["operationId"]}}});
     REQUIRE(firstStatus.HasValue());
     CHECK(firstStatus.Value()["status"] == "cancelled");
     const auto secondStatus =
-        LocalResult(*local.Value(), {.id = "status", .method = "operations/get", .params = {{"operationId", second.at("operationId")}}});
+        LocalResult(*local, {.id = "status", .method = "operations/get", .params = {{"operationId", second.at("operationId")}}});
     CHECK(secondStatus.at("status") == "cancelled");
+}
+
+TEST_CASE("MCP terminal retention evicts completed calls without losing queued work", "[mcp][controller]") {
+    auto adapter = std::make_shared<Adapter>();
+    auto controller = Controller(adapter, {.maximumRecent = 1});
+    const auto [embedded, local] = Clients(controller);
+    REQUIRE(controller->BindOwner(McpOwnerContext::Editor).HasValue());
+    const auto pending = LocalResult(*local, Call("pending"));
+    const auto first = embedded->Call(Call("retry"));
+    REQUIRE(first.HasValue());
+    REQUIRE(embedded->Cancel("retry").HasValue());
+    const auto second = embedded->Call(Call("retry"));
+    REQUIRE(second.HasValue());
+    REQUIRE(second.Value().at("operationId") != first.Value().at("operationId"));
+    REQUIRE(embedded->Cancel("retry").HasValue());
+    const auto status = [](const nlohmann::json &ticket) {
+        return McpRequest{.id = "status", .method = "operations/get", .params = {{"operationId", ticket.at("operationId")}}};
+    };
+    const auto evicted = embedded->Call(status(first.Value()));
+    REQUIRE(evicted.HasError());
+    CHECK(evicted.ErrorValue().code.Value() == McpErrors::OperationUnavailable.code.Value());
+    const auto retained = embedded->Call(status(second.Value()));
+    REQUIRE(retained.HasValue());
+    CHECK(retained.Value().at("status") == "cancelled");
+    CHECK(LocalResult(*local, status(pending)).at("status") == "queued");
+    REQUIRE(controller->Pump(McpOwnerContext::Editor).Value() == 1);
+    CHECK(LocalResult(*local, status(pending)).at("status") == "succeeded");
+    CHECK(adapter->calls == 1);
 }
 
 TEST_CASE("MCP cancellation racing a running completion publishes one terminal result", "[mcp][controller]") {
