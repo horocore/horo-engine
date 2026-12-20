@@ -307,6 +307,41 @@ namespace Horo::Runtime::Ui {
             }
         }
 
+        TEST_CASE("Localized source fields share the configured text bound across serialization and migration",
+                  "[runtime_ui][document][serialization][localization]") {
+            constexpr UiDocumentSchemaVersion legacy{1, 0};
+            const std::array steps{UiDocumentMigrationStep{legacy, CurrentUiDocumentSchemaVersion, &UpgradeToCurrent}};
+            auto wire = nlohmann::json::parse(SerializeUiDocument(MakeDocument(legacy)).Value());
+            auto &message = wire.at("localizedTexts").at(0);
+            std::size_t bytes = 65;
+            SECTION("fallback") {
+                message["fallback"] = std::string(bytes, 'x');
+            }
+            SECTION("typed text argument") {
+                message.at("arguments").at(0)["value"] = {{"type", "text"}, {"value", std::string(bytes, 'x')}};
+            }
+            SECTION("localization key") {
+                message["localKey"] = std::string(bytes, 'a');
+            }
+            SECTION("localized asset UUID") {
+                bytes = Asset(6).ToString().size();
+            }
+            const auto payload = wire.dump();
+            UiDocumentSerializationLimits limits;
+            limits.maximumTextBytes = bytes;
+            const auto source = DeserializeUiDocument(payload, limits);
+            REQUIRE(source.HasValue());
+            const auto original = SerializeUiDocument(source.Value(), limits);
+            REQUIRE(original.HasValue());
+            REQUIRE(MigrateUiDocument(source.Value(), CurrentUiDocumentSchemaVersion, steps, limits).HasValue());
+
+            --limits.maximumTextBytes;
+            CHECK(DeserializeUiDocument(payload, limits).HasError());
+            CHECK(SerializeUiDocument(source.Value(), limits).HasError());
+            CHECK(MigrateUiDocument(source.Value(), CurrentUiDocumentSchemaVersion, steps, limits).HasError());
+            CHECK(SerializeUiDocument(source.Value()).Value() == original.Value());
+        }
+
         TEST_CASE("Runtime UI localized document serialization rejects invalid policy and typed argument payloads",
                   "[runtime_ui][document][serialization][localization]") {
             const auto encoded = SerializeUiDocument(MakeDocument()).Value();
