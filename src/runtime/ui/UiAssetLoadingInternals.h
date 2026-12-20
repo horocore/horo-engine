@@ -57,7 +57,8 @@ namespace Horo::Runtime::Ui {
         /** @brief A terminal request retains its slot while a provider still owns an in-flight read. */
         [[nodiscard]] bool CanRetire(const std::shared_ptr<UiRuntimeAssetLoadHandle::Request> &request) noexcept;
 
-        /** @brief Joins the immutable child handle set after the UI request reaches its terminal state. */
-        void DrainRequest(const std::shared_ptr<UiRuntimeAssetLoadHandle::Request> &request) noexcept;
+        /** @brief Joins the immutable child handle set after the UI request reaches its terminal state.
+         * @return First wait failure after attempting every remaining read, or success. */
+        [[nodiscard]] Result<void> DrainRequest(const std::shared_ptr<UiRuntimeAssetLoadHandle::Request> &request) noexcept;
     }  // namespace UiAssetLoadingDetail
 }  // namespace Horo::Runtime::Ui

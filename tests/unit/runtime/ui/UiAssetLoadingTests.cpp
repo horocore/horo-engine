@@ -662,7 +662,7 @@ namespace Horo::Runtime::Ui {
             SECTION("dependency read") {
                 provider.blocked = dependency;
             }
-            JobSystem jobs{JobSystemConfig{1, 8}};
+            JobSystem jobs{JobSystemConfig{.workerCount = 1, .maxQueuedJobs = 8, .ioWorkerCount = 1}};
             Assets::AssetLoadService assetLoads{jobs, provider};
             UiRuntimeAssetLoadService loader{registry, assetLoads, {.maximumOutstanding = 1}};
 
@@ -682,7 +682,23 @@ namespace Horo::Runtime::Ui {
                 std::this_thread::yield();
             }
             REQUIRE(provider.entered.load());
+            const auto rejectIoJoin = [&] {
+                JobDescriptor io;
+                io.resource = JobResource::Io;
+                auto observer = jobs.SubmitResult(io, [&](const CancellationToken &) {
+                    return first.Wait();
+                });
+                REQUIRE(observer.HasValue());
+                const auto joined = observer.Value().Wait();
+                REQUIRE(joined.HasError());
+                CHECK(joined.ErrorValue().code.Value() == "job.wait_capacity_deadlock");
+            };
+            const auto active = first.State();
+            rejectIoJoin();
+            CHECK(first.State() == active);
             REQUIRE(first.RequestCancel().HasValue());
+            rejectIoJoin();
+            CHECK(first.State() == UiRuntimeAssetLoadState::Cancelled);
             REQUIRE(first.TakeResult().ErrorValue().code.Value() == UiErrors::AssetLoadCancelled.code.Value());
             REQUIRE(loader.Advance().HasValue());
             const auto early = loader.LoadAsync(Request(root, type));

@@ -367,15 +367,6 @@ namespace Horo::Runtime::Ui {
                 request.state.store(UiRuntimeAssetLoadState::Failed);
             }
         }
-
-        void DrainRequestInternal(const std::shared_ptr<UiRuntimeAssetLoadHandle::Request> &request) noexcept {
-            // The terminal state publishes the last child handle set. Never hold the request lock across a join.
-            if (request->rootLoad)
-                static_cast<void>(request->rootLoad->Wait());
-            for (const auto &entry : request->dependencies)
-                if (entry.load)
-                    static_cast<void>(entry.load->Wait());
-        }
     }  // namespace
 
     namespace UiAssetLoadingDetail {
@@ -422,8 +413,18 @@ namespace Horo::Runtime::Ui {
         }
 
         /** @copydoc DrainRequest */
-        void DrainRequest(const std::shared_ptr<UiRuntimeAssetLoadHandle::Request> &request) noexcept {
-            DrainRequestInternal(request);
+        Result<void> DrainRequest(const std::shared_ptr<UiRuntimeAssetLoadHandle::Request> &request) noexcept {
+            // The terminal state publishes the last child handle set. Never hold the request lock across a join.
+            auto result = Result<void>::Success();
+            if (request->rootLoad)
+                result = request->rootLoad->Wait();
+            for (const auto &entry : request->dependencies) {
+                if (!entry.load)
+                    continue;
+                if (auto waited = entry.load->Wait(); waited.HasError() && result.HasValue())
+                    result = std::move(waited);
+            }
+            return result;
         }
     }  // namespace UiAssetLoadingDetail
 }  // namespace Horo::Runtime::Ui
