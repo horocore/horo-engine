@@ -342,7 +342,7 @@ namespace Horo::Editor {
         using namespace Prefab;
         using Return = Result<PreparedPrefabApply>;
         try {
-            if (scene.revision != command.expectedRevision || sources.RegistryRevision() != registry.Revision() ||
+            if (scene.revision != command.expectedRevision || !sources.DependencyGraph().SharesPublication(registry) ||
                 command.expectedSchema != (schemas ? schemas->Revision() : Sha256Digest{}))
                 return Return::Failure(MakeError(PrefabErrors::OverrideSourceStale));
             if (command.target.valueless_by_exception())
