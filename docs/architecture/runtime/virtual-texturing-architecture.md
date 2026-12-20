@@ -263,6 +263,13 @@ overflow keeps the most frequent pages, breaking ties by canonical coordinate.
 Check source completeness and local omission counts separately. Required
 observations fail closed on either kind of loss.
 
+For an existing pending page, `ScorePageDemand` checks the observation age
+and current read scope. Version one adds half the coverage, the integer base-two
+logarithm of frequency, mip capped at 31, one eighth of motion confidence and
+a signed bias. Clamp to 0 through 255 and keep the previous priority inside
+the configured band. A prefetch suggestion covers only this optional page.
+It cannot bypass admission or change the required flag.
+
 ### Provider replacement and publication
 
 For CPU replacement the host serializes access to one `PageProviderSlot`
