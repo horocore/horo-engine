@@ -83,30 +83,32 @@ namespace Horo::Application::TerrainCookDetail {
             return catalog;
         }
 
-        /** @brief Report stable identities and remediation only. Native paths and producer detail stay in the private receipt. */
-        void ReportFailure(Assets::AssetCookActivity &activity, const Assets::AssetId asset, const std::string_view stage,
-                           const Error &error) noexcept {
-            try {
-                const bool cancelled =
-                    ErrorChainContains(error, TerrainAuthoringCookErrors::Cancelled.domain, TerrainAuthoringCookErrors::Cancelled.code) ||
-                    ErrorChainContains(error, Assets::CookErrors::Cancelled.domain, Assets::CookErrors::Cancelled.code) ||
-                    ErrorChainContains(error, FileStorageErrors::Cancelled.domain, FileStorageErrors::Cancelled.code);
-                const auto advice = cancelled                      ? "Cook cancelled. Retry when ready."
-                                    : stage == "terrain.preflight" ? "Check the terrain cook profile and project limits."
-                                                                   : "Check the saved terrain source and dependencies, then retry.";
-                const auto message = "Terrain [" + asset.ToString() + "] " + advice;
-                activity.FailPreparation({.code = error.code, .domain = error.domain, .severity = error.severity, .message = message},
-                                         {.timestampUtc = std::chrono::system_clock::now(),
-                                          .severity = cancelled ? DiagnosticSeverity::Warning : DiagnosticSeverity::Error,
-                                          .result = cancelled ? BuildOutputResult::Cancelled : BuildOutputResult::Failed,
-                                          .stage = std::string{stage},
-                                          .code = DiagnosticCode{error.code.Value()},
-                                          .message = message});
-            } catch (...) {
-                // Optional diagnostics must not replace the preparation error. The activity still closes on destruction.
-            }
-        }
     }  // namespace
+
+    /** @copydoc ReportPreparationFailure */
+    void ReportPreparationFailure(Assets::AssetCookActivity &activity, const Assets::AssetId asset, const std::string_view stage,
+                                  const Error &error) noexcept {
+        try {
+            const bool cancelled =
+                ErrorChainContains(error, TerrainAuthoringCookErrors::Cancelled.domain, TerrainAuthoringCookErrors::Cancelled.code) ||
+                ErrorChainContains(error, Terrain::TerrainSourceErrors::Cancelled.domain, Terrain::TerrainSourceErrors::Cancelled.code) ||
+                ErrorChainContains(error, Assets::CookErrors::Cancelled.domain, Assets::CookErrors::Cancelled.code) ||
+                ErrorChainContains(error, FileStorageErrors::Cancelled.domain, FileStorageErrors::Cancelled.code);
+            const auto advice = cancelled                      ? "Cook cancelled. Retry when ready."
+                                : stage == "terrain.preflight" ? "Check the terrain cook profile and project limits."
+                                                               : "Check the saved terrain source and dependencies, then retry.";
+            const auto message = "Terrain [" + asset.ToString() + "] " + advice;
+            activity.FailPreparation({.code = error.code, .domain = error.domain, .severity = error.severity, .message = message},
+                                     {.timestampUtc = std::chrono::system_clock::now(),
+                                      .severity = cancelled ? DiagnosticSeverity::Warning : DiagnosticSeverity::Error,
+                                      .result = cancelled ? BuildOutputResult::Cancelled : BuildOutputResult::Failed,
+                                      .stage = std::string{stage},
+                                      .code = DiagnosticCode{error.code.Value()},
+                                      .message = message});
+        } catch (...) {
+            // Optional diagnostics must not replace the preparation error. The activity still closes on destruction.
+        }
+    }
 
     /** @copydoc CookAttempt */
     Result<Assets::AssetCookReport> CookAttempt(const TerrainAuthoringCookEnvironment &environment,
@@ -127,7 +129,7 @@ namespace Horo::Application::TerrainCookDetail {
             return Return::Failure(std::move(admitted).ErrorValue());
         auto activity = std::move(admitted).Value();
         const auto reject = [&](Error error) {
-            ReportFailure(activity, request.asset, stage, error);
+            ReportPreparationFailure(activity, request.asset, stage, error);
             return Return::Failure(std::move(error));
         };
         if (cancellation.IsCancellationRequested())

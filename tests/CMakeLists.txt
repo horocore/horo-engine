@@ -2162,7 +2162,8 @@ horo_register_catch_test(HoroProjectAssetAuthoredPublicationTests LABELS "unit;a
 add_executable(HoroTerrainAuthoringCookHostTests unit/editor/TerrainAuthoringCookHostTests.cpp
         unit/editor/TerrainAuthoringFoliageCookHostTests.cpp)
 target_compile_features(HoroTerrainAuthoringCookHostTests PRIVATE cxx_std_20)
-target_include_directories(HoroTerrainAuthoringCookHostTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_include_directories(HoroTerrainAuthoringCookHostTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support
+        ${PROJECT_SOURCE_DIR}/src/application/terrain)
 target_link_libraries(HoroTerrainAuthoringCookHostTests PRIVATE HoroEngine::TerrainAuthoringApplication
         HoroEngine::ProjectAssetImportApplication HoroEngine::Platform HoroEngine::PlatformImmutableFileStorage)
 horo_register_catch_test(HoroTerrainAuthoringCookHostTests LABELS "unit;terrain;assets;headless;lifecycle")

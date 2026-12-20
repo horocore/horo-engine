@@ -6,6 +6,7 @@
 #include "Horo/Foundation/OperationStore.h"
 #include "NativeCacheFiles.h"
 #include "OwnedTestDirectory.h"
+#include "TerrainAuthoringCookInternal.h"
 #include "TerrainAuthoringCookTestSupport.h"
 
 #include <algorithm>
@@ -290,4 +291,51 @@ TEST_CASE("Terrain preparation reports one redacted failure and releases the ope
     CHECK(success.result == BuildOutputResult::Succeeded);
     CHECK(success.sessionId != finding.sessionId);
     CHECK(success.operationId != finding.operationId);
+}
+
+TEST_CASE("Terrain source decode cancellation preserves the cook activity's cancelled state", "[terrain][cook-host][diagnostics]") {
+    BuildOutputStore output{16};
+    OperationStore operations{1, 4};
+    CookProject project;
+    const auto request = project.Request();
+    const auto encoded = EncodeTerrainAuthoringSource(project.source);
+    REQUIRE(encoded.HasValue());
+    CancellationSource cancellation;
+    const Assets::AssetCookRequest cook{.target = request.profile.target, .buildOutputStore = &output, .operationStore = &operations};
+    auto activity = Assets::AssetCookActivity::Begin(cook, cancellation.Token(), "Cook terrain", "terrain.capture_sources");
+    REQUIRE(activity.HasValue());
+
+    // Exercise the actual decoder result without racing cancellation against a worker's file read.
+    cancellation.RequestCancellation();
+    const auto decoded = DecodeTerrainAuthoringSource(encoded.Value(), request.asset, project.source.source.capability,
+                                                      request.profile.source, cancellation.Token());
+    REQUIRE(decoded.HasError());
+    REQUIRE(decoded.ErrorValue().code.Value() == TerrainSourceErrors::Cancelled.code.Value());
+    auto admitted = std::move(activity).Value();
+    TerrainCookDetail::ReportPreparationFailure(admitted, request.asset, "terrain.capture_sources", decoded.ErrorValue());
+
+    const auto records = output.SnapshotIfChanged(0);
+    REQUIRE(records);
+    REQUIRE(records->records.size() == 1);
+    const auto &finding = records->records.front();
+    CHECK(finding.result == BuildOutputResult::Cancelled);
+    CHECK(finding.severity == DiagnosticSeverity::Warning);
+    CHECK(finding.code.Value() == TerrainSourceErrors::Cancelled.code.Value());
+    CHECK(finding.message.find(request.sourceRoot.string()) == std::string::npos);
+    const auto progress = operations.SnapshotIfChanged(0);
+    REQUIRE(progress);
+    REQUIRE(progress->operations.size() == 1);
+    const auto &terminal = progress->operations.front();
+    CHECK(terminal.id == finding.operationId);
+    CHECK(terminal.state == OperationState::Cancelled);
+    REQUIRE(terminal.error);
+    CHECK(terminal.error->domain.Value() == TerrainSourceErrors::Cancelled.domain.Value());
+
+    auto environment = project.Environment();
+    environment.buildOutput = &output;
+    environment.operations = &operations;
+    auto host = TerrainAuthoringCookHost::Create(std::move(environment));
+    REQUIRE(host.HasValue());
+    project.host = std::move(host).Value();
+    CHECK(project.Cook().cookedAssets == 1);
 }
