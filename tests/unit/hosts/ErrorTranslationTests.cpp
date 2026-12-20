@@ -51,10 +51,7 @@ TEST_CASE("MCP and CLI retain only the approved outer message through nested hos
     }
     const auto translator = ErrorTranslator::Create(Registry(), mappings);
     REQUIRE(translator);
-    auto failure = Failure(3);
-    for (int level = 0; level < 13; ++level)
-        failure = WrapError(Descriptors[3], std::move(failure));
-    const auto outer = WithCause(MakeError(Descriptors[0], "Tool request stopped"), std::move(failure));
+    const auto outer = WithCause(MakeError(Descriptors[0], "Tool request stopped"), FullCauseChain());
     const auto translated = translator->Translate(outer, ErrorDetail::HostPolicy);
     REQUIRE(translated);
     const auto wire = TranslateMcpError(*translated);

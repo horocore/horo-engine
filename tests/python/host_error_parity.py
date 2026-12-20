@@ -36,7 +36,7 @@ EXCEPTIONS = {
 def verify_cpp_parity(cases: list[dict]) -> None:
     """Check actual C++ output with assertions that remain active under optimisation."""
     checks = unittest.TestCase()
-    checks.assertEqual(len(cases), len(EXCEPTIONS))
+    checks.assertCountEqual([case["cli"]["exitCode"] for case in cases], list(EXCEPTIONS))
     for case in cases:
         cli = case["cli"]
         with checks.assertRaises(EXCEPTIONS[cli["exitCode"]]) as caught:
@@ -45,7 +45,20 @@ def verify_cpp_parity(cases: list[dict]) -> None:
         checks.assertEqual(failure.payload, case["gui"])
         checks.assertEqual(case["gui"], case["mcp"]["data"])
         checks.assertEqual(case["mcp"]["data"], cli["error"])
-        checks.assertEqual(failure.cause["code"], "project.translation.operation")
+        checks.assertEqual(case["mcp"]["code"], -32000)
+        serialized = json.dumps(case)
+        checks.assertNotIn("Private", serialized)
+        checks.assertNotIn("private/project", serialized)
+        cause = failure.cause
+        for _ in range(15):
+            checks.assertEqual(cause["code"], "project.translation.operation")
+            cause = cause["cause"]
+        checks.assertIsNone(cause)
+
+        # One more wrapper exceeds the shared sixteen-level contract.
+        too_deep = {**cli["error"], "cause": cli["error"]}
+        with checks.assertRaises(ValueError):
+            errors.raise_application_error({**cli, "error": too_deep})
         checks.assertEqual(failure.metadata, {})
         checks.assertEqual(len(failure.diagnostics), 2)
         checks.assertEqual(failure.diagnostics[0]["location"]["source"], "")
