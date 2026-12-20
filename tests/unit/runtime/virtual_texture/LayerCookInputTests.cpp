@@ -78,6 +78,38 @@ namespace Horo::TerrainVirtualTexture {
         };
     }  // namespace
 
+    TEST_CASE("Terrain masks respect the configured sample limit on either axis", "[terrain][vtx][layer-admission]") {
+        Fixture f;
+        SECTION("wide surface") {
+            f.terrain.source.width = 66;
+            f.terrain.source.height = 2;
+        }
+        SECTION("tall surface") {
+            f.terrain.source.width = 2;
+            f.terrain.source.height = 66;
+        }
+        auto input = f.Input();
+        auto config = input.configuration.Data();
+        config.limits.maximumTileInteriorQuads = 64;
+        config.limits.maximumSamplesPerAxis = 66;
+        input.configuration = TerrainConfigurationSnapshot::Create(config).Value();
+        REQUIRE(CaptureLayerMask(input).HasValue());
+
+        --config.limits.maximumSamplesPerAxis;
+        input.configuration = TerrainConfigurationSnapshot::Create(config).Value();
+        const auto rejected = CaptureLayerMask(input);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == Vtx::ImportErrors::Capacity.code.Value());
+    }
+
+    TEST_CASE("Terrain masks reject a source bound to its own asset as the layer set", "[terrain][vtx][layer-admission]") {
+        Fixture f;
+        f.terrain.source.sourceAsset = f.layers.asset;
+        const auto rejected = CaptureLayerMask(f.Input());
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == Vtx::ImportErrors::InvalidSource.code.Value());
+    }
+
     TEST_CASE("Terrain mask retains exact layer bytes and recooks the edited border and mip", "[terrain][vtx]") {
         Fixture f;
         const auto input = f.Input();
