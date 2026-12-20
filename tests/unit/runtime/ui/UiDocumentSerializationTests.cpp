@@ -230,6 +230,39 @@ namespace Horo::Runtime::Ui {
             REQUIRE(SerializeUiDocument(decoded.Value()).Value() == encoded.Value());
         }
 
+        TEST_CASE("Runtime UI reference metadata must match its declared kind", "[runtime_ui][document][serialization][fuzz]") {
+            const auto original = MakeTypedValueDocument();
+            const auto bytes = SerializeUiDocument(original).Value();
+            auto document = nlohmann::json::parse(bytes);
+            auto &element = document.at("elements").at(0);
+            const auto reject = [&] {
+                const auto decoded = DeserializeUiDocument(document.dump());
+                REQUIRE(decoded.HasError());
+                CHECK(decoded.ErrorValue().code.Value() == UiErrors::DocumentReferenceInvalid.code.Value());
+            };
+            for (auto &reference : element.at("references")) {
+                CAPTURE(reference.at("kind"));
+                const auto saved = reference;
+                if (reference.at("kind") == "asset")
+                    reference.erase("expectedType");
+                else
+                    reference["expectedType"] = "core.texture";
+                reject();
+                reference = saved;
+            }
+
+            auto &property = element.at("properties").at(3);
+            REQUIRE(property.at("key") == "reference");
+            auto &nested = property.at("value").at("value");
+            nested["expectedType"] = nlohmann::json::object();
+            reject();
+            nested.erase("expectedType");
+            CHECK(SerializeUiDocument(original).Value() == bytes);
+            const auto retry = DeserializeUiDocument(document.dump());
+            REQUIRE(retry.HasValue());
+            CHECK(SerializeUiDocument(retry.Value()).Value() == bytes);
+        }
+
         TEST_CASE("Signed UI properties preserve integer boundaries and reject unsigned overflow",
                   "[runtime_ui][document][serialization][fuzz]") {
             auto document = nlohmann::json::parse(SerializeUiDocument(MakeTypedValueDocument()).Value());

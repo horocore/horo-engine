@@ -324,7 +324,7 @@ namespace Horo::Runtime::Ui::SerializationInternal {
         if (id.HasError())
             return Result<UiReference>::Failure(id.ErrorValue());
         auto asset = Assets::AssetId::Parse(id.Value());
-        if (asset.HasError() || asset.Value().ToString() != id.Value() || !value.contains("expectedType"))
+        if (asset.HasError() || asset.Value().ToString() != id.Value())
             return Failed<UiReference>(UiErrors::DocumentReferenceInvalid, "Runtime UI asset reference is not canonical.");
         auto type = ReadText(value.at("expectedType"), limits);
         if (type.HasError())
@@ -343,6 +343,9 @@ namespace Horo::Runtime::Ui::SerializationInternal {
         if (kind.HasError())
             return Result<UiReference>::Failure(kind.ErrorValue());
         using enum UiReferenceKind;
+        if (value.contains("expectedType") != (kind.Value() == Asset))
+            return Failed<UiReference>(UiErrors::DocumentReferenceInvalid,
+                                       "Specify expectedType for asset references only. Every asset reference requires it.");
         switch (kind.Value()) {
             case Element:
                 return DecodeElementReference(value.at("id"));
