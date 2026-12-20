@@ -1,3 +1,4 @@
+#include "AllocationProbe.h"
 #include "Horo/Terrain/TerrainSourceImport.h"
 
 #include <algorithm>
@@ -125,6 +126,49 @@ namespace Horo::Terrain {
             }
         };
     }  // namespace
+
+    TEST_CASE("Terrain replacement allocation failures leave the published source available for retry", "[terrain][import]") {
+        const auto heights = Bytes({1, 0, 2, 0, 3, 0, 4, 0});
+        const auto weights = Bytes({1, 1, 1, 1});
+        const auto holes = Bytes({0, 0, 1, 0});
+        TerrainSourceDocument document;
+        auto initial = NormalizeTerrainSource(Request(heights, TerrainRasterFormat::RawU16), {});
+        REQUIRE(initial.HasValue());
+        REQUIRE(document.Publish(std::move(initial).Value(), std::nullopt).HasValue());
+        const auto prior = document.Current()->revision;
+        auto replacement = Request(heights, TerrainRasterFormat::RawU16, 2);
+        replacement.weights = {Raster(weights, TerrainRasterFormat::RawU8)};
+        replacement.holes = Raster(holes, TerrainRasterFormat::RawU8);
+
+        // Visit every allocation on the successful path without assuming the allocator's exact request count.
+        const CancellationToken cancellation{};
+        std::size_t allocations{};
+        {
+            Tests::AllocationProbe::ScopedMeasurement probe;
+            auto measured = NormalizeTerrainSource(replacement, cancellation);
+            allocations = probe.Snapshot().requests;
+            REQUIRE(measured.HasValue());
+        }
+        REQUIRE(allocations > 0);
+        for (std::size_t index = 0; index < allocations; ++index) {
+            CAPTURE(index);
+            const auto failed = [&] {
+                Tests::AllocationProbe::ScopedFailure fail(index);
+                return NormalizeTerrainSource(replacement, cancellation);
+            }();
+            RequireError(failed, TerrainSourceErrors::LimitExceeded);
+            REQUIRE(document.Current());
+            CHECK(document.Current()->revision == prior);
+            CHECK(document.Current()->weights.empty());
+            CHECK(document.Current()->holes.empty());
+        }
+        auto retry = NormalizeTerrainSource(replacement, cancellation);
+        REQUIRE(retry.HasValue());
+        REQUIRE(document.Publish(std::move(retry).Value(), prior).HasValue());
+        CHECK(document.Current()->revision == replacement.revision);
+        CHECK(document.Current()->weights.size() == weights.size());
+        CHECK(document.Current()->holes.size() == holes.size());
+    }
 
     TEST_CASE("Raw height, weights and holes normalize into one canonical increasing-Z grid", "[terrain][import]") {
         const auto height = Bytes({1, 0, 2, 0, 3, 0, 4, 0});

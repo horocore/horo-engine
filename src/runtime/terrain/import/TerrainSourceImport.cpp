@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <new>
 #include <numeric>
 #include <string_view>
 #include <utility>
@@ -345,34 +346,38 @@ namespace Horo::Terrain {
     /** @copydoc NormalizeTerrainSource */
     Result<TerrainCanonicalSource> NormalizeTerrainSource(const TerrainSourceImportRequest &request,
                                                           const CancellationToken &cancellation) {
-        if (cancellation.IsCancellationRequested())
-            return Failed<TerrainCanonicalSource>(TerrainSourceErrors::Cancelled);
-        auto budget = AdmitImport(request);
-        if (budget.HasError())
-            return Result<TerrainCanonicalSource>::Failure(budget.ErrorValue());
-        if (auto bytes = ValidateSourceBytes(request); bytes.HasError())
-            return Result<TerrainCanonicalSource>::Failure(bytes.ErrorValue());
-        auto rasters = PrepareRasters(request, budget.Value(), cancellation);
-        if (rasters.HasError())
-            return Result<TerrainCanonicalSource>::Failure(rasters.ErrorValue());
+        try {
+            if (cancellation.IsCancellationRequested())
+                return Failed<TerrainCanonicalSource>(TerrainSourceErrors::Cancelled);
+            auto budget = AdmitImport(request);
+            if (budget.HasError())
+                return Result<TerrainCanonicalSource>::Failure(budget.ErrorValue());
+            if (auto bytes = ValidateSourceBytes(request); bytes.HasError())
+                return Result<TerrainCanonicalSource>::Failure(bytes.ErrorValue());
+            auto rasters = PrepareRasters(request, budget.Value(), cancellation);
+            if (rasters.HasError())
+                return Result<TerrainCanonicalSource>::Failure(rasters.ErrorValue());
 
-        TerrainCanonicalSource candidate;
-        candidate.dataset = request.dataset;
-        candidate.sourceAsset = request.sourceAsset;
-        candidate.revision = request.revision;
-        candidate.capability = request.capability;
-        candidate.width = request.height.width;
-        candidate.height = request.height.height;
-        candidate.coordinates = request.coordinates;
-        candidate.layerCount = static_cast<std::uint8_t>(request.weights.size());
-        const std::size_t samples = static_cast<std::size_t>(candidate.width) * candidate.height;
-        candidate.heightsMeters.resize(samples);
-        candidate.weights.resize(samples * candidate.layerCount);
-        if (request.holes)
-            candidate.holes.resize(samples);
-        if (auto filled = FillSamples(request, rasters.Value(), candidate, cancellation); filled.HasError())
-            return Result<TerrainCanonicalSource>::Failure(filled.ErrorValue());
-        return Result<TerrainCanonicalSource>::Success(std::move(candidate));
+            TerrainCanonicalSource candidate;
+            candidate.dataset = request.dataset;
+            candidate.sourceAsset = request.sourceAsset;
+            candidate.revision = request.revision;
+            candidate.capability = request.capability;
+            candidate.width = request.height.width;
+            candidate.height = request.height.height;
+            candidate.coordinates = request.coordinates;
+            candidate.layerCount = static_cast<std::uint8_t>(request.weights.size());
+            const std::size_t samples = static_cast<std::size_t>(candidate.width) * candidate.height;
+            candidate.heightsMeters.resize(samples);
+            candidate.weights.resize(samples * candidate.layerCount);
+            if (request.holes)
+                candidate.holes.resize(samples);
+            if (auto filled = FillSamples(request, rasters.Value(), candidate, cancellation); filled.HasError())
+                return Result<TerrainCanonicalSource>::Failure(filled.ErrorValue());
+            return Result<TerrainCanonicalSource>::Success(std::move(candidate));
+        } catch (const std::bad_alloc &) {
+            return Failed<TerrainCanonicalSource>(TerrainSourceErrors::LimitExceeded);
+        }
     }
 
     /** @copydoc TerrainSourceDocument::Publish */

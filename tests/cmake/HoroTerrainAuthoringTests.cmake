@@ -13,8 +13,10 @@ horo_register_catch_test(HoroTerrainApiTests LABELS "unit;terrain;headless")
 
 add_executable(HoroTerrainImportTests
         unit/runtime/terrain/TerrainSourceImportTests.cpp
+        support/AllocationProbe.cpp
 )
 target_compile_features(HoroTerrainImportTests PRIVATE cxx_std_20)
+target_include_directories(HoroTerrainImportTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(HoroTerrainImportTests PRIVATE HoroEngine::TerrainImport)
 horo_register_catch_test(HoroTerrainImportTests LABELS "unit;terrain;assets;headless")
 
