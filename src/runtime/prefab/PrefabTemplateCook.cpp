@@ -135,7 +135,7 @@ namespace Horo::Prefab {
                 return Result<CookedPrefab>::Failure(MakeError(PrefabErrors::Cancelled));
             if (!target.IsValid())
                 return Result<CookedPrefab>::Failure(MakeError(AssetCookTargetErrors::Invalid));
-            if (sources.RegistryRevision() != registry.Revision())
+            if (!sources.DependencyGraph().SharesPublication(registry))
                 return Result<CookedPrefab>::Failure(MakeError(PrefabErrors::ResolutionStale));
             if (resources.size() > limits.Policy().maximumReferencedAssets || resources.size() > options.resourceLimits.maximumAssets)
                 return Result<CookedPrefab>::Failure(MakeError(PrefabErrors::ReferenceCountExceeded));

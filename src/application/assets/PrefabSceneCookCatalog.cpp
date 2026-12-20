@@ -307,7 +307,7 @@ namespace Horo::Application::PrefabCookDetail {
                 const auto dependencies = closure.Value().RuntimeDependencies();
                 return Result<std::vector<Runtime::SceneAssetDependency>>::Success({dependencies.begin(), dependencies.end()});
             }
-            if (registry.Revision() != graph.RegistryRevision())
+            if (!graph.SharesPublication(registry))
                 return Result<std::vector<Runtime::SceneAssetDependency>>::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
             if (maximumDependencies == 0 || definition.AssetDependencies().size() > maximumDependencies)
                 return Result<std::vector<Runtime::SceneAssetDependency>>::Failure(

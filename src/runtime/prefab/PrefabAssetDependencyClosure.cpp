@@ -72,7 +72,7 @@ namespace Horo::Prefab {
                 return Result<void>::Failure(MakeError(PrefabErrors::DependencyClosureCapacityExceeded));
             if (conflictPolicy != PrefabDependencyConflictPolicy::Reject)
                 return Result<void>::Failure(MakeError(PrefabErrors::DependencyConflictPolicyUnsupported));
-            if (registry.Revision() != graph.RegistryRevision())
+            if (!graph.SharesPublication(registry))
                 return Result<void>::Failure(MakeError(PrefabErrors::ResolutionStale));
             for (const Assets::AssetId root : roots) {
                 if (graph.FindNode(root) == nullptr)

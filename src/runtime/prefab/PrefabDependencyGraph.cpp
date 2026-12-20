@@ -236,13 +236,13 @@ namespace Horo::Prefab {
     }  // namespace
 
     /** @brief Publishes only fully admitted canonical graph storage and its explicit authoring-capture evidence. */
-    PrefabDependencyGraphSnapshot::PrefabDependencyGraphSnapshot(const Assets::AssetRegistryRevision registryRevision,
+    PrefabDependencyGraphSnapshot::PrefabDependencyGraphSnapshot(const Assets::AssetRegistrySnapshot &registry,
                                                                  std::vector<PrefabDependencyNode> nodes,
                                                                  std::vector<PrefabDependencyEdge> edges,
                                                                  std::vector<PrefabDependencyEdge> reverseEdges,
                                                                  PrefabSourceRevisionPolicy policy,
                                                                  std::vector<PrefabDependencyRevisionSkew> skews) noexcept
-        : registryRevision_(registryRevision), nodes_(std::move(nodes)), edges_(std::move(edges)), reverseEdges_(std::move(reverseEdges)),
+        : registry_(registry), nodes_(std::move(nodes)), edges_(std::move(edges)), reverseEdges_(std::move(reverseEdges)),
           revisionPolicy_(policy), revisionSkews_(std::move(skews)) {}
 
     /** @copydoc PrefabDependencyGraphSnapshot::RevisionPolicy */
@@ -257,7 +257,12 @@ namespace Horo::Prefab {
 
     /** @copydoc PrefabDependencyGraphSnapshot::RegistryRevision */
     Assets::AssetRegistryRevision PrefabDependencyGraphSnapshot::RegistryRevision() const noexcept {
-        return registryRevision_;
+        return registry_.Revision();
+    }
+
+    /** @copydoc PrefabDependencyGraphSnapshot::SharesPublication */
+    bool PrefabDependencyGraphSnapshot::SharesPublication(const Assets::AssetRegistrySnapshot &registry) const noexcept {
+        return registry_.SharesPublication(registry);
     }
 
     /** @copydoc PrefabDependencyGraphSnapshot::Nodes */
@@ -383,9 +388,9 @@ namespace Horo::Prefab {
                 static_cast<void>(id);
                 canonicalNodes.push_back(std::move(node));
             }
-            return Result<PrefabDependencyGraphSnapshot>::Success(
-                PrefabDependencyGraphSnapshot{registry.Revision(), std::move(canonicalNodes), std::move(edges), std::move(reverseEdges),
-                                              revisionPolicy, std::move(skews)});
+            return Result<PrefabDependencyGraphSnapshot>::Success(PrefabDependencyGraphSnapshot{registry, std::move(canonicalNodes),
+                                                                                                std::move(edges), std::move(reverseEdges),
+                                                                                                revisionPolicy, std::move(skews)});
         }();
         if (result.HasError())
             observation.Fail(result.ErrorValue());

@@ -524,6 +524,31 @@ namespace Horo::Prefab {
             REQUIRE((closure.Value().RuntimeDependencies()[1] == Assets::AssetDependency{audio, Type("core.audio")}));
         }
 
+        TEST_CASE("Prefab dependency closure rejects unrelated registry publications with matching revision numbers",
+                  "[unit][prefab][dependency]") {
+            const auto root = Asset(1);
+            const auto mesh = Asset(2);
+            const auto record = Record(root, "core.prefab", "assets/root.prefab");
+            Assets::AssetRegistry original;
+            Assets::AssetRegistry other;
+            PublishRegistry(original, {record, Record(mesh, "core.mesh", "assets/mesh.obj")});
+            PublishRegistry(other, {record});
+            const auto pinned = original.Snapshot();
+            REQUIRE(pinned.Revision() == other.Snapshot().Revision());
+            const auto graph = BuildPrefabDependencyGraph(pinned, {{Concrete(root, {mesh}), Revision(1)}}, Limits());
+            REQUIRE(graph.HasValue());
+            const auto roots = std::array{root};
+            const auto rejected = BuildPrefabAssetDependencyClosure(other.Snapshot(), graph.Value(), roots, {}, 1);
+            REQUIRE(rejected.HasError());
+            RequireCode(rejected.ErrorValue(), PrefabErrors::ResolutionStale);
+
+            const auto copy = graph.Value();
+            const auto current = BuildPrefabAssetDependencyClosure(original.Snapshot(), copy, roots, {}, 1);
+            REQUIRE(current.HasValue());
+            REQUIRE(current.Value().Dependencies().size() == 1);
+            CHECK(current.Value().Dependencies().front().assetId == mesh);
+        }
+
         TEST_CASE("Prefab asset dependency closure rejects conflict stale capacity and unsupported policy transactionally",
                   "[unit][prefab][dependency][closure][failure]") {
             const Assets::AssetId root = Asset(1);
