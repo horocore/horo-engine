@@ -158,6 +158,37 @@ namespace Horo::Network {
         CHECK_FALSE(stopped->draining);
     }
 
+    TEST_CASE("A failed drain clock sample withdraws readiness before the next frame", "[integration][network][health]") {
+        if constexpr (!HORO_TEST_PHYSICS_NATIVE)
+            SKIP("Canonical Physics is required for the actual product worlds.");
+        ProductPair pair;
+        pair.Start();
+        ListenerEvent(pair, NetworkTransportEventKind::ListenerReady);
+        pair.Frames();
+        auto &server = *pair.hosts[0];
+        const auto ready = server.ServerHealth(ServerScene);
+        REQUIRE(ready);
+        REQUIRE(ready->authority);
+        REQUIRE(ready->accepting);
+        REQUIRE_FALSE(server.BeginServerDrain(*ready->authority, 21));
+        REQUIRE(server.ServerHealth(ServerScene)->accepting);
+
+        pair.owners[0]->sessionSource->Advance(Duration::FromNanoseconds(-1));
+        REQUIRE_FALSE(server.BeginServerDrain(*ready->authority, 25));
+        const auto failed = server.ServerHealth(ServerScene);
+        REQUIRE(failed);
+        CHECK(failed->alive);
+        CHECK(failed->unhealthy);
+        CHECK_FALSE(failed->ready);
+        CHECK_FALSE(failed->accepting);
+        CHECK_FALSE(failed->authority);
+        CHECK(failed->deadline == 0);
+        CHECK_FALSE(server.BeginServerDrain(*ready->authority, 26));
+        server.Shutdown();
+        CHECK(server.ServerHealth(ServerScene)->unhealthy);
+        CHECK_FALSE(server.ServerHealth(ServerScene)->alive);
+    }
+
     TEST_CASE("Draining during admission prevents publication of the pending client", "[integration][network][health]") {
         if constexpr (!HORO_TEST_PHYSICS_NATIVE)
             SKIP("Canonical Physics is required for the actual product worlds.");

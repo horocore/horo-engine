@@ -353,7 +353,13 @@ namespace Horo::Application::Internal {
             return false;
         auto &sessions = mode_->Sessions();
         const auto now = sessions.Sample(false);
-        if (now.HasError() || deadline < now.Value())
+        if (now.HasError()) {
+            // The admission clock latches failure. Withdraw readiness before another supervisor can sample it.
+            failed_ = true;
+            sessions.StopAccepting();
+            return false;
+        }
+        if (deadline < now.Value())
             return false;
         sessions.StopAccepting();
         drainDeadline_ = deadline;
