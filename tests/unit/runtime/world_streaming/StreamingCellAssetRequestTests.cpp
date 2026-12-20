@@ -1,3 +1,4 @@
+#include "AllocationProbe.h"
 #include "Horo/Assets/AssetProvider.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/WorldStreaming/StreamingCellAssetRequest.h"
@@ -164,6 +165,46 @@ namespace Horo::WorldStreaming {
         RequireError(request.TakeResult(), WorldStreamingErrors::CellAssetRequestConsumed);
         static_assert(!std::is_copy_constructible_v<StreamingCellAssetRequest>);
         static_assert(std::is_move_constructible_v<StreamingCellAssetRequest>);
+    }
+
+    TEST_CASE("Cell asset batch allocation failure preserves every ready child for retry or cancellation",
+              "[unit][world_streaming][asset_request][failure]") {
+        RequestFixture fixture;
+        Assets::MemoryAssetProvider provider;
+        provider.Insert(Asset(4), {4});
+        provider.Insert(Asset(5), {5});
+        provider.Insert(Asset(6), {6});
+        LoadHarness loads{provider, 2};
+        auto request = Submit(loads, fixture).Value();
+        WaitTerminal(request);
+        REQUIRE(request.State() == StreamingCellAssetRequestState::Ready);
+        const auto id = AssetRequestContext().request;
+        const auto operation = PreparingLoad(Operation());
+        const auto failed = [&] {
+            Tests::AllocationProbe::ScopedFailure failBatch;
+            return request.TakeCurrentResult(id, operation, fixture.registry);
+        }();
+        RequireError(failed, WorldStreamingErrors::CellAssetRequestCapacityExceeded);
+        REQUIRE(request.State() == StreamingCellAssetRequestState::Ready);
+
+        SECTION("retry with the same authority") {
+            const auto retry = request.TakeCurrentResult(id, operation, fixture.registry);
+            REQUIRE(retry.HasValue());
+            CHECK(retry.Value().registryRevision == fixture.registry.Revision());
+            REQUIRE(retry.Value().assets.size() == fixture.ids.size());
+            for (std::size_t i = 0; i < fixture.ids.size(); ++i) {
+                CHECK(retry.Value().assets[i].asset == fixture.ids[i]);
+                CHECK(retry.Value().assets[i].bytes == std::vector<std::uint8_t>{static_cast<std::uint8_t>(4 + i)});
+            }
+        }
+        SECTION("registry replaced before retry") {
+            RequireError(request.TakeCurrentResult(id, operation, Registry(fixture.ids)), WorldStreamingErrors::CellAssetRequestStale);
+        }
+        SECTION("cancel before retry") {
+            REQUIRE(request.RequestCancel().HasValue());
+            RequireError(request.TakeResult(), WorldStreamingErrors::CellAssetRequestCancelled);
+        }
+        RequireError(request.TakeResult(), WorldStreamingErrors::CellAssetRequestConsumed);
     }
 
     TEST_CASE("Cell asset request rejects stale bounded and unavailable input transactionally",

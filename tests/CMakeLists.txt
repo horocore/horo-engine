@@ -2321,6 +2321,7 @@ add_test(NAME HoroWorldArtifactCodecConsumer COMMAND HoroWorldArtifactCodecConsu
 set_tests_properties(HoroWorldArtifactCodecConsumer PROPERTIES LABELS "unit;world_streaming;headless;ci-windows")
 
 add_executable(HoroWorldStreamingTests
+        support/AllocationProbe.cpp
         unit/runtime/world_streaming/CellAttachmentManifestTests.cpp
         unit/runtime/world_streaming/NetworkStreamingAuthorityTests.cpp
         unit/runtime/world_streaming/OriginFrameTests.cpp

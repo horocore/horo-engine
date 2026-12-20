@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <utility>
 
@@ -72,11 +73,21 @@ namespace Horo::WorldStreaming {
             return summary;
         }
 
+        /** @brief Reserves the entire output before consuming a child so allocation failure remains retryable. */
+        [[nodiscard]] bool ReserveResults(StreamingCellAssetBatch &batch, std::size_t count) {
+            if (count > batch.assets.max_size())
+                return false;
+            try {
+                batch.assets.reserve(count);
+                return true;
+            } catch (const std::bad_alloc &) {
+                return false;
+            }
+        }
+
         /** @brief Releases all service-retained payloads, preserving the first failure ahead of sibling cancellations. */
         [[nodiscard]] std::optional<Error> DrainChildren(std::vector<Assets::AssetLoadHandle> children,
                                                          const StreamingCellAssetRequestState terminal, StreamingCellAssetBatch *batch) {
-            if (batch)
-                batch->assets.reserve(children.size());
             std::optional<Error> error;
             for (auto &child : children) {
                 auto loaded = child.TakeResult();
@@ -239,11 +250,12 @@ namespace Horo::WorldStreaming {
         const auto terminal = RefreshState();
         if (terminal == Loading || terminal == Cancelling)
             return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestNotReady);
-        consumedState = terminal;
-
         StreamingCellAssetBatch batch{request, operation, registry.Revision(), {}};
-        registry = {};
         const bool collect = current && terminal == Ready;
+        if (collect && !ReserveResults(batch, handles.size()))
+            return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestCapacityExceeded);
+        consumedState = terminal;
+        registry = {};
         if (auto error = DrainChildren(std::move(handles), terminal, collect ? &batch : nullptr))
             return Result<StreamingCellAssetBatch>::Failure(std::move(*error));
         if (terminal == Cancelled)
