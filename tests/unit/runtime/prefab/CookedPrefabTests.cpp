@@ -2,6 +2,7 @@
 #include "PrefabTestUtils.h"
 
 #include <algorithm>
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 #include <type_traits>
@@ -216,6 +217,22 @@ namespace Horo::Prefab {
         CHECK(CookedPrefab::Parse(bytes, data.assetId, Limits()).HasValue());
         data.entities.push_back(data.entities.back());
         Reject(CookedPrefab::Create(data, Limits()), PrefabErrors::ObjectCountExceeded);
+    }
+
+    TEST_CASE("Full prefab reload preserves slot order and rejects distant duplicate nested addresses", "[prefab][cooked][capacity]") {
+        auto data = Candidate();
+        const std::array scope{LocalObjectId{42}};
+        while (data.entities.size() < PrefabHardLimits::SourceObjectCount) {
+            auto entity = data.entities[1];
+            const auto local = static_cast<std::uint32_t>(PrefabHardLimits::SourceObjectCount - data.entities.size());
+            entity.provenance.sourceObject = PrefabObjectAddress::Create(scope, {local}).Value();
+            data.entities.push_back(std::move(entity));
+        }
+        const auto reloaded = CookedPrefab::Parse(Encoded(data), data.assetId, Limits());
+        REQUIRE(reloaded.HasValue());
+        CHECK(reloaded.Value().Data().entities.back().provenance.sourceObject == data.entities.back().provenance.sourceObject);
+        data.entities.back().provenance.sourceObject = data.entities[2].provenance.sourceObject;
+        Reject(CookedPrefab::Create(data, Limits()), PrefabErrors::CookArtifactInvalid);
     }
 
     TEST_CASE("Cooked prefab applies caller-lowered collection and hierarchy ceilings", "[prefab][cooked]") {
