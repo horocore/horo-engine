@@ -31,7 +31,7 @@ namespace Horo::Application {
             /** @brief Selects only chunks guaranteed to accompany this scene or spawnable template. */
             bool Select(const Assets::AssetId &asset) {
                 const auto owner = owners_.find(asset);
-                if (owner == owners_.end())
+                if (owner == owners_.end() || bases_.empty())
                     return false;
                 available_.clear();
                 std::vector<const Chunk *> pending;
@@ -48,9 +48,12 @@ namespace Horo::Application {
                 while (!pending.empty()) {
                     const auto *chunk = pending.back();
                     pending.pop_back();
-                    // A release closure must be mountable against one base, even before its final digest exists.
-                    if (base && chunk->mountPriority < base->mountPriority)
-                        return false;
+                    // Alternative bases may coexist in the plan, but a single mount can select only one.
+                    if (chunk->kind == Assets::AssetChunkKind::Base) {
+                        if (base && base != chunk)
+                            return false;
+                        base = chunk;
+                    }
                     if (chunk->requiredBaseManifest) {
                         if (requiredBase && requiredBase != chunk->requiredBaseManifest)
                             return false;
@@ -63,7 +66,9 @@ namespace Horo::Application {
                         enqueue(&*required);
                     }
                 }
-                return true;
+                return !base || std::ranges::all_of(available_, [base](const Chunk *chunk) {
+                    return chunk->mountPriority >= base->mountPriority;
+                });
             }
 
             /** @brief Tests membership without treating unrelated optional content as a required resource. */

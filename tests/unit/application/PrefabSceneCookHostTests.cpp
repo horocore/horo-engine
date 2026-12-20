@@ -927,10 +927,23 @@ namespace {
         resources.requiredBaseManifest->bytes[0] ^= 1;
         reject();
         resources.requiredBaseManifest = cooked.bytesDigest;
+        base.kind = AssetChunkKind::Optional;
+        reject();
+        base.kind = AssetChunkKind::Base;
         const auto compatible = plan();
         const auto prepared = prepare(compatible);
         REQUIRE(prepared.HasValue());
         REQUIRE(ResolveAssetChunkMountOrder(compatible, selection, cooked.bytesDigest).HasValue());
+
+        // A scene cannot require another base, but two independently mountable bases may share resources.
+        templates.kind = AssetChunkKind::Base;
+        templates.requiredBaseManifest.reset();
+        reject();
+        base.dependencies = {resources.id};
+        const auto alternatives = plan();
+        for (const auto &id : {base.id, templates.id})
+            REQUIRE(ResolveAssetChunkMountOrder(alternatives, std::array{id, resources.id}, cooked.bytesDigest).HasValue());
+        CHECK(prepare(alternatives).HasValue());
     }
 
     void CheckReleaseChunkDependencies(HostFixture &fixture, const Release::ReleaseCookedPayload &cooked, const AssetCookGeneration &frozen,
