@@ -93,6 +93,17 @@ namespace Horo::WorldStreaming {
             return result;
         }
 
+        /** @brief Advance cell generations, publication and clock together only after destination validation succeeds. */
+        void CommitResidencyEvidence(StreamingSourcePlannerState &state, const StreamingTravelResidencyEvidence &evidence,
+                                     const std::uint64_t serviceTimeMilliseconds) {
+            for (const auto &fact : evidence.cells) {
+                const auto slot = state.partition.Find(fact.fence.cell).Value().slot;
+                state.lookup[slot].latestResidencyGeneration = fact.fence.generation.Value();
+            }
+            state.latestResidencyRevision = evidence.revision;
+            state.lastServiceTime = serviceTimeMilliseconds;
+        }
+
         /** @brief A deadline changes only incomplete outcomes, never actual success or failure. */
         StreamingTravelReadiness TravelOutcome(DestinationState state, bool expired) noexcept {
             using enum StreamingTravelReadiness;
@@ -132,13 +143,7 @@ namespace Horo::WorldStreaming {
         if (!destination)
             return Failure<StreamingTravelReadiness>(WorldStreamingErrors::PartitionRegistryUnavailable);
 
-        // A failed validation must never supersede the last accepted residency publication.
-        for (const auto &fact : evidence.cells) {
-            const auto slot = state_->partition.Find(fact.fence.cell).Value().slot;
-            state_->lookup[slot].latestResidencyGeneration = fact.fence.generation.Value();
-        }
-        state_->latestResidencyRevision = evidence.revision;
-        state_->lastServiceTime = serviceTimeMilliseconds;
+        CommitResidencyEvidence(*state_, evidence, serviceTimeMilliseconds);
         const bool expired = deadlineMilliseconds && serviceTimeMilliseconds >= *deadlineMilliseconds;
         return Result<StreamingTravelReadiness>::Success(TravelOutcome(*destination, expired));
     }
