@@ -77,7 +77,7 @@ namespace Horo::Network {
          * @param reconnect Reserved ticket, absent on first join.
          * @return Typed roster outcome and a fresh synchronization binding on success.
          */
-        [[nodiscard]] NetworkGameAdmission Join(AdmissionEndpoint endpoint, std::shared_ptr<PeerSessionLifecycle> peer,
+        [[nodiscard]] NetworkGameAdmission Join(AdmissionEndpoint endpoint, const std::shared_ptr<PeerSessionLifecycle> &peer,
                                                 NetworkOperationGeneration generation, std::uint64_t now,
                                                 std::optional<NetworkPlayerTicket> reconnect = {});
 

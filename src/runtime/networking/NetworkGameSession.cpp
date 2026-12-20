@@ -60,7 +60,7 @@ namespace Horo::Network {
     }
 
     /** @copydoc NetworkGameSession::Join */
-    NetworkGameAdmission NetworkGameSession::Join(AdmissionEndpoint endpoint, std::shared_ptr<PeerSessionLifecycle> peer,
+    NetworkGameAdmission NetworkGameSession::Join(AdmissionEndpoint endpoint, const std::shared_ptr<PeerSessionLifecycle> &peer,
                                                   NetworkOperationGeneration generation, std::uint64_t now,
                                                   std::optional<NetworkPlayerTicket> reconnect) {
         if (!peer || limits_.initialTicks > std::numeric_limits<std::uint64_t>::max() - now || !Enter(now) || drain_)
@@ -75,6 +75,8 @@ namespace Horo::Network {
         Reap();
         [[maybe_unused]] const auto keepAlive = shared_from_this();
         const auto roster = roster_;
+        // Policy can release the transport owner. Never read its borrowed peer after admission.
+        const auto connection = peer->Connection();
         admitting_ = true;
         const auto admission = roster->Admit(endpoint, peer, generation, now, reconnect);
         admitting_ = false;
@@ -82,7 +84,7 @@ namespace Horo::Network {
             return {};
         if (!admission.ticket)
             return {admission.status, {}};
-        const NetworkGamePlayer binding{*admission.ticket, peer->Connection(), generation};
+        const NetworkGamePlayer binding{*admission.ticket, connection, generation};
         players_[binding.ticket.slot - 1].emplace(Player{binding, std::move(*jobs), now + limits_.initialTicks});
         return {NetworkPlayerStatus::Accepted, binding};
     }
@@ -110,7 +112,8 @@ namespace Horo::Network {
 
     /** @copydoc NetworkGameSession::Retain */
     bool NetworkGameSession::Retain(Player &player) noexcept {
-        if ((player.confirmed || now_ < player.deadline) && roster_->IsActive(player.binding.ticket, now_))
+        const bool synchronizing = !drain_ && now_ < player.deadline;
+        if ((player.confirmed || synchronizing) && roster_->IsActive(player.binding.ticket, now_))
             return true;
         Retire(player);
         return false;
@@ -188,14 +191,12 @@ namespace Horo::Network {
 
     /** @copydoc NetworkGameSession::BeginDrain */
     bool NetworkGameSession::BeginDrain(std::uint64_t now, std::uint64_t deadline) noexcept {
+        // A late retry must observe expiry. An invalid first request must not advance the clock.
+        if (const auto active = Drain())
+            return Enter(now) && active->deadline == deadline;
         if (deadline < now || !Enter(now))
             return false;
-        if (drain_)
-            return drain_->deadline == deadline;
         drain_ = NetworkGameDrain{deadline};
-        for (auto &entry : players_)
-            if (entry && !entry->confirmed)
-                Retire(*entry);
         Reap();
         CheckDrain();
         return true;

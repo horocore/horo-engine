@@ -192,6 +192,21 @@ namespace Horo::Network {
         CHECK(work.IsCancellationRequested());
     }
 
+    TEST_CASE_METHOD(GameFixture, "Game admission cannot outlive the peer released by player policy", "[network][game]") {
+        policy->callback = [&] {
+            first.reset();
+        };
+        const auto rejected = game->Join(Server, first, Session(7), 22);
+        CHECK_FALSE(rejected.player);
+        CHECK(rejected.status == NetworkPlayerStatus::Stale);
+
+        // No binding was published, so a retry may use the same connection generation.
+        policy->callback = {};
+        first = ModeBindingTests::Active(Connection(), Session(7));
+        const auto retry = Join();
+        CHECK(retry.ticket.revision == 1);
+    }
+
     TEST_CASE_METHOD(GameFixture, "Admission survives reentrant shutdown and rejects foreign threads", "[network][game]") {
         bool advanced = true;
         std::thread other([&] {
@@ -245,6 +260,27 @@ namespace Horo::Network {
         CHECK(game->Terminal() == NetworkGameEnd::DrainExpired);
         REQUIRE(game->Drain());
         CHECK(game->Drain()->forced == 1);
+    }
+
+    TEST_CASE_METHOD(GameFixture, "Past drain deadlines distinguish initial requests from overdue retries", "[network][game]") {
+        const auto player = Play();
+        const auto jobs = game->AdmitPlay(player, lease, 23);
+        REQUIRE(jobs);
+        SECTION("an invalid first request leaves the admission clock unchanged") {
+            CHECK_FALSE(game->BeginDrain(25, 24));
+            CHECK_FALSE(game->Drain());
+            CHECK(game->AdmitPlay(player, lease, 23));
+            CHECK_FALSE(jobs->IsCancellationRequested());
+        }
+        SECTION("an overdue retry enforces the existing deadline without an idle tick") {
+            REQUIRE(game->BeginDrain(23, 24));
+            CHECK_FALSE(game->BeginDrain(25, 24));
+            CHECK(jobs->IsCancellationRequested());
+            CHECK(game->Terminal() == NetworkGameEnd::DrainExpired);
+            REQUIRE(game->Drain());
+            CHECK(game->Drain()->deadline == 24);
+            CHECK(game->Drain()->forced == 1);
+        }
     }
 
     TEST_CASE_METHOD(GameFixture, "Draining drops incomplete streams and observes world retirement first", "[network][game]") {
