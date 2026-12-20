@@ -107,7 +107,8 @@ namespace Horo::Network {
     /** @copydoc ReplicationDormancy::CommitSent */
     Result<void> ReplicationDormancy::CommitSent(const InterestQuery cut, const ReplicationActivity &activity,
                                                  const ReplicationDecision &decision) {
-        if (!cut_.generation || cut != cut_ || decision.cut != cut || activity != last_ || !state_.eligibleSince ||
+        // Scheduler age saturates. Only the original eligibility tick identifies this uninterrupted wait.
+        if (!cut_.generation || cut != cut_ || decision.cut != cut || activity != last_ || state_.eligibleSince != decision.eligibleSince ||
             decision.object != last_.authority.object)
             return Result<void>::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
         if (decision.status != ReplicationSelection::Selected ||

@@ -1140,6 +1140,12 @@ explicit reservations/weights. Selection uses class, deficit/age and stable obje
 ID; rotating connection start plus accumulated deficit prevents a fixed low-ID
 connection from always winning world budgets.
 
+Each dispatch decision retains the exact first tick of continuous eligibility.
+The reported age saturates at the service deadline, so two pending updates can
+share an age even when they became eligible on different ticks. A dormancy
+handoff must match the pending update's first eligible tick as well as its
+object, recipient, scheduling cut and state-bearing traffic class.
+
 Overload is bounded: stop admission at capacity, preserve control/lifecycle,
 coalesce newest replaceable unreliable state, defer lower classes with fairness,
 reject reliable queue overflow, then degrade optional frequency/classes and close a
