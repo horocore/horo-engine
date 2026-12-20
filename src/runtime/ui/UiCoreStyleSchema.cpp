@@ -87,6 +87,26 @@ namespace Horo::Runtime::Ui {
             return false;
         }
 
+        /** @brief Direct registry candidates obey the same dependency limits and uniqueness as decoded sources. */
+        Result<void> ValidateDependencies(const std::span<const UiAssetDependency> dependencies) {
+            if (dependencies.size() > MaximumUiStyleTokens)
+                return Failure<void>(UiErrors::CapacityExceeded);
+            if (dependencies.empty())
+                return Result<void>::Success();
+            std::array<Assets::AssetId, MaximumUiStyleTokens> storage;
+            const auto identities = std::span{storage}.first(dependencies.size());
+            for (std::size_t i = 0; i < dependencies.size(); ++i) {
+                const auto &dependency = dependencies[i];
+                if (!dependency.asset.IsValid() || dependency.expectedType.Value().empty())
+                    return Failure<void>(UiErrors::DependencyInvalid);
+                identities[i] = dependency.asset;
+            }
+            std::ranges::sort(identities);
+            if (std::ranges::adjacent_find(identities) != identities.end())
+                return Failure<void>(UiErrors::DependencyInvalid);
+            return Result<void>::Success();
+        }
+
         /** @brief Record required namespace edges while resolving typed dependencies against the complete candidate. */
         bool ResolveDependency(const UiAssetDependency &dependency, const std::span<const UiStyleAssetDocument> documents,
                                const UiStyleSchema &schema, NamespaceSet &required) {
@@ -102,6 +122,32 @@ namespace Horo::Runtime::Ui {
             return std::ranges::any_of(schema.resources, [&](const auto &resource) {
                 return resource.dependency.asset == dependency.asset && resource.dependency.expectedType == dependency.expectedType;
             });
+        }
+
+        /** @brief Check both the canonical provider policy and the supplied property table against the captured fingerprint. */
+        Result<void> ValidateSchema(const UiStyleSchema &schema) {
+            const auto expected = CreateCoreUiStyleSchema(schema.defaults, schema.resources);
+            if (expected.HasError())
+                return Result<void>::Failure(expected.ErrorValue());
+            if (expected.Value().fingerprint != schema.fingerprint || Fingerprint(schema) != schema.fingerprint)
+                return Failure<void>(UiErrors::StyleSourceStale);
+            return Result<void>::Success();
+        }
+
+        /** @brief Validate one namespace and collect its required edges for the candidate-wide cycle check. */
+        Result<void> ValidateNamespace(const UiStyleAssetDocument &document, std::span<const UiStyleAssetDocument> documents,
+                                       const UiStyleSchema &schema, NamespaceSet &required) {
+            if (const auto valid = ValidateDependencies(document.dependencies); valid.HasError())
+                return valid;
+            for (const auto &dependency : document.dependencies)
+                if (dependency.required && !ResolveDependency(dependency, documents, schema, required))
+                    return Failure<void>(UiErrors::AssetMissing);
+            if (document.style.base && std::ranges::none_of(document.dependencies, [&](const auto &dependency) {
+                return dependency.asset.Bytes() == document.style.base->Bytes() &&
+                       dependency.expectedType.Value() == UiStyleAssetTypeName && dependency.required;
+            }))
+                return Failure<void>(UiErrors::DependencyInvalid);
+            return StyleAssetInternal::ValidateReferences(document, schema);
         }
     }  // namespace
 
@@ -163,27 +209,16 @@ namespace Horo::Runtime::Ui {
                                                         const RuntimeStyleGeneration generation) {
         if (documents.empty() || documents.size() > MaximumUiStyleAssets)
             return Failure<RuntimeStyleRegistry>(UiErrors::CapacityExceeded);
-        const auto expected = CreateCoreUiStyleSchema(schema.defaults, schema.resources);
-        if (expected.HasError())
-            return Result<RuntimeStyleRegistry>::Failure(expected.ErrorValue());
-        if (expected.Value().fingerprint != schema.fingerprint || Fingerprint(schema) != schema.fingerprint)
-            return Failure<RuntimeStyleRegistry>(UiErrors::StyleSourceStale);
+        if (const auto valid = ValidateSchema(schema); valid.HasError())
+            return Result<RuntimeStyleRegistry>::Failure(valid.ErrorValue());
         UiStyleRegistryDefinition definition{schema.properties, {}};
         NamespaceDependencies dependencies{};
         for (std::size_t i = 0; i < documents.size(); ++i) {
             const auto &document = documents[i];
             if (!document.revision.IsValid() || !CompatibleDefaults(document.defaults, schema.defaults))
                 return Failure<RuntimeStyleRegistry>(UiErrors::StyleIdentityConflict);
-            for (const auto &dependency : document.dependencies)
-                if (dependency.required && !ResolveDependency(dependency, documents, schema, dependencies[i]))
-                    return Failure<RuntimeStyleRegistry>(UiErrors::AssetMissing);
-            if (document.style.base && std::ranges::none_of(document.dependencies, [&](const auto &dependency) {
-                return dependency.asset.Bytes() == document.style.base->Bytes() &&
-                       dependency.expectedType.Value() == UiStyleAssetTypeName && dependency.required;
-            }))
-                return Failure<RuntimeStyleRegistry>(UiErrors::DependencyInvalid);
-            if (const auto references = StyleAssetInternal::ValidateReferences(document, schema); references.HasError())
-                return Result<RuntimeStyleRegistry>::Failure(references.ErrorValue());
+            if (const auto valid = ValidateNamespace(document, documents, schema, dependencies[i]); valid.HasError())
+                return Result<RuntimeStyleRegistry>::Failure(valid.ErrorValue());
             definition.assets.push_back(document.style);
         }
         if (HasCycle(dependencies, documents.size()))
