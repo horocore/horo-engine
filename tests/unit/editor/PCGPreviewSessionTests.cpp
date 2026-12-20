@@ -388,6 +388,58 @@ namespace Horo::Editor {
         CHECK(fixture.Complete().reusedPlan);
     }
 
+    TEST_CASE("An interrupted preview edit retries identically to an independent cold compilation",
+              "[unit][editor][pcg][preview][cache][retry]") {
+        Fixture fixture;
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        const auto original = fixture.Complete();
+        REQUIRE(original.overlay);
+        const auto prior = original.overlay->candidate.SourceDigest();
+        REQUIRE(fixture.document->Execute(Edit(fixture.Snapshot(), 94)).HasValue());
+        auto edit = fixture.Request();
+        SECTION("candidate exceeds the current budget") {
+            edit.evaluation.maximumCandidateBytes = 1;
+            REQUIRE(fixture.preview.Request(std::move(edit)).HasValue());
+            const auto failed = fixture.Complete();
+            REQUIRE(failed.phase == PCGPreviewPhase::Failed);
+            CHECK_FALSE(failed.overlay);
+        }
+        SECTION("parent cancels the queued edit") {
+            CancellationSource stop;
+            edit.cancellation = stop.Token();
+            Blocker barrier{fixture.jobs};
+            REQUIRE(fixture.preview.Request(std::move(edit)).HasValue());
+            REQUIRE(fixture.Advance().phase == PCGPreviewPhase::Evaluating);
+            stop.RequestCancellation();
+            const auto cancelled = fixture.Advance();
+            REQUIRE(cancelled.phase == PCGPreviewPhase::Cancelled);
+            CHECK_FALSE(cancelled.overlay);
+        }
+
+        Fixture independent;
+        REQUIRE(independent.document->Execute(Edit(independent.Snapshot(), 94)).HasValue());
+        REQUIRE(independent.preview.Request(independent.Request()).HasValue());
+        const auto baseline = independent.Complete();
+        REQUIRE(baseline.overlay);
+        const auto &cold = baseline.overlay->candidate;
+        REQUIRE(cold.SourceDigest() != prior);
+        REQUIRE(cold.Outputs().size() == 1);
+        REQUIRE_FALSE(cold.Provenance().empty());
+        for (const bool reuse : {false, true}) {
+            REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+            const auto retry = fixture.Complete();
+            REQUIRE(retry.overlay);
+            CHECK(retry.reusedPlan == reuse);
+            const auto &candidate = retry.overlay->candidate;
+            CHECK(candidate.SourceDigest() == cold.SourceDigest());
+            REQUIRE(candidate.Provenance().size() == cold.Provenance().size());
+            CHECK(candidate.Provenance().front().Key() == cold.Provenance().front().Key());
+            REQUIRE(candidate.Outputs().size() == 1);
+            CHECK(std::ranges::equal(candidate.Outputs().front().points->Transforms(), cold.Outputs().front().points->Transforms()));
+            CHECK(original.overlay->candidate.SourceDigest() == prior);
+        }
+    }
+
     TEST_CASE("A failed or revoked preview cannot replace the accepted plan", "[unit][editor][pcg][preview][cache]") {
         Fixture fixture;
         REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
