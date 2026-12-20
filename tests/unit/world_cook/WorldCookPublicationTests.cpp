@@ -954,6 +954,52 @@ namespace Horo::WorldCook {
         CHECK(current.Value().manifestDigest == result.Value().publication->manifestDigest);
     }
 
+    TEST_CASE("World cook keeps registered envelope roles distinct without imposing standalone names on custom hosts",
+              "[world_cook][native][inventory]") {
+        Fixture fixture;
+        const auto initial = fixture.Publish();
+        REQUIRE(initial.HasValue());
+        REQUIRE(initial.Value().publication);
+        const auto revision = fixture.cache.Revision();
+        auto release = fixture.Release();
+        bool custom = false;
+        SECTION("An index and its dependency sibling cannot exchange wire types") {
+            std::swap(release.types.index, release.types.dependencies);
+        }
+        SECTION("A cell cannot claim the standalone index role") {
+            release.types.cell = release.types.index;
+        }
+        SECTION("A dependency sibling cannot claim the standalone cell role") {
+            release.types.dependencies = release.types.cell;
+        }
+        SECTION("A host may supply independent custom envelope types") {
+            release.types = {T::Type("offline.index"), T::Type("offline.dependencies"), T::Type("offline.cell")};
+            custom = true;
+        }
+        auto lease = fixture.files.native.TryAcquireExclusive(fixture.directory.path / ".cook-writer.lock", "world role fixture");
+        REQUIRE(lease.HasValue());
+        auto policy = T::Policy(fixture.files, "10000000-0000-0000-0000-000000000002");
+        policy.writerLease = &lease.Value();
+        policy.beforeCommit = [] {
+            return Result<void>::Success();
+        };
+        const auto result = PublishWorldCook(fixture.cache, fixture.Source(), release, Limits(), policy);
+        REQUIRE(result.HasValue());
+        const auto active = A::ResolveCurrentCookGeneration(Horo::NativeDurableFileSystem{}, fixture.directory.path);
+        REQUIRE(active.HasValue());
+        if (custom) {
+            REQUIRE(result.Value().publication);
+            CHECK(active.Value().manifestDigest == result.Value().publication->manifestDigest);
+            CHECK(fixture.cache.Revision() == revision + 1);
+        } else {
+            REQUIRE_FALSE(result.Value().validation->CanPublish());
+            CHECK(result.Value().validation->findings.front().cause.code.Value() == Errors::Invalid.code.Value());
+            CHECK_FALSE(result.Value().publication);
+            CHECK(active.Value().manifestDigest == initial.Value().publication->manifestDigest);
+            CHECK(fixture.cache.Revision() == revision);
+        }
+    }
+
     TEST_CASE("World cook rejects base assets masquerading as generated world artifacts", "[world_cook][native][inventory]") {
         using namespace PublicationTestSupport;
         Fixture fixture{true};
