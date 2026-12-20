@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <tuple>
 
 namespace Horo::Prefab {
@@ -162,6 +163,7 @@ namespace Horo::Prefab {
         [[nodiscard]] Result<void> ValidateEntities(const CookedPrefabData &data, const PrefabProjectPolicy &policy) {
             if (data.entities.empty() || data.entities.size() > policy.maximumObjectCount)
                 return Result<void>::Failure(MakeError(PrefabErrors::ObjectCountExceeded));
+            std::map<Assets::AssetId, Sha256Digest> sources;
             std::vector<std::size_t> depths;
             for (std::size_t index = 0; index < data.entities.size(); ++index) {
                 const auto &entity = data.entities[index];
@@ -173,6 +175,11 @@ namespace Horo::Prefab {
                 depths.push_back(depth);
                 if (const auto provenance = ValidateEntityProvenance(data, index, policy); provenance.HasError())
                     return provenance;
+                const auto &[asset, address, digest] = entity.provenance;
+                const auto [source, inserted] = sources.try_emplace(asset, digest);
+                if (!inserted && source->second != digest)
+                    return Result<void>::Failure(
+                        MakeError(PrefabErrors::CookArtifactInvalid, "One source asset has conflicting revisions."));
                 if (entity.members.size() > policy.maximumComponentsPerObject)
                     return Result<void>::Failure(MakeError(PrefabErrors::ComponentCountExceeded));
                 auto members = ValidateMembers(entity);

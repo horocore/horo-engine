@@ -286,6 +286,25 @@ namespace Horo::Prefab {
         }
     }
 
+    TEST_CASE("A cooked generation cannot combine two digests of the same source asset", "[prefab][cooked][generation]") {
+        auto data = Candidate();
+        auto &child = data.entities.back().provenance;
+        child.sourceDigest = Digest("other revision");
+        Reject(CookedPrefab::Create(data, Limits()), PrefabErrors::CookArtifactInvalid);
+        child.sourceAsset = Test::Asset(3);
+        auto bytes = Encoded(data);
+        CHECK(CookedPrefab::Parse(bytes, data.assetId, Limits()).HasValue());
+        // Simulate a well-formed package with contradictory provenance on the second object.
+        const auto id = child.sourceAsset.Bytes();
+        auto payload = std::span(bytes).subspan(CookedPrefabHeaderBytes);
+        const auto match = std::ranges::search(payload, std::as_bytes(std::span(id)));
+        REQUIRE(!match.empty());
+        const auto root = data.assetId.Bytes();
+        std::ranges::copy(std::as_bytes(std::span(root)), match.begin());
+        Reseal(bytes);
+        Reject(CookedPrefab::Parse(bytes, data.assetId, Limits()), PrefabErrors::CookArtifactInvalid);
+    }
+
     TEST_CASE("Cooked prefab rejects malformed transforms and portable members", "[prefab][cooked]") {
         auto data = Candidate();
         SECTION("nonfinite transform") {
