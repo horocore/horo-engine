@@ -625,6 +625,38 @@ namespace Horo::UiTemplates {
         CHECK(owner->Capture().Source().instances.front().accepted.revision == Reference(1).revision);
     }
 
+    TEST_CASE("Template update checks use the addressed instance lease across accepted revisions",
+              "[runtime_ui][template][update-lifetime]") {
+        const auto schemas = Catalog(Source(1));
+        const auto first = Catalog(Source(1));
+        auto created = UiTemplateCatalog::Create({Source(2)}, schemas->Schemas(), {});
+        REQUIRE(created.HasValue());
+        const auto second = std::make_shared<UiTemplateCatalog>(std::move(created).Value());
+        const std::array leases{UiTemplateCatalogLease{Reference(1), first}, UiTemplateCatalogLease{Reference(2), second}};
+        auto source = Document();
+        const auto live = source.instances.front().id;
+        auto other = source.instances.front();
+        other.id = Identity<UiTemplateInstanceId>(2);
+        other.accepted = Reference(2);
+        source.instances.insert(source.instances.begin(), other);
+        auto owner = UiTemplateDocumentOwner::Create(std::move(source), leases, schemas, UiTemplateLimits{}).Value();
+        REQUIRE_FALSE(owner->UpdateAvailable(other.id, Reference(2)).Value());
+        REQUIRE(owner->UpdateAvailable(other.id, Reference(3)).Value());
+        const auto before = owner->Capture();
+        second->Shutdown();
+
+        for (const auto &target : {Reference(2), Reference(3)}) {
+            const auto update = owner->UpdateAvailable(other.id, target);
+            REQUIRE(update.HasError());
+            CHECK(update.ErrorValue().code.Value() == UiErrors::TemplateGraphShutdown.code.Value());
+        }
+        CHECK_FALSE(owner->UpdateAvailable(live, Reference(1)).Value());
+        CHECK(owner->UpdateAvailable(live, Reference(3)).Value());
+        CHECK(owner->Capture().Source().ordinary.Revision() == before.Source().ordinary.Revision());
+        CHECK(owner->Capture().Source().instances.front().accepted.revision == before.Source().instances.front().accepted.revision);
+        CHECK(owner->Capture().Source().instances.back().accepted.revision == before.Source().instances.back().accepted.revision);
+    }
+
     TEST_CASE("Template update checks reject malformed or incompatible source evidence", "[runtime_ui][template][update-evidence]") {
         auto owner = Owner();
         const auto id = Identity<UiTemplateInstanceId>(1);

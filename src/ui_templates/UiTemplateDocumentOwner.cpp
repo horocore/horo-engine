@@ -265,14 +265,24 @@ namespace Horo::UiTemplates {
             return Result<void>::Success();
         }
 
+        /** @brief Locate the accepted record and its matching catalog by instance and template asset. */
+        Result<std::size_t> FindLinkedInstance(const State &state, UiTemplateInstanceId instance, const UiTemplateReference &reference) {
+            const auto found = std::ranges::find(state.source.instances, instance, &UiTemplateInstanceRecord::id);
+            if (found == state.source.instances.end() || reference.asset != found->accepted.asset)
+                return Result<std::size_t>::Failure(MakeError(UiErrors::TemplateRebaseInvalid));
+            return Result<std::size_t>::Success(static_cast<std::size_t>(found - state.source.instances.begin()));
+        }
+
         /** @brief Resolves and reconciles the exact accepted interface before preparing any source draft. */
         Result<std::size_t> SelectRebase(const State &state, const UiTemplateInstanceId instance, const UiTemplateReference &target,
                                          const std::shared_ptr<const UiTemplateCatalog> &catalog) {
-            const auto found = std::ranges::find(state.source.instances, instance, &UiTemplateInstanceRecord::id);
-            if (!catalog || found == state.source.instances.end() || target.asset != found->accepted.asset)
+            if (!catalog)
                 return Result<std::size_t>::Failure(MakeError(UiErrors::TemplateRebaseInvalid));
-            const auto index = static_cast<std::size_t>(found - state.source.instances.begin());
-            const auto previous = state.catalogs[index]->Resolve(found->accepted);
+            auto index = FindLinkedInstance(state, instance, target);
+            if (index.HasError())
+                return index;
+            const auto &record = state.source.instances[index.Value()];
+            const auto previous = state.catalogs[index.Value()]->Resolve(record.accepted);
             if (previous.HasError())
                 return Result<std::size_t>::Failure(previous.ErrorValue());
             const auto selected = catalog->Resolve(target);
@@ -280,9 +290,9 @@ namespace Horo::UiTemplates {
                 return Result<std::size_t>::Failure(selected.ErrorValue());
             if (selected.Value()->dependency.interfaceVersion.major != previous.Value()->dependency.interfaceVersion.major)
                 return Result<std::size_t>::Failure(MakeError(UiErrors::TemplateVersionIncompatible));
-            if (const auto valid = Reconcile(*found, *selected.Value()); valid.HasError())
+            if (const auto valid = Reconcile(record, *selected.Value()); valid.HasError())
                 return Result<std::size_t>::Failure(valid.ErrorValue());
-            return Result<std::size_t>::Success(index);
+            return index;
         }
 
         /** @brief Checks all accepted ordinary and expanded identities before materializing a detached allocation. */
@@ -401,19 +411,20 @@ namespace Horo::UiTemplates {
             return Result<bool>::Failure(thread.ErrorValue());
         if (!identity_)
             return Result<bool>::Failure(MakeError(UiErrors::TemplateDocumentShutdown));
-        const auto record = std::ranges::find(state_->source.instances, instance, &UiTemplateInstanceRecord::id);
-        if (record == state_->source.instances.end() || available.asset != record->accepted.asset)
-            return Result<bool>::Failure(MakeError(UiErrors::TemplateRebaseInvalid));
+        const auto index = FindLinkedInstance(*state_, instance, available);
+        if (index.HasError())
+            return Result<bool>::Failure(index.ErrorValue());
         if (!available.IsValid())
             return Result<bool>::Failure(MakeError(UiErrors::TemplateGraphInvalid));
-        if (available.minimumInterface.major != record->accepted.minimumInterface.major)
+        const auto &accepted = state_->source.instances[index.Value()].accepted;
+        if (available.minimumInterface.major != accepted.minimumInterface.major)
             return Result<bool>::Failure(MakeError(UiErrors::TemplateVersionIncompatible));
-        const auto index = static_cast<std::size_t>(record - state_->source.instances.begin());
-        if (!state_->authoringSchemas->IsActive() || !state_->catalogs[index]->IsActive())
+        const auto &catalog = state_->catalogs[index.Value()];
+        if (!state_->authoringSchemas->IsActive() || !catalog->IsActive())
             return Result<bool>::Failure(MakeError(UiErrors::TemplateGraphShutdown));
-        if (available.revision != record->accepted.revision)
+        if (available.revision != accepted.revision)
             return Result<bool>::Success(true);
-        const auto current = state_->catalogs[index]->Resolve(available);
+        const auto current = catalog->Resolve(available);
         if (current.HasError())
             return Result<bool>::Failure(current.ErrorValue());
         return Result<bool>::Success(false);
