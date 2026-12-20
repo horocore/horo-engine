@@ -250,6 +250,38 @@ namespace Horo::PCG {
         CHECK(Bytes(f.target.Snapshot().Value()) == Bytes(replaced));
     }
 
+    TEST_CASE("Offline PCG cleanup releases a withdrawn mesh and replays its exact ownership", "[pcg][bake][lifecycle]") {
+        BakeFixture f;
+        const auto authored = f.target.Snapshot().Value();
+        const PCGSceneMeshReceipt mesh{Doc::Asset(8), {Id<GenerationDependencyId>(100), 1, f.graphCapture.state}};
+        f.mesh = mesh;
+        const auto create = f.Batch();
+        auto context = f.Context();
+        context.currentMeshAssets = std::span{&mesh, 1};
+        REQUIRE(BakePCGSceneOutputs(f.graph, f.graphCapture, f.target, create, context).HasValue());
+        const auto generated = f.target.Snapshot().Value();
+        REQUIRE(generated.objects.back().generated.has_value());
+        REQUIRE(f.target.MarkSaved(Fence(generated)).HasValue());
+
+        f.mesh.reset();
+        const auto stale = f.Bake(create);
+        REQUIRE(stale.HasError());
+        CHECK(stale.ErrorValue().code.Value() == PCGErrors::GenerationPlanStale.code.Value());
+        const auto cleanup = f.Batch(PCGOutputDeltaKind::Remove, {}, 2);
+        REQUIRE(f.Bake(cleanup).Value().target.committed);
+        const auto removed = f.target.Snapshot().Value();
+        CHECK(Bytes(removed) == Bytes(authored));
+        CHECK_FALSE(f.Bake(cleanup).Value().target.committed);
+        REQUIRE(f.target.Replay(Fence(removed), false).HasValue());
+        const auto restored = f.target.Snapshot().Value();
+        CHECK_FALSE(restored.dirty);
+        CHECK(Bytes(restored) == Bytes(generated));
+        CHECK(restored.objects.back().meshAsset == mesh.asset);
+        CHECK(restored.objects.back().generated == generated.objects.back().generated);
+        REQUIRE(f.target.Replay(Fence(restored), true).HasValue());
+        CHECK(Bytes(f.target.Snapshot().Value()) == Bytes(authored));
+    }
+
     TEST_CASE("Offline PCG stale cancelled unauthorized and over budget bakes publish nothing", "[pcg][bake][failure]") {
         BakeFixture f;
         const auto batch = f.Batch();
