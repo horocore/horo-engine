@@ -408,9 +408,11 @@ namespace Horo::UiTemplates {
             return Result<bool>::Failure(MakeError(UiErrors::TemplateGraphInvalid));
         if (available.minimumInterface.major != record->accepted.minimumInterface.major)
             return Result<bool>::Failure(MakeError(UiErrors::TemplateVersionIncompatible));
+        const auto index = static_cast<std::size_t>(record - state_->source.instances.begin());
+        if (!state_->authoringSchemas->IsActive() || !state_->catalogs[index]->IsActive())
+            return Result<bool>::Failure(MakeError(UiErrors::TemplateGraphShutdown));
         if (available.revision != record->accepted.revision)
             return Result<bool>::Success(true);
-        const auto index = static_cast<std::size_t>(record - state_->source.instances.begin());
         const auto current = state_->catalogs[index]->Resolve(available);
         if (current.HasError())
             return Result<bool>::Failure(current.ErrorValue());

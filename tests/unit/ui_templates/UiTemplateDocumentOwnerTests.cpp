@@ -598,6 +598,33 @@ namespace Horo::UiTemplates {
         CHECK(rejected.HasError());
     }
 
+    TEST_CASE("A template update requires live source and authoring catalog leases", "[runtime_ui][template][update-lifetime]") {
+        const auto baseline = Catalog(Source(1));
+        const auto makeCatalog = [&] {
+            auto result = UiTemplateCatalog::Create({Source(1)}, baseline->Schemas(), {});
+            REQUIRE(result.HasValue());
+            return std::make_shared<UiTemplateCatalog>(std::move(result).Value());
+        };
+        const auto accepted = makeCatalog();
+        const auto schemas = makeCatalog();
+        const std::array leases{UiTemplateCatalogLease{Reference(1), accepted}};
+        auto owner = UiTemplateDocumentOwner::Create(Document(), leases, schemas, UiTemplateLimits{}).Value();
+        const auto id = Identity<UiTemplateInstanceId>(1);
+        REQUIRE(owner->UpdateAvailable(id, Reference(2)).Value());
+        SECTION("source retired") {
+            accepted->Shutdown();
+        }
+        SECTION("authoring schemas retired") {
+            schemas->Shutdown();
+        }
+        for (const auto &target : {Reference(1), Reference(2)}) {
+            const auto update = owner->UpdateAvailable(id, target);
+            REQUIRE(update.HasError());
+            CHECK(update.ErrorValue().code.Value() == UiErrors::TemplateGraphShutdown.code.Value());
+        }
+        CHECK(owner->Capture().Source().instances.front().accepted.revision == Reference(1).revision);
+    }
+
     TEST_CASE("Template update checks reject malformed or incompatible source evidence", "[runtime_ui][template][update-evidence]") {
         auto owner = Owner();
         const auto id = Identity<UiTemplateInstanceId>(1);
