@@ -358,10 +358,9 @@ namespace Horo::Network {
                                            : binding_->Commit(phase, localSimulationTick, cancellation);
             if (advanced.HasError() && travelPending_) {
                 travelFailure_ = advanced.ErrorValue();
-                (void)binding_->CancelTravel();
-                DiscardTravelEntries(travelEntries_, travelEntryCount_);
-                travelEntryCount_ = 0;
                 travelPending_ = false;
+                (void)binding_->CancelTravel();
+                DiscardTravelEntries(travelEntries_, std::exchange(travelEntryCount_, 0));
                 return Result<void>::Success();
             }
             return advanced;
@@ -534,9 +533,8 @@ namespace Horo::Network {
         stopped_ = true;
         if (binding_)
             binding_->Shutdown();
-        DiscardTravelEntries(travelEntries_, travelEntryCount_);
-        travelEntryCount_ = 0;
         travelPending_ = false;
+        DiscardTravelEntries(travelEntries_, std::exchange(travelEntryCount_, 0));
         ReleaseEntries();
     }
 

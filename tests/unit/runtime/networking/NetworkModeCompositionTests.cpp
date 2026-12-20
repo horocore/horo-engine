@@ -62,7 +62,8 @@ namespace Horo::Network {
             std::vector<NetworkModeServiceRequest> activated;
             std::vector<NetworkModeServiceRequest> stopped;
             std::vector<Runtime::RuntimePhase> phases;
-            std::function<void()> onCreate, onPrepare, onActivate, onCapture;
+            std::function<void()> onCreate, onPrepare, onActivate, onCapture, onShutdown;
+            std::size_t destroyed{};
             NetworkModeServiceKind failPrepare{NetworkModeServiceKind::Count};
             NetworkModeServiceKind failActivate{NetworkModeServiceKind::Count};
         };
@@ -70,6 +71,10 @@ namespace Horo::Network {
         class Service final : public INetworkModeService {
         public:
             Service(std::shared_ptr<Calls> calls, NetworkModeServiceRequest request) : calls_(std::move(calls)), request_(request) {}
+
+            ~Service() override {
+                ++calls_->destroyed;
+            }
 
             Result<void> Prepare() override {
                 calls_->prepared.push_back(request_);
@@ -107,6 +112,8 @@ namespace Horo::Network {
 
             void Shutdown() noexcept override {
                 calls_->stopped.push_back(request_);
+                if (calls_->onShutdown)
+                    calls_->onShutdown();
             }
 
         private:
@@ -581,6 +588,77 @@ namespace Horo::Network {
         REQUIRE(mode.RunPhase(phase).HasValue());
         CHECK(mode.Role(replica, worlds[1].scene).HasValue() == (now == 23));
         CHECK(mode.Role(worlds[0].kind, worlds[0].scene).HasValue() == (now == 23));
+    }
+
+    TEST_CASE("Listen travel never reuses a live opposite-role Scene or retains cancelled services", "[unit][network][mode][travel]") {
+        constexpr auto phase = Runtime::RuntimePhase::CommitDeferredLifecycleChanges;
+        constexpr auto authority = NetworkModeWorldKind::AuthorityServer;
+        constexpr auto replica = NetworkModeWorldKind::Client;
+        const std::array worlds{World(authority, 2), World(replica, 4)};
+        const auto calls = std::make_shared<Calls>();
+        auto mode =
+            Compose(Fixture(NetworkProjectRole::ListenServer).Plan(worlds, {.localPlayer = true}).Value(), Factories(calls), calls).Value();
+        REQUIRE(mode.Start().HasValue());
+        auto client = ActiveSession();
+        REQUIRE(mode.AdmitClientSession(replica, client, Connection(), Session(), 22).HasValue());
+        calls->binding->PublishInitial(mode, client);
+        const auto initial = calls->created.size();
+        enum class Scenario {
+            ReusedScene,
+            Cancelled,
+            ShutdownFromCallback
+        };
+        const auto scenario = GENERATE(Scenario::ReusedScene, Scenario::Cancelled, Scenario::ShutdownFromCallback);
+        CAPTURE(scenario);
+        if (scenario == Scenario::ReusedScene) {
+            const std::array conflict{World(authority, 4), World(replica, 5)};
+            RequireError(mode.Travel(conflict, phase, Session()), NetworkErrors::NetworkModeInvalid);
+            CHECK(calls->created.size() == initial);
+            CHECK_FALSE(mode.TravelInProgress());
+            return;
+        }
+
+        const bool stopFromCallback = scenario == Scenario::ShutdownFromCallback;
+        const std::array next{World(authority, 3), World(replica, 5)};
+        REQUIRE(mode.Travel(next, phase, Session()).HasValue());
+        const auto candidates = calls->created.size() - initial;
+        REQUIRE(candidates == 5);
+        bool entered{};
+        bool pending{};
+        bool destroyedDuringCallback{};
+        calls->onShutdown = [&] {
+            if (std::exchange(entered, true))
+                return;
+            pending = mode.TravelInProgress();
+            if (stopFromCallback) {
+                mode.Shutdown();
+                destroyedDuringCallback = calls->destroyed > initial;
+            }
+        };
+        CancellationSource cancellation;
+        cancellation.RequestCancellation();
+        REQUIRE(mode.RunPhase(phase, 1, cancellation.Token()).HasValue());
+        calls->onShutdown = {};
+        REQUIRE(entered);
+        CHECK_FALSE(pending);
+        CHECK_FALSE(destroyedDuringCallback);
+        CHECK_FALSE(mode.TravelInProgress());
+        REQUIRE(mode.TakeTravelFailure().has_value());
+        CHECK(mode.ServicesStarted() == !stopFromCallback);
+        CHECK(calls->destroyed == (stopFromCallback ? calls->created.size() : candidates));
+        std::size_t remaining = candidates;
+        for (const auto &request : calls->stopped) {
+            if (request.scene != next[0].scene && request.scene != next[1].scene)
+                continue;
+            REQUIRE(remaining > 0);
+            const auto &expected = calls->created[initial + --remaining];
+            CHECK(request.scene == expected.scene);
+            CHECK(request.service == expected.service);
+        }
+        CHECK(remaining == 0);
+        mode.Shutdown();
+        CHECK(calls->stopped.size() == calls->created.size());
+        CHECK(calls->destroyed == calls->created.size());
     }
 
     TEST_CASE("Listen travel rechecks cancellation and client lifetime before publishing a replacement",

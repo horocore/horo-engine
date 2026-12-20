@@ -25,9 +25,12 @@ namespace Horo::Network {
 
         /** @brief Check fresh, distinct Scene generations after matching the complete mode topology. */
         bool FreshScenes(const NetworkModePlan &plan, std::span<const NetworkModeWorld> requested) noexcept {
+            // The old listen pair remains alive during preparation. Neither runtime identity can change roles.
+            const auto active = std::span{plan.worlds}.first(plan.worldCount);
             for (std::size_t index = 0; index < requested.size(); ++index) {
                 const auto scene = requested[index].scene;
-                if (!scene.IsValid() || scene.value <= plan.worlds[index].scene.value)
+                if (!scene.IsValid() || scene.value <= plan.worlds[index].scene.value ||
+                    std::ranges::find(active, scene, &NetworkModeWorld::scene) != active.end())
                     return false;
             }
             return requested.size() < 2 || requested.front().scene != requested.back().scene;
@@ -65,8 +68,10 @@ namespace Horo::Network {
     }
 
     void NetworkModeComposition::DiscardTravelEntries(std::array<Entry, 5> &prepared, std::size_t count) noexcept {
+        // Detach the entire batch before any service can call back into Shutdown. Keep it alive until all callbacks return.
+        auto retiring = std::move(prepared);
         while (count != 0) {
-            auto &entry = prepared[--count];
+            auto &entry = retiring[--count];
             if (entry.service != nullptr)
                 entry.service->Shutdown();
         }
