@@ -125,8 +125,8 @@ namespace Horo::VirtualTexture {
         }
 
         /** @brief Verifies the exact canonical partition, including the final byte of every pack. */
-        Result<void> ReadPageInventory(const Detail::ManifestInputs &inputs, Reader &reader, PageGeneration &generation, const ImportPlan &plan,
-                                 const CancellationToken &stop) {
+        Result<void> ReadPageInventory(const Detail::ManifestInputs &inputs, Reader &reader, PageGeneration &generation,
+                                       const ImportPlan &plan, const CancellationToken &stop) {
             std::size_t offset{};
             return Detail::VisitPages(inputs.source, plan.mipCount, [&](const PageCoordinate expected) {
                 if (stop.IsCancellationRequested())

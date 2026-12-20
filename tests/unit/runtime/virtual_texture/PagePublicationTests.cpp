@@ -5,10 +5,10 @@
 
 #include <algorithm>
 #include <array>
+#include <catch2/catch_test_macros.hpp>
 #include <functional>
 #include <memory>
 #include <utility>
-#include <catch2/catch_test_macros.hpp>
 
 namespace Horo::VirtualTexture {
     namespace {
@@ -48,7 +48,7 @@ namespace Horo::VirtualTexture {
             }
 
             Result<Assets::AssetCookGeneration> Publish(const PageGenerationLease &prior, const PageGenerationLease &candidate,
-                                                       std::function<Result<void>()> afterWriterAcquired = {}) {
+                                                        std::function<Result<void>()> afterWriterAcquired = {}) {
                 auto lock = files.native.TryAcquireExclusive(root.path / ".cook-writer.lock", "virtual texture fixture");
                 REQUIRE(lock.HasValue());
                 Application::VirtualTexturePublication host{root.path, profile.target, options.limits, maximumBytes, {.files = &files}};

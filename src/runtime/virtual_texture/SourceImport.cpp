@@ -65,8 +65,7 @@ namespace Horo::VirtualTexture {
                 return SettingIssue{"/settings/address", "Select clamp or repeat addressing."};
             if (settings.mips != MipPolicy::BaseOnly && settings.mips != MipPolicy::FullChain)
                 return SettingIssue{"/settings/mips", "Select the base level or a complete mip chain."};
-            if (settings.compression != Compression::Raw &&
-                (settings.compression != Compression::Lossless || !profile.supportsLossless))
+            if (settings.compression != Compression::Raw && (settings.compression != Compression::Lossless || !profile.supportsLossless))
                 return SettingIssue{"/settings/compression", "Use raw pages or select a profile supporting lossless compression."};
             return std::nullopt;
         }
@@ -91,8 +90,8 @@ namespace Horo::VirtualTexture {
                 width = std::max(1U, width / 2);
                 height = std::max(1U, height / 2);
             }
-            return Result<ImportPlan>::Success({request.asset, request.sourceRevision, profile, request.settings, request.width, request.height,
-                                                request.format, mipCount, pageCount});
+            return Result<ImportPlan>::Success({request.asset, request.sourceRevision, profile, request.settings, request.width,
+                                                request.height, request.format, mipCount, pageCount});
         }
     }  // namespace
 
