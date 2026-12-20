@@ -69,6 +69,33 @@ namespace Horo::VirtualTexture {
         };
     }  // namespace
 
+    TEST_CASE("Abandoned page jobs return scheduler capacity without a worker", "[vtx][provider][abandon]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        JobSystem jobs{{.workerCount = 0, .maxQueuedJobs = 1}};
+        SECTION("destruction") {
+            auto job = provider->ReadAsync(jobs, fixture.request).Value();
+            CHECK(jobs.AdmissionSnapshot().queued[2] == 1);
+        }
+        SECTION("move assignment releases only the replaced job") {
+            auto job = provider->ReadAsync(jobs, fixture.request).Value();
+            JobSystem other{{.workerCount = 0, .maxQueuedJobs = 1}};
+            const auto replacement = fixture.Create();
+            auto next = replacement->ReadAsync(other, fixture.request).Value();
+            job = std::move(next);
+            CHECK_FALSE(next.Snapshot());
+            CHECK(other.AdmissionSnapshot().queued[2] == 1);
+            other.Shutdown(ShutdownPolicy::Drain);
+            REQUIRE(job.Poll(*replacement, fixture.request).Value());
+            fixture.request.generation = provider->Identity();
+        }
+        CHECK(jobs.AdmissionSnapshot().queued[2] == 0);
+        auto retry = provider->ReadAsync(jobs, fixture.request);
+        REQUIRE(retry.HasValue());
+        jobs.Shutdown(ShutdownPolicy::Drain);
+        CHECK(std::move(retry).Value().Poll(*provider, fixture.request).Value());
+    }
+
     TEST_CASE("Scheduled page output retains its only slot until owner delivery", "[vtx][provider][async-page]") {
         ProviderFixture fixture;
         const auto provider = fixture.Create();

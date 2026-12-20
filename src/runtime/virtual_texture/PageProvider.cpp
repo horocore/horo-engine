@@ -175,15 +175,35 @@ namespace Horo::VirtualTexture {
         explicit Operation(PageReadHandle handle) : read(std::move(handle)) {}
     };
 
+    /** @copydoc PageReadJob::operator= */
+    PageReadJob &PageReadJob::operator=(PageReadJob &&other) noexcept {
+        if (this != &other) {
+            Cancel();
+            operation_ = std::move(other.operation_);
+        }
+        return *this;
+    }
+
+    /** @copydoc PageReadJob::~PageReadJob */
+    PageReadJob::~PageReadJob() {
+        Cancel();
+    }
+
     /** @copydoc PageReadJob::Snapshot */
     std::optional<JobSnapshot> PageReadJob::Snapshot() const {
         return operation_ ? operation_->job.Snapshot() : std::nullopt;
     }
 
     /** @copydoc PageReadJob::Cancel */
-    void PageReadJob::Cancel() {
-        if (auto operation = std::move(operation_))
+    void PageReadJob::Cancel() noexcept {
+        auto operation = std::move(operation_);
+        if (!operation)
+            return;
+        try {
             (void)operation->job.RequestCancel();
+        } catch (const std::bad_alloc &) {
+            // The scheduler may allocate its diagnostic. Dropping ownership still revokes the worker's weak reference.
+        }
     }
 
     /** @copydoc PageReadJob::Poll */

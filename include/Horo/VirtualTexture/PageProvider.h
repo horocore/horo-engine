@@ -143,12 +143,14 @@ namespace Horo::VirtualTexture {
         PageReadJob(const PageReadJob &) = delete;
         PageReadJob &operator=(const PageReadJob &) = delete;
         PageReadJob(PageReadJob &&) noexcept = default;
-        PageReadJob &operator=(PageReadJob &&) noexcept = default;
+        PageReadJob &operator=(PageReadJob &&other) noexcept;
+        /** @brief Requests cancellation of unconsumed work without joining the worker. */
+        ~PageReadJob();
 
         /** @brief Returns scheduler progress and terminal evidence, or no snapshot after consumption. */
         [[nodiscard]] std::optional<JobSnapshot> Snapshot() const;
         /** @brief Revokes delivery and requests cancellation without joining. Safe to repeat. */
-        void Cancel();
+        void Cancel() noexcept;
         /**
          * @brief Polls once at the owner safe point without waiting or helping a worker.
          * @param active Current provider selected by the owner.
