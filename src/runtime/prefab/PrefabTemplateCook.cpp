@@ -43,8 +43,12 @@ namespace Horo::Prefab {
             if (graph.HasError())
                 return Result<std::vector<CookedPrefabDependency>>::Failure(graph.ErrorValue());
             std::vector<PrefabAssetDependency> projected;
-            for (const auto &role : options.projectedResourceDependencies)
+            projected.reserve(options.projectedResourceDependencies.size());
+            for (const auto &role : options.projectedResourceDependencies) {
+                if (options.cancellation.IsCancellationRequested())
+                    return Result<std::vector<CookedPrefabDependency>>::Failure(MakeError(PrefabErrors::Cancelled));
                 projected.push_back({role.id, role.expectedType, {}});
+            }
             auto closure = BuildPrefabAssetDependencyClosure(registry, graph.Value(), std::span{&root, 1}, projected,
                                                              std::min<std::size_t>(limits.Policy().maximumReferencedAssets,
                                                                                    options.resourceLimits.maximumAssets),
@@ -135,6 +139,9 @@ namespace Horo::Prefab {
                 return Result<CookedPrefab>::Failure(MakeError(PrefabErrors::ResolutionStale));
             if (resources.size() > limits.Policy().maximumReferencedAssets || resources.size() > options.resourceLimits.maximumAssets)
                 return Result<CookedPrefab>::Failure(MakeError(PrefabErrors::ReferenceCountExceeded));
+            // Repeated roles merge in the closure, but each still requires projection work and staging.
+            if (options.projectedResourceDependencies.size() > limits.MaximumExpansionWorkItems())
+                return Result<CookedPrefab>::Failure(MakeError(PrefabErrors::WorkBudgetExceeded));
             auto candidate = sources.Resolve(root, PrefabInstanceId::Create(1).Value(), limits, options.cancellation);
             if (candidate.HasError())
                 return Result<CookedPrefab>::Failure(candidate.ErrorValue());
