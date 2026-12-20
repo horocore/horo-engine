@@ -502,8 +502,8 @@ namespace Horo::Editor {
                 const bool showTip = !cloudMode_ && size.y >= 300 * scale &&
                                      ImGui::CalcTextSize(tip.c_str()).x + 2 * tokens.spacing.propertyRowGap <= size.x;
                 const float hintHeight = showTip ? ImGui::GetTextLineHeight() + tokens.spacing.propertyRowGap : 0;
-                const float composer = std::min(size.y - footer - 1.0F,
-                                                std::clamp(size.y * 0.22F, 80.0F * scale, 108.0F * scale) + hintHeight);
+                const float composer =
+                    std::min(size.y - footer - 1.0F, std::clamp(size.y * 0.22F, 80.0F * scale, 108.0F * scale) + hintHeight);
                 const float gap = ImGui::GetStyle().ItemSpacing.y;
                 textFieldActive_ = false;
                 ImGui::BeginChild("##LocalAgent", {size.x, std::max(1.0F, size.y - composer - gap - footer)}, false,
@@ -568,12 +568,13 @@ namespace Horo::Editor {
                 std::copy_n(draft.data(), std::min(draft.size(), buffer.size() - 1), buffer.data());
                 ImGui::BeginDisabled(ComposerLocked());
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0F);
-                const float verticalInset = std::clamp((height - ImGui::GetTextLineHeight()) * 0.5F, 0.0F, ImGui::GetStyle().FramePadding.y);
+                const float verticalInset =
+                    std::clamp((height - ImGui::GetTextLineHeight()) * 0.5F, 0.0F, ImGui::GetStyle().FramePadding.y);
                 ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {ImGui::GetStyle().FramePadding.x, verticalInset});
                 ImGui::PushStyleColor(ImGuiCol_FrameBg, Theme::CardSurface());
-                const bool enter = ImGui::InputTextMultiline(cloudMode_ ? "##CloudPrompt" : "##Prompt", buffer.data(), buffer.size(),
-                                                             {-1, height}, ImGuiInputTextFlags_EnterReturnsTrue |
-                                                                               ImGuiInputTextFlags_CtrlEnterForNewLine);
+                const bool enter =
+                    ImGui::InputTextMultiline(cloudMode_ ? "##CloudPrompt" : "##Prompt", buffer.data(), buffer.size(), {-1, height},
+                                              ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CtrlEnterForNewLine);
                 if (ImGui::IsItemEdited())
                     draft.assign(buffer.data());
                 textFieldActive_ |= ImGui::IsItemActive();
@@ -582,7 +583,7 @@ namespace Horo::Editor {
                     const auto pad = ImGui::GetStyle().FramePadding;
                     ImGui::PushClipRect(p, ImGui::GetItemRectMax(), true);
                     ImGui::GetWindowDrawList()->AddText({p.x + pad.x, p.y + pad.y}, Theme::U32(Theme::Muted()),
-                                                       LocalizedText(context.localization, "chat_hint").c_str());
+                                                        LocalizedText(context.localization, "chat_hint").c_str());
                     ImGui::PopClipRect();
                 }
                 ImGui::PopStyleColor();
@@ -607,13 +608,14 @@ namespace Horo::Editor {
                 if (tip) {
                     ImGui::TextColored(Theme::Muted(), "%s", tip);
                     ImGui::GetWindowDrawList()->AddLine({ImGui::GetCursorScreenPos().x - pad, ImGui::GetCursorScreenPos().y - pad * 0.5F},
-                                                        {ImGui::GetCursorScreenPos().x + size.x - pad, ImGui::GetCursorScreenPos().y - pad * 0.5F},
+                                                        {ImGui::GetCursorScreenPos().x + size.x - pad,
+                                                         ImGui::GetCursorScreenPos().y - pad * 0.5F},
                                                         Theme::U32(Theme::CardBorder()));
                 }
                 const float width = ImGui::GetContentRegionAvail().x;
                 const float side = std::max(1.0F, std::min(28.0F * scale, (width - 2 * pad) * 0.25F));
-                const bool enter = DrawDraft(context, std::max(ImGui::GetTextLineHeightWithSpacing(),
-                                                               ImGui::GetContentRegionAvail().y - side - pad));
+                const bool enter =
+                    DrawDraft(context, std::max(ImGui::GetTextLineHeightWithSpacing(), ImGui::GetContentRegionAvail().y - side - pad));
                 const float submitX = ImGui::GetCursorPosX() + width - side;
                 DrawModelControls(context, side, pad);
                 ImGui::SameLine(submitX);
@@ -629,8 +631,11 @@ namespace Horo::Editor {
                 const float scale = Theme::GetActiveTokens().sizes.uiScale;
                 const float logicalSide = side / scale;
                 if (!cloudMode_) {
-                    if (Ui::IconButton({.id = "##Attachments", .glyph = Ui::IconButtonGlyph::Plus, .size = {logicalSide, logicalSide},
-                                        .tooltip = LocalizedText(locale, "section_context").c_str(), .borderless = true,
+                    if (Ui::IconButton({.id = "##Attachments",
+                                        .glyph = Ui::IconButtonGlyph::Plus,
+                                        .size = {logicalSide, logicalSide},
+                                        .tooltip = LocalizedText(locale, "section_context").c_str(),
+                                        .borderless = true,
                                         .selected = false}))
                         toolsOpen_ = !toolsOpen_;
                     ImGui::SameLine();
@@ -639,8 +644,8 @@ namespace Horo::Editor {
                 const auto &model = cloudMode_ ? cloudModel_ : model_;
                 const auto &label = LocalizedText(locale, cloudMode_ ? "chat_cloud" : "chat_local");
                 const float modelWidth = std::min(available, ImGui::CalcTextSize(label.c_str()).x + 30 * scale);
-                if (Ui::InlineAction({.id = label.c_str(), .icon = Ui::UiIcon::Storage,
-                                      .size = {modelWidth, side}, .label = label.c_str()}, context.theme.fonts))
+                if (Ui::InlineAction({.id = label.c_str(), .icon = Ui::UiIcon::Storage, .size = {modelWidth, side}, .label = label.c_str()},
+                                     context.theme.fonts))
                     modelOpen_ = !modelOpen_;
                 if (ImGui::IsItemHovered() || ImGui::IsItemFocused())
                     Ui::ShowTooltip(LocalizedText(locale, "section_model").c_str());
@@ -650,7 +655,7 @@ namespace Horo::Editor {
                     const ImVec2 end{p.x + available - modelWidth - pad, p.y + side};
                     ImGui::PushClipRect(p, end, true);
                     ImGui::GetWindowDrawList()->AddText({p.x, p.y + (side - ImGui::GetFontSize()) * 0.5F}, Theme::U32(Theme::Muted()),
-                                                       model.c_str());
+                                                        model.c_str());
                     ImGui::PopClipRect();
                 }
             }
@@ -658,8 +663,9 @@ namespace Horo::Editor {
             /** @brief Keeps provider approval and local submission separate for both keyboard and pointer input. */
             void DrawSubmit(const EditorGuiContext &context, const float side, const bool enter) {
                 const auto &locale = context.localization;
-                const bool ready = !ComposerLocked() && (cloudMode_ ? CanReviewCloud() && !cloudModel_.empty() && !cloudPrompt_.empty()
-                                                                     : CanSendPrompt() && !contextPreview_ && sourcePicker_ == SourcePickerMode::None);
+                const bool ready =
+                    !ComposerLocked() && (cloudMode_ ? CanReviewCloud() && !cloudModel_.empty() && !cloudPrompt_.empty()
+                                                     : CanSendPrompt() && !contextPreview_ && sourcePicker_ == SourcePickerMode::None);
                 if (enter && !ready && !cloudMode_ && (model_.empty() || endpoint_.empty()))
                     modelOpen_ = true;
                 const bool clicked = Ui::InlineAction({.id = cloudMode_ ? "###cloud_review" : "###ask",
@@ -667,7 +673,8 @@ namespace Horo::Editor {
                                                        .size = {side, side},
                                                        .label = LocalizedText(locale, cloudMode_ ? "cloud_review" : "ask").c_str(),
                                                        .showLabel = false,
-                                                       .enabled = ready}, context.theme.fonts);
+                                                       .enabled = ready},
+                                                      context.theme.fonts);
                 if (ready && (clicked || enter)) {
                     modelOpen_ = false;
                     toolsOpen_ = false;
@@ -2368,7 +2375,8 @@ namespace Horo::Editor {
                 Heading(locale, "section_context", fonts);
                 if (Section(locale, "section_sources") && DrawSourceContextActions(locale, ready))
                     return;
-                if (Section(locale, "section_build") && (DrawBuildContextActions(locale, ready) || DrawEditorDiagnosticsAction(locale, ready)))
+                if (Section(locale, "section_build") &&
+                    (DrawBuildContextActions(locale, ready) || DrawEditorDiagnosticsAction(locale, ready)))
                     return;
                 if (Section(locale, "section_clipboard") && DrawClipboardActions(locale, ready))
                     return;

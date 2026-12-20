@@ -165,7 +165,10 @@ namespace Horo::Editor {
             /** @brief Draws a stable, translated action using the shared editor control. */
             bool Button(const ILocalizationService &locale, const char *key, const bool enabled = true) const {
                 const auto label = LocalizedText(locale, key) + "###" + key;
-                return Ui::Button({.label = label.c_str(), .variant = Ui::ButtonVariant::Secondary, .enabled = enabled, .style = {.width = Ui::StyleWidth::FillAvailable}});
+                return Ui::Button({.label = label.c_str(),
+                                   .variant = Ui::ButtonVariant::Secondary,
+                                   .enabled = enabled,
+                                   .style = {.width = Ui::StyleWidth::FillAvailable}});
             }
 
             /** @brief Opens only the capability group explicitly chosen by the operator. */
@@ -252,7 +255,9 @@ namespace Horo::Editor {
                     return;
                 }
                 for (const auto &tool : tools_)
-                    if (Ui::Button({.label = tool.c_str(), .variant = Ui::ButtonVariant::Secondary, .style = {.width = Ui::StyleWidth::FillAvailable}}))
+                    if (Ui::Button({.label = tool.c_str(),
+                                    .variant = Ui::ButtonVariant::Secondary,
+                                    .style = {.width = Ui::StyleWidth::FillAvailable}}))
                         selected_ = tool;
                 if (!selected_.empty()) {
                     Describe(fonts, selected_);
