@@ -54,6 +54,7 @@ namespace Horo::Application::Internal {
         class Stdio final {
         public:
             explicit Stdio(const Cli::CliExecutionContext &context) : context_(context) {}
+
             Stdio(const Stdio &) = delete;
             Stdio &operator=(const Stdio &) = delete;
             Stdio(Stdio &&) = delete;
