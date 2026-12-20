@@ -90,6 +90,14 @@ namespace Horo::VirtualTexture {
         bool operator==(const PageProviderLimits &) const = default;
     };
 
+    /** @brief CPU-side gauges and cumulative denials for one opening. No page or asset metric labels. */
+    struct PageReadPressure final {
+        std::size_t retainedEnvelopeBytes{};
+        std::size_t maximumOutstanding{};
+        std::size_t outstanding{};      /**< Page reads and whole artifact loads share this admission pool. */
+        std::uint64_t busyRejections{}; /**< Provider capacity only, excluding scheduler denials and validation. */
+    };
+
     /** @brief Detached sampling and storage description for a single verified publication. */
     struct TextureDescriptor final {
         ImportPlan image; /**< Geometry, channel layout, sampling settings and immutable target capabilities. */
@@ -209,6 +217,9 @@ namespace Horo::VirtualTexture {
                                                                         const PageOpenRequest &request, PageProviderLimits limits,
                                                                         const CancellationToken &cancellation = {});
         ~PageProvider() override;
+
+        /** @brief Samples independent counters without acquiring a reservation. Empty after shutdown. */
+        [[nodiscard]] std::optional<PageReadPressure> ReadPressure() const noexcept;
 
         /** @brief Captures the current read identity without retaining any page bytes. Empty after shutdown. */
         [[nodiscard]] PageGenerationId Identity() const noexcept;

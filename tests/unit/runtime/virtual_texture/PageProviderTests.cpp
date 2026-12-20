@@ -117,6 +117,31 @@ namespace Horo::VirtualTexture {
         CHECK(slot.Drained());
     }
 
+    TEST_CASE("Read pressure counts shared provider denials once per opening", "[vtx][provider][pressure]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        const auto initial = provider->ReadPressure().value();
+        CHECK(initial.retainedEnvelopeBytes == fixture.Selection().maximumGenerationBytes);
+        CHECK(initial.maximumOutstanding == 1);
+        CHECK(initial.outstanding == 0);
+        {
+            auto held = provider->BeginRead(fixture.request).Value();
+            CHECK(provider->ValidateRead(fixture.request).HasValue());
+            CHECK(provider->BeginRead(fixture.request).HasError());
+            CHECK(provider->Load(fixture.source.asset, {}).HasError());
+            const auto full = provider->ReadPressure().value();
+            CHECK(full.outstanding == 1);
+            CHECK(full.busyRejections == 2);
+            CHECK(initial.busyRejections == 0);
+        }
+        CHECK(provider->ReadPressure().value().outstanding == 0);
+        CHECK(provider->Load(fixture.source.asset, {}).HasValue());
+        CHECK(provider->ReadPressure().value().busyRejections == 2);
+        provider->Shutdown();
+        CHECK_FALSE(provider->ReadPressure());
+        CHECK(fixture.Create()->ReadPressure().value().busyRejections == 0);
+    }
+
     TEST_CASE("An owned page read decodes the exact range and echoes the worker identity", "[vtx][provider]") {
         ProviderFixture fixture;
         auto provider = fixture.Create();

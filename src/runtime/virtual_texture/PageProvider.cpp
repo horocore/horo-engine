@@ -69,6 +69,7 @@ namespace Horo::VirtualTexture {
         std::size_t envelopeBytes{};
         std::map<Assets::AssetId, const PageArtifact *> artifacts;
         std::atomic<std::size_t> outstanding{};
+        std::atomic<std::uint64_t> busyRejections{};
         std::atomic<bool> closed{};
 
         /** @brief Validates a request without charging a slot. The caller pins state while using the returned range. */
@@ -102,6 +103,7 @@ namespace Horo::VirtualTexture {
                 if (outstanding.compare_exchange_weak(active, active + 1))
                     return true;
             }
+            busyRejections.fetch_add(1, std::memory_order_relaxed);
             return false;
         }
     };
@@ -336,6 +338,15 @@ namespace Horo::VirtualTexture {
     std::size_t PageProvider::RetainedEnvelopeBytes() const noexcept {
         const auto state = AcquireState();
         return state ? state->envelopeBytes : 0;
+    }
+
+    /** @copydoc PageProvider::ReadPressure */
+    std::optional<PageReadPressure> PageProvider::ReadPressure() const noexcept {
+        const auto state = AcquireState();
+        if (!state || state->closed.load())
+            return std::nullopt;
+        return PageReadPressure{state->envelopeBytes, state->limits.maximumOutstanding, state->outstanding.load(std::memory_order_relaxed),
+                                state->busyRejections.load(std::memory_order_relaxed)};
     }
 
     /** @copydoc PageProvider::Identity */
