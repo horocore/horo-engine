@@ -34,6 +34,7 @@ add_executable(HoroVirtualTextureDemandTests
         unit/runtime/virtual_texture/PageDemandTests.cpp
         unit/runtime/virtual_texture/PageHintTests.cpp
         unit/runtime/virtual_texture/PagePriorityTests.cpp
+        unit/runtime/virtual_texture/PageFeedbackQualificationTests.cpp
         unit/runtime/virtual_texture/PageFeedbackTests.cpp
         unit/runtime/virtual_texture/PageReadAdmissionTests.cpp
         unit/runtime/virtual_texture/PageReadGroupTests.cpp
