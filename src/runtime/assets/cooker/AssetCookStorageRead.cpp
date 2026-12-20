@@ -236,6 +236,18 @@ namespace Horo::Assets::CookStorageDetail {
             };
             return Result<AssetCookGeneration>::Success(std::move(generation));
         }
+
+        /** @brief Check the file type and declared size before asking the storage authority for bytes. */
+        Result<void> ValidateReadableFile(const DurableFileSystem &files, const std::filesystem::path &path, std::size_t maxBytes) {
+            auto entry = InspectStorageEntry(files, path);
+            if (entry.HasError())
+                return Result<void>::Failure(entry.ErrorValue());
+            if (!entry.Value() || entry.Value()->kind != FileEntryKind::RegularFile || entry.Value()->hardLinks != 1U)
+                return Result<void>::Failure(MakeError(CookErrors::MalformedArtifact));
+            if (maxBytes == 0U || entry.Value()->sizeBytes > maxBytes)
+                return Result<void>::Failure(MakeError(CookErrors::TooLarge));
+            return Result<void>::Success();
+        }
     }  // namespace
 
     /** @copydoc AdmittedLimits */
@@ -285,13 +297,10 @@ namespace Horo::Assets::CookStorageDetail {
                                                const std::size_t maxBytes, const CancellationToken &stop) {
         if (stop.IsCancellationRequested())
             return Result<std::vector<std::uint8_t>>::Failure(MakeError(CookErrors::Cancelled));
-        auto entry = InspectStorageEntry(files, path);
-        if (entry.HasError())
-            return Result<std::vector<std::uint8_t>>::Failure(entry.ErrorValue());
-        if (!entry.Value() || entry.Value()->kind != FileEntryKind::RegularFile || entry.Value()->hardLinks != 1U)
-            return Result<std::vector<std::uint8_t>>::Failure(MakeError(CookErrors::MalformedArtifact));
-        if (maxBytes == 0U || entry.Value()->sizeBytes > maxBytes)
-            return Result<std::vector<std::uint8_t>>::Failure(MakeError(CookErrors::TooLarge));
+        if (auto validated = ValidateReadableFile(files, path, maxBytes); validated.HasError())
+            return Result<std::vector<std::uint8_t>>::Failure(validated.ErrorValue());
+        if (stop.IsCancellationRequested())
+            return Result<std::vector<std::uint8_t>>::Failure(MakeError(CookErrors::Cancelled));
         auto bytes = files.ReadFileBounded(path, maxBytes, stop);
         if (stop.IsCancellationRequested())
             return Result<std::vector<std::uint8_t>>::Failure(MakeError(CookErrors::Cancelled));

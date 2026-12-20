@@ -20,6 +20,14 @@ namespace Horo::VirtualTexture {
             mutable std::size_t reads{};
             std::size_t checkpoint{1};
             std::function<void()> onRead;
+            CancellationSource *cancelAtManifestInspection{};
+
+            Result<std::optional<FileEntryInfo>> InspectEntry(const std::filesystem::path &path) const override {
+                auto entry = native.InspectEntry(path);
+                if (cancelAtManifestInspection && path.filename() == "manifest.json")
+                    cancelAtManifestInspection->RequestCancellation();
+                return entry;
+            }
 
             Result<std::vector<std::uint8_t>> ReadFileBounded(const std::filesystem::path &path, std::size_t maximum,
                                                               const CancellationToken &stop) const override {
@@ -547,6 +555,17 @@ namespace Horo::VirtualTexture {
         const auto stage = [&](const Assets::AssetCookGeneration &generation) {
             return Application::StageNonVisualArchive(project.files, generation, roots, choices, {});
         };
+        SECTION("cancellation during manifest inspection stops before byte access") {
+            CancellationSource stop;
+            ArchiveReader reader;
+            reader.cancelAtManifestInspection = &stop;
+            reader.checkpoint = 0;
+            const auto stopped = Application::StageNonVisualArchive(reader, published.Value(), roots, choices, {}, stop.Token());
+            REQUIRE(stopped.HasError());
+            CHECK(stopped.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+            CHECK(reader.reads == 0);
+            REQUIRE(stage(published.Value()).HasValue());
+        }
         SECTION("cancelling a server inventory stops subsequent reads and preserves the published generation") {
             ArchiveReader reader;
             reader.checkpoint = GENERATE(1U, 3U);
