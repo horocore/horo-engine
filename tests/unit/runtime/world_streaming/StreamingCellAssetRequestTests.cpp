@@ -609,6 +609,99 @@ namespace Horo::WorldStreaming {
         REQUIRE_FALSE(published);
     }
 
+    namespace {
+        /** @brief Two independently prepared destinations refer to the same third cell in one partition. */
+        CookedWorldIndexManifest OverlappingManifest() {
+            const auto original = Manifest();
+            const auto &world = original.Descriptor();
+            auto descriptor = WorldPartitionDescriptor::Create(world.Version(), world.Partition(), world.Bounds(), world.Grid(),
+                                                               world.Layers(), world.Cells(), {2, 4, 16})
+                                  .Value();
+            const std::array shared{Cell(2)};
+            const std::array cells{CookedWorldCellManifestCandidate{Cell(), 48, 128, 99, Hash(), shared},
+                                   CookedWorldCellManifestCandidate{Cell(1), 48, 128, 99, Hash(8), shared},
+                                   CookedWorldCellManifestCandidate{Cell(2), 1, 1, 2, Hash(9), {}}};
+            auto manifest = CookedWorldIndexManifest::Create(std::move(descriptor), cells, {3, 1, 2, 257, 97});
+            REQUIRE(manifest.HasValue());
+            return std::move(manifest).Value();
+        }
+
+        /** @brief Delay only the departing cell. Its late success must be suppressed when service shutdown cancels it. */
+        struct HandoffProvider final : KnownAssetProvider {
+            mutable std::atomic<bool> entered{};
+            mutable std::atomic<bool> cancelled{};
+            mutable std::atomic<unsigned> sharedReads{};
+
+            Result<std::vector<std::uint8_t>> Load(Assets::AssetId id, const CancellationToken &stop) const override {
+                if (id == Asset(4)) {
+                    entered.store(true);
+                    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+                    while (!stop.IsCancellationRequested() && std::chrono::steady_clock::now() < deadline)
+                        std::this_thread::yield();
+                    cancelled.store(stop.IsCancellationRequested());
+                }
+                if (id == Asset(6))
+                    ++sharedReads;
+                return Result<std::vector<std::uint8_t>>::Success({id.Bytes().back()});
+            }
+        };
+    }  // namespace
+
+    TEST_CASE("A destination retains its shared asset while shutdown drains a late departing cell",
+              "[unit][world_streaming][asset_request][shutdown][handoff]") {
+        const auto manifest = OverlappingManifest();
+        const auto registry = Registry(std::array{Asset(4), Asset(5), Asset(6)});
+        auto context = Context();
+        context.operation.fence.cell = Cell(1);
+        const auto payloads = Payloads();
+        auto header = Header(payloads);
+        header.cell = Cell(1);
+        header.artifactHash = Hash(8);
+        const auto destination = PrepareStreamingCellCandidate(manifest, context, header);
+        REQUIRE(destination.HasValue());
+        auto next = AssetRequestContext();
+        next.request = IdentityFrom<StreamingCellAssetRequestId>(4);
+        next.operation = context.operation;
+        const auto retained = [&] {
+            HandoffProvider provider;
+            LoadHarness loads{provider, 2, 4};
+            auto origin = RequestStreamingCellAssets(loads.Service(), registry, manifest, Candidate(manifest), AssetRequestContext());
+            REQUIRE(origin.HasValue());
+            auto departing = std::move(origin).Value();
+            WaitForReadSignal(provider.entered);
+            auto submitted = RequestStreamingCellAssets(loads.Service(), registry, manifest, destination.Value(), next);
+            REQUIRE(submitted.HasValue());
+            auto arriving = std::move(submitted).Value();
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+            while ((arriving.State() == StreamingCellAssetRequestState::Loading || provider.sharedReads.load() < 2) &&
+                   std::chrono::steady_clock::now() < deadline)
+                std::this_thread::yield();
+            REQUIRE(provider.sharedReads.load() == 2);
+            REQUIRE(departing.State() == StreamingCellAssetRequestState::Loading);
+            auto batch = arriving.TakeCurrentResult(next.request, PreparingLoad(next.operation), registry);
+            REQUIRE(batch.HasValue());
+            loads.Service().Shutdown();
+            loads.Service().Shutdown();
+            REQUIRE(provider.cancelled.load());
+            CHECK(departing.State() == StreamingCellAssetRequestState::Cancelled);
+            const auto late = departing.TakeResult();
+            REQUIRE(late.HasError());
+            CHECK(late.ErrorValue().code.Value() == "asset.load.cancelled");
+            RequireError(departing.TakeResult(), WorldStreamingErrors::CellAssetRequestConsumed);
+            const auto retry = RequestStreamingCellAssets(loads.Service(), registry, manifest, destination.Value(), next);
+            REQUIRE(retry.HasError());
+            CHECK(retry.ErrorValue().code.Value() == "asset.load.shutdown");
+            return std::move(batch).Value();
+        }();
+        CHECK(retained.request == next.request);
+        CHECK(retained.operation == next.operation);
+        REQUIRE(retained.assets.size() == 2);
+        CHECK(retained.assets[0].asset == Asset(5));
+        CHECK(retained.assets[0].bytes == std::vector<std::uint8_t>{5});
+        CHECK(retained.assets[1].asset == Asset(6));
+        CHECK(retained.assets[1].bytes == std::vector<std::uint8_t>{6});
+    }
+
     TEST_CASE("Scheduler shutdown rejects a late asset worker completion and drains the exact load once",
               "[unit][world_streaming][asset_request][shutdown][lifecycle]") {
         using Transition = StreamingCellOperationTransition;
