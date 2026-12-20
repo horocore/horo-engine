@@ -138,6 +138,8 @@ namespace Horo::Network {
             std::stop_token revoked;
         };
 
+        /** @brief Check cancellation and all registered lifetimes, including providers already visited. */
+        [[nodiscard]] InterestStatus Interruption(const std::stop_token &cancel) const noexcept;
         std::array<Entry, Capacity> entries_{};
         std::array<InterestCost, Capacity> costs_{};
         std::size_t size_{};

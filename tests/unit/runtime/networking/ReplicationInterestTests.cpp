@@ -68,6 +68,43 @@ namespace Horo::Network {
         CHECK(Run(3).objects.empty());
     }
 
+    TEST_CASE_METHOD(InterestFixture, "Interest rejects competing generations of one slot without losing provider costs",
+                     "[network][interest]") {
+        const auto original = Object(1);
+        const auto replacement = original.NextGeneration().Value();
+        Projection first, second;
+        REQUIRE(providers.Register(2, query, first) == InterestStatus::Complete);
+        SECTION("one provider emits a duplicate and a conflicting generation") {
+            first.objects = {replacement, original, replacement};
+        }
+        SECTION("two providers disagree on the same pinned slot") {
+            REQUIRE(providers.Register(7, query, second) == InterestStatus::Complete);
+            SECTION("old generation first") {
+                first.objects = {original, Object(2)};
+                second.objects = {replacement};
+            }
+            SECTION("new generation first") {
+                first.objects = {replacement, Object(2)};
+                second.objects = {original};
+            }
+        }
+
+        const auto result = Run();
+        CHECK(result.status == InterestStatus::Invalid);
+        CHECK(result.objects.empty());
+        CHECK(result.cut == InterestQuery{});
+        const bool split = second.objects.front().IsValid();
+        REQUIRE(result.costs.size() == (split ? 2u : 1u));
+        CHECK(result.costs.front().provider == 2);
+        CHECK(result.costs.front().visits == (split ? 2u : 3u));
+        CHECK(result.costs.front().candidates == result.costs.front().visits);
+        if (split) {
+            CHECK(result.costs.back().provider == 7);
+            CHECK(result.costs.back().visits == 1);
+            CHECK(result.costs.back().candidates == 1);
+        }
+    }
+
     TEST_CASE_METHOD(InterestFixture, "Interest aborts the entire cut on provider failure or revocation", "[network][interest]") {
         Projection first, second;
         first.objects = {Object(1)};
