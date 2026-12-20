@@ -299,6 +299,16 @@ namespace {
         SECTION("the overlap belongs to an unrequested object") {
             page.records.front().largestOverlap->object = 17;
         }
+        SECTION("a reported overlap exceeds the actual intersection") {
+            page.records.front().largestOverlap->area = 0.75;
+        }
+        SECTION("a visible overlap is missing from one side") {
+            page.records.front().largestOverlap.reset();
+        }
+        SECTION("the reported peer has no visible bounds") {
+            page.records.back().regionBounds.reset();
+            page.records.back().largestOverlap.reset();
+        }
         SECTION("an object cannot overlap itself") {
             page.records.front().largestOverlap->object = 42;
         }

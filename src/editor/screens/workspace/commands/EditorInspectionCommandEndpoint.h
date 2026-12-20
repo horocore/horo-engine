@@ -305,6 +305,8 @@ namespace Horo::Editor {
     struct InspectionViewportOverlap {
         std::uint64_t object{};
         double area{};
+
+        bool operator==(const InspectionViewportOverlap &) const = default;
     };
 
     /** @brief Geometric visual diagnostics for one authored object within the requested region. */
