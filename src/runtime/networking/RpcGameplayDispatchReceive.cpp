@@ -365,7 +365,7 @@ namespace Horo::Network {
         if (const auto charged = ChargeRate(peer, *binding->descriptor, context.ownerTick); charged.HasError())
             return Result<AdmittedInvocation>::Failure(charged.ErrorValue());
         // Adapter callbacks can revoke bindings. Pin their code and storage through decoding.
-        const auto pinnedRole = object->role->Snapshot();
+        const auto pinnedRole = object->Publication();
         if (pinnedRole.HasError())
             return Result<AdmittedInvocation>::Failure(pinnedRole.ErrorValue());
         return Result<AdmittedInvocation>::Success(
@@ -382,7 +382,7 @@ namespace Horo::Network {
                                               Runtime::RuntimePhase::NetworkPoll, entity);
             current.HasError())
             return Result<void>::Failure(current.ErrorValue());
-        if (const auto currentRole = target.object.role->Snapshot();
+        if (const auto currentRole = target.object.Publication();
             currentRole.HasError() || currentRole.Value() != command.role || entity != command.entity)
             return Result<void>::Failure(MakeError(NetworkErrors::RpcPermissionDenied));
         return Result<void>::Success();

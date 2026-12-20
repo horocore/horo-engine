@@ -19,6 +19,30 @@ namespace Horo::Network {
                 return minimum <= maximum;
             }, constraint.minimum);
         }
+
+        /** @brief Evaluate registered constraints against the exact decoded argument types before calling host policy. */
+        bool ValidArguments(std::span<const ReplicationRuntimeValue> values, std::span<const RpcParameterDescriptor> parameters,
+                            std::span<const RpcParameterConstraint> constraints) {
+            if (values.size() != parameters.size())
+                return false;
+            for (const auto &value : values) {
+                if (const auto floating = std::get_if<double>(&value); floating && !std::isfinite(*floating))
+                    return false;
+            }
+            for (const auto &constraint : constraints) {
+                const auto parameter = std::ranges::find(parameters, constraint.parameter, &RpcParameterDescriptor::id);
+                if (parameter == parameters.end())
+                    return false;
+                const auto &value = values[static_cast<std::size_t>(parameter - parameters.begin())];
+                const bool inside = std::visit([&value, &constraint]<typename T>(const T minimum) {
+                    const auto number = std::get_if<T>(&value);
+                    return number && *number >= minimum && *number <= std::get<T>(constraint.maximum);
+                }, constraint.minimum);
+                if (!inside)
+                    return false;
+            }
+            return true;
+        }
     }  // namespace
 
     /** @copydoc RpcGameplayDispatch::ChargeWork */
@@ -113,27 +137,14 @@ namespace Horo::Network {
     /** @copydoc RpcGameplayDispatch::AuthorizePolicy */
     Result<void> RpcGameplayDispatch::AuthorizePolicy(const Binding &binding, const Peer &peer, const Object &object,
                                                       const std::span<const ReplicationRuntimeValue> values) const {
-        const auto role = object.role->Snapshot();
+        const auto role = object.Publication();
         if (role.HasError())
             return Result<void>::Failure(role.ErrorValue());
         if (binding.policy->objectSchema &&
             (role.Value().schema != *binding.policy->objectSchema || role.Value().schemaVersion != binding.policy->objectSchemaVersion))
             return Result<void>::Failure(MakeError(NetworkErrors::RpcPermissionDenied));
-        for (const auto &value : values) {
-            if (const auto floating = std::get_if<double>(&value); floating && !std::isfinite(*floating))
-                return Result<void>::Failure(MakeError(NetworkErrors::RpcParameterInvalid));
-        }
-        for (const auto &constraint : binding.policy->parameters) {
-            const auto &parameters = binding.descriptor->parameters;
-            const auto parameter = std::ranges::find(parameters, constraint.parameter, &RpcParameterDescriptor::id);
-            const auto &value = values[static_cast<std::size_t>(parameter - parameters.begin())];
-            const bool inside = std::visit([&value, &constraint]<typename T>(const T minimum) {
-                const auto number = std::get_if<T>(&value);
-                return number && *number >= minimum && *number <= std::get<T>(constraint.maximum);
-            }, constraint.minimum);
-            if (!inside)
-                return Result<void>::Failure(MakeError(NetworkErrors::RpcParameterInvalid));
-        }
+        if (!ValidArguments(values, binding.descriptor->parameters, binding.policy->parameters))
+            return Result<void>::Failure(MakeError(NetworkErrors::RpcParameterInvalid));
         if (binding.descriptor->permission != RpcCallerPermission::Custom)
             return Result<void>::Success();
         if (!binding.policy->caller)

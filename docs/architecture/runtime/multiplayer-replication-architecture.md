@@ -363,7 +363,11 @@ After a handoff, the RPC dispatcher remembers the newest matching role
 publication it observes for that occurrence. Registration, dispatch and
 retirement cannot reinstate an older revision. Retirement may read the last
 committed role after shutdown solely to retain this evidence. Pending changes
-never authorize input or advance the remembered revision.
+never authorize input or advance the remembered revision. Each registered
+route also pins the local role storage generation. Replacing the role in place
+invalidates queued and incoming calls and ownership transfers, even when the
+binding values match. Revoking the route cannot adopt a publication from the
+replacement. Revoke and register the replacement explicitly before using it.
 
 Field routing evaluates the descriptor's closed `ReplicationCondition` against one
 validated pinned recipient value in constant work. `InitialOnly` depends on the typed

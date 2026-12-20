@@ -142,6 +142,14 @@ namespace Horo::Network {
         });
     }
 
+    /** @copydoc RpcGameplayDispatch::Object::Publication */
+    Result<ReplicationRoleBinding> RpcGameplayDispatch::Object::Publication() const {
+        auto publication = role->Snapshot();
+        if (publication.HasValue() && role->StorageGeneration() != storageGeneration)
+            return Result<ReplicationRoleBinding>::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
+        return publication;
+    }
+
     /** @copydoc RpcGameplayDispatch::RegisterObject */
     Result<void> RpcGameplayDispatch::RegisterObject(const NetworkObjectId object, const std::shared_ptr<ReplicationRoleState> &role) {
         if (const auto owner = CheckOwner(); owner.HasError())
@@ -159,7 +167,7 @@ namespace Horo::Network {
             return Result<void>::Failure(MakeError(NetworkErrors::RpcCapacityExceeded));
         if (!ObservePublication(snapshot.Value()))
             return Result<void>::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
-        objects_.emplace_back(object, role);
+        objects_.emplace_back(object, role, role->StorageGeneration());
         return Result<void>::Success();
     }
 
@@ -174,7 +182,7 @@ namespace Horo::Network {
         const auto route = std::ranges::find(objects_, object, &Object::identity);
         if (route == objects_.end())
             return;
-        const auto final = route->role->LastPublication();
+        const auto final = route->role->LastPublication(route->storageGeneration);
         if (final && final->object == object)
             (void)ObservePublication(*final);
         objects_.erase(route);

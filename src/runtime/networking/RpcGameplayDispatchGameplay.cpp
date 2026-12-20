@@ -36,14 +36,13 @@ namespace Horo::Network {
 
         /** @brief Computes the unique next grant only for an exact, replaceable server publication. */
         Result<ReplicationRoleBinding> PrepareOwnershipTransfer(const ReplicationOwnershipTransfer &transfer,
-                                                                const ReplicationRoleState &role) {
+                                                                const Result<ReplicationRoleBinding> &current) {
             using Outcome = Result<ReplicationRoleBinding>;
             const auto &expected = transfer.expected;
             const auto successor = OwnerOf(transfer.successor);
             if (!expected.IsValidFor(ReplicationExecutionRole::AuthorityServer) || expected.autonomousOwner != OwnerOf(transfer.previous) ||
                 expected.autonomousOwner == successor)
                 return Outcome::Failure(MakeError(NetworkErrors::ReplicationRoleContextInvalid));
-            const auto current = role.Snapshot();
             if (current.HasError())
                 return Outcome::Failure(current.ErrorValue());
             if (current.Value() != expected || expected.revision.Value() == std::numeric_limits<std::uint64_t>::max())
@@ -154,7 +153,7 @@ namespace Horo::Network {
         auto lease = world_.Acquire({active.Value().scene, active.Value().session, phase, nowTick, {}});
         if (lease.HasError())
             return Result<ReplicationWorldReadLease>::Failure(lease.ErrorValue());
-        const auto role = object.role->Snapshot();
+        const auto role = object.Publication();
         if (role.HasError())
             return Result<ReplicationWorldReadLease>::Failure(role.ErrorValue());
         const auto mapped = ResolveRole(lease.Value(), role.Value(), target);
@@ -217,7 +216,7 @@ namespace Horo::Network {
         const auto object = std::ranges::find(objects_, expected.object, &Object::identity);
         if (object == objects_.end())
             return Outcome::Failure(MakeError(NetworkErrors::NetworkObjectMappingUnknown));
-        auto candidate = PrepareOwnershipTransfer(transfer, *object->role);
+        auto candidate = PrepareOwnershipTransfer(transfer, object->Publication());
         if (candidate.HasError())
             return candidate;
         auto live = AcquireHandoffWorld(request, transfer, nowTick);

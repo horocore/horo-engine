@@ -209,6 +209,52 @@ namespace Horo::Network {
         CHECK(host.dispatch->TerminalTotals().Value().accepted == 0);
     }
 
+    TEST_CASE("Replacing a role with identical values invalidates its RPC route until explicit rebind",
+              "[unit][network][rpc][ownership][replacement]") {
+        TransferFixture fixture;
+        auto &host = fixture.host;
+        const auto initial = fixture.transfer.expected;
+        const auto queued = host.Message(1);
+        REQUIRE(host.dispatch->HandleAdmitted(host.Context(), queued).HasValue());
+        REQUIRE(host.role->Shutdown().HasValue());
+        *host.role = ReplicationRoleState::Create(initial).Value();
+        REQUIRE(host.role->IsCurrent(initial));
+        const auto drained = host.dispatch->DrainAtGameplaySafePoint(host.Work()).Value();
+        CHECK(drained.invoked == 0);
+        CHECK(drained.rejected == 1);
+        CHECK(host.handler->calls == 0);
+        TestSupport::RequireError(host.dispatch->HandleAdmitted(host.Context(), host.Message(2)),
+                                  NetworkErrors::ReplicationRoleTransitionStale);
+        TestSupport::RequireError(fixture.Commit(), NetworkErrors::ReplicationRoleTransitionStale);
+        CHECK(host.role->IsCurrent(initial));
+        host.dispatch->RevokeObject(host.object);
+        REQUIRE(host.dispatch->RegisterObject(host.object, host.role).HasValue());
+        REQUIRE(host.dispatch->HandleAdmitted(host.Context(), host.Message(2)).HasValue());
+        CHECK(host.dispatch->DrainAtGameplaySafePoint(host.Work()).Value().invoked == 1);
+        REQUIRE(fixture.Commit().HasValue());
+    }
+
+    TEST_CASE("An unregistered replacement cannot advance the retired ownership revision", "[unit][network][rpc][ownership][replacement]") {
+        TransferFixture fixture;
+        auto &host = fixture.host;
+        const auto grant = fixture.Commit().Value();
+        auto unrelated = grant;
+        unrelated.revision = ReplicationRoleRevision::Create(grant.revision.Value() + 1).Value();
+        unrelated.autonomousOwner = host.peer;
+        *host.role = ReplicationRoleState::Create(unrelated).Value();
+        SECTION("replacement is still live") {}
+        SECTION("replacement already stopped") {
+            REQUIRE(host.role->Shutdown().HasValue());
+        }
+        host.dispatch->RevokeObject(host.object);
+        const auto current = std::make_shared<ReplicationRoleState>(ReplicationRoleState::Create(grant).Value());
+        REQUIRE(host.dispatch->RegisterObject(host.object, current).HasValue());
+        host.role = current;
+        const InboundMessageContext owner{fixture.successor.connection, fixture.successor.generation, fixture.second, 23};
+        REQUIRE(host.dispatch->HandleAdmitted(owner, host.Message(1)).HasValue());
+        CHECK(host.dispatch->DrainAtGameplaySafePoint(host.Work()).Value().invoked == 1);
+    }
+
     TEST_CASE("A newer role publication cannot be rolled back to the last RPC handoff", "[unit][network][rpc][ownership]") {
         TransferFixture fixture;
         auto &host = fixture.host;

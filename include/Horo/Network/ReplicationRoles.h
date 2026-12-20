@@ -162,11 +162,14 @@ namespace Horo::Network {
 
         /**
          * @brief Read the last published revision for retirement bookkeeping, even after shutdown.
-         * @return Historical publication on the owner thread, or no value on other threads.
+         * @param expectedStorageGeneration Optional generation captured at registration to exclude in-place replacements.
+         * @return Historical publication on the owner thread, or no value for a foreign thread or replaced role.
          * @details Excludes staged changes. Use Snapshot or IsCurrent for admission.
          */
-        [[nodiscard]] std::optional<ReplicationRoleBinding> LastPublication() const noexcept {
-            if (std::this_thread::get_id() != ownerThread_)
+        [[nodiscard]] std::optional<ReplicationRoleBinding> LastPublication(
+            std::optional<std::uint64_t> expectedStorageGeneration = std::nullopt) const noexcept {
+            if (std::this_thread::get_id() != ownerThread_ ||
+                (expectedStorageGeneration && *expectedStorageGeneration != storageGeneration_))
                 return std::nullopt;
             return current_;
         }
