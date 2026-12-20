@@ -155,9 +155,8 @@ namespace Horo::Assets {
                 Result<void> cooked = CookAndEncodeSlot(catalog, slot, request, jobCancellation);
                 if (cooked.HasError())
                     slot.cookError = cooked.ErrorValue();
-                if (cooked.HasError() &&
-                    (IsJobCancelled(cooked.ErrorValue()) ||
-                     (cooked.ErrorValue().code.Value() == CookErrors::Cancelled.code.Value() && jobCancellation.IsCancellationRequested())))
+                if (cooked.HasError() && (IsJobCancelled(cooked.ErrorValue()) ||
+                                          (Detail::IsCookCancellation(cooked.ErrorValue()) && jobCancellation.IsCancellationRequested())))
                     return JobCancelled(cooked.ErrorValue());
                 return cooked;
             } catch (...) {
@@ -176,8 +175,7 @@ namespace Horo::Assets {
         /** @brief Projects owned domain findings and one asset failure without parsing human text. */
         void PublishAssetFailure(const AssetCookRequest &request, const AssetRecord &record, const CookOperationScope &operation,
                                  const std::string_view stage, const Error &error) {
-            const bool cancelled = IsJobCancelled(error) || error.code.Value() == CookErrors::Cancelled.code.Value() ||
-                                   ErrorChainContains(error, FileStorageErrors::Cancelled.domain, FileStorageErrors::Cancelled.code);
+            const bool cancelled = Detail::IsCancelledCookOutcome(error);
             for (const Diagnostic &finding : error.diagnostics) {
                 operation.Publish(BuildOutputRecord{
                     .timestampUtc = std::chrono::system_clock::now(),

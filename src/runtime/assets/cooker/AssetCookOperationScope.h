@@ -13,6 +13,12 @@
 
 namespace Horo::Assets::Detail {
 
+    /** @brief Match the cook cancellation descriptor, including legacy code-only results from built-in cookers. */
+    [[nodiscard]] bool IsCookCancellation(const Error &error) noexcept;
+
+    /** @brief Classify asset output and terminal operation history using the same cook, job and storage evidence. */
+    [[nodiscard]] bool IsCancelledCookOutcome(const Error &error) noexcept;
+
     /**
      * @brief Owns one admitted cook operation's terminal projection until its scope ends.
      * @details The cook control thread exclusively owns this scope. Borrowed stores

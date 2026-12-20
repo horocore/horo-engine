@@ -87,13 +87,22 @@ namespace Horo::Assets::Detail {
         committed_ = true;
     }
 
+    /** @copydoc IsCookCancellation */
+    bool IsCookCancellation(const Error &error) noexcept {
+        const auto &cancelled = CookErrors::Cancelled;
+        return error.code.Value() == cancelled.code.Value() &&
+               (error.domain.Value().empty() || error.domain.Value() == cancelled.domain.Value());
+    }
+
+    /** @copydoc IsCancelledCookOutcome */
+    bool IsCancelledCookOutcome(const Error &error) noexcept {
+        return IsCookCancellation(error) || IsJobCancelled(error) ||
+               ErrorChainContains(error, FileStorageErrors::Cancelled.domain, FileStorageErrors::Cancelled.code);
+    }
+
     /** @copydoc CookOperationScope::RecordError */
     void CookOperationScope::RecordError(const Error &error) {
-        const std::string_view domain = error.domain.Value();
-        cancelledResult_ = ErrorChainContains(error, FileStorageErrors::Cancelled.domain, FileStorageErrors::Cancelled.code) ||
-                           IsJobCancelled(error) ||
-                           (error.code.Value() == CookErrors::Cancelled.code.Value() &&
-                            (domain.empty() || domain == CookErrors::Cancelled.domain.Value()));
+        cancelledResult_ = IsCancelledCookOutcome(error);
     }
 
     void CookOperationScope::NotifyProgress(const std::string_view phase) const noexcept {
