@@ -3,6 +3,7 @@
 #include "Horo/Assets/AssetCookOutput.h"
 #include "Horo/Foundation/Platform.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
@@ -44,6 +45,15 @@ namespace {
         auto encoded = EncodeCookedArtifact(artifact);
         REQUIRE(encoded.HasValue());
         return {id, std::move(encoded).Value()};
+    }
+
+    /** @brief Rebuild the checksum so malformed content reaches the parser. */
+    void RefreshTrailer(std::vector<std::uint8_t> &archive) {
+        constexpr auto size = Sha256Digest{}.bytes.size();
+        REQUIRE(archive.size() >= size);
+        const auto body = std::span{archive}.first(archive.size() - size);
+        const auto digest = ComputeSha256(std::as_bytes(body));
+        std::ranges::copy(digest.bytes, std::span{archive}.last(size).begin());
     }
 
     AssetChunkPlan Plan(const AssetId first, const AssetId second) {
@@ -248,15 +258,52 @@ TEST_CASE("Release archive fails closed on tampering and unsupported target", "[
     CHECK(AssetArchiveProvider::Open(tampered, target).HasError());
     tampered = encoded.Value();
     tampered[8U] = 2U;
-    const auto digest = ComputeSha256(std::as_bytes(std::span{tampered.data(), tampered.size() - 32U}));
-    std::copy(digest.bytes.begin(), digest.bytes.end(), tampered.end() - 32);
-    CHECK(AssetArchiveProvider::Open(tampered, target).HasError());
+    RefreshTrailer(tampered);
+    const auto unsupported = AssetArchiveProvider::Open(tampered, Target("desktop-opengl"), {.maximumChunks = 1});
+    REQUIRE(unsupported.HasError());
+    CHECK(unsupported.ErrorValue().code.Value() == "asset.archive.unsupported");
+
+    // No target or count follows the unsupported version. Structural errors take precedence.
+    tampered.resize(12U + Sha256Digest{}.bytes.size());
+    RefreshTrailer(tampered);
+    const auto truncated = AssetArchiveProvider::Open(tampered, target);
+    REQUIRE(truncated.HasError());
+    CHECK(truncated.ErrorValue().code.Value() == "asset.archive.invalid");
 
     tampered = encoded.Value();
     tampered[12U] = 1U;
-    const auto featureDigest = ComputeSha256(std::as_bytes(std::span{tampered.data(), tampered.size() - 32U}));
-    std::copy(featureDigest.bytes.begin(), featureDigest.bytes.end(), tampered.end() - 32);
+    RefreshTrailer(tampered);
     CHECK(AssetArchiveProvider::Open(tampered, target).HasError());
+
+    const auto mismatch = AssetArchiveProvider::Open(encoded.Value(), Target("desktop-opengl"), {.maximumChunks = 1});
+    REQUIRE(mismatch.HasError());
+    CHECK(mismatch.ErrorValue().code.Value() == "asset.archive.target_mismatch");
+    const auto capacity = AssetArchiveProvider::Open(encoded.Value(), target, {.maximumChunks = 1});
+    REQUIRE(capacity.HasError());
+    CHECK(capacity.ErrorValue().code.Value() == "asset.archive.too_large");
+}
+
+TEST_CASE("Full and selected mounts reject checksummed bytes after the final optional member", "[assets][release][archive]") {
+    const auto first = Id("00000000-0000-0000-0000-000000000001");
+    const auto second = Id("00000000-0000-0000-0000-000000000002");
+    const auto target = Target("headless-null");
+    const auto plan = Plan(first, second);
+    const auto inputs = std::array{Cooked(first, target, {1U}), Cooked(second, target, {2U})};
+    auto encoded = BuildAssetArchive(plan, target, inputs);
+    REQUIRE(encoded.HasValue());
+    auto bytes = std::move(encoded).Value();
+    const std::array selection{Chunk("core")};
+    const auto base = ComputeSha256({});
+    REQUIRE(AssetArchiveProvider::OpenSelected(bytes, target, plan, selection, base).HasValue());
+
+    bytes.insert(bytes.end() - 32, 0x7f);
+    RefreshTrailer(bytes);
+    const auto full = AssetArchiveProvider::Open(bytes, target);
+    const auto selected = AssetArchiveProvider::OpenSelected(bytes, target, plan, selection, base);
+    REQUIRE(full.HasError());
+    REQUIRE(selected.HasError());
+    CHECK(full.ErrorValue().code.Value() == "asset.archive.invalid");
+    CHECK(selected.ErrorValue().code.Value() == "asset.archive.invalid");
 }
 
 TEST_CASE("Release archive consumes only verified pinned cook generation", "[assets][release][archive]") {

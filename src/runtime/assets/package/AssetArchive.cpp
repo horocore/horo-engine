@@ -30,13 +30,6 @@ namespace Horo::Assets {
             return ComputeSha256({reinterpret_cast<const std::byte *>(bytes.data()), bytes.size()});
         }
 
-        /** @brief Confirms the whole archive's detached trailer before parsing any entry. */
-        [[nodiscard]] bool HasValidTrailer(const std::span<const std::uint8_t> bytes) noexcept {
-            if (bytes.size() < 32U)
-                return false;
-            return std::ranges::equal(Digest(bytes.first(bytes.size() - 32U)).bytes, bytes.last(32U));
-        }
-
         class Writer final {
         public:
             explicit Writer(const std::size_t maximum) : maximum_(maximum) {}
@@ -160,6 +153,15 @@ namespace Horo::Assets {
                    limits.maximumAssets <= std::numeric_limits<std::uint32_t>::max();
         }
 
+        /** @brief Check bounds before hashing the complete archive body and comparing the detached trailer. */
+        [[nodiscard]] bool ValidArchiveEnvelope(std::span<const std::uint8_t> bytes, const AssetCookTargetId &expectedTarget,
+                                                const AssetArchiveLimits &limits) noexcept {
+            if (!ValidLimits(limits) || !expectedTarget.IsValid() || bytes.size() > limits.maximumArchiveBytes ||
+                bytes.size() < Magic.size() + 4U + 32U)
+                return false;
+            return std::ranges::equal(Digest(bytes.first(bytes.size() - 32U)).bytes, bytes.last(32U));
+        }
+
         [[nodiscard]] Result<std::vector<const AssetArchiveInput *>> SortInputs(const AssetChunkPlan &plan,
                                                                                 const std::span<const AssetArchiveInput> artifacts,
                                                                                 const AssetArchiveLimits &limits) {
@@ -203,6 +205,41 @@ namespace Horo::Assets {
             if (chunk.requiredBaseManifest && !writer.Bytes(chunk.requiredBaseManifest->bytes))
                 return false;
             return writer.U32(static_cast<std::uint32_t>(chunk.assets.size()));
+        }
+
+        /** @brief The target text borrows the archive only until header admission completes. */
+        struct ArchiveHeader final {
+            std::uint32_t version{};
+            std::uint32_t featureFlags{};
+            std::string_view target;
+            std::uint32_t chunkCount{};
+        };
+
+        /** @brief Require a complete wire header before reporting version, target or capacity errors. */
+        [[nodiscard]] Result<ArchiveHeader> ReadArchiveHeader(Reader &reader) {
+            std::span<const std::uint8_t> magic;
+            ArchiveHeader header;
+            if (!reader.Bytes(Magic.size(), magic) || !std::ranges::equal(magic, Magic) || !reader.U32(header.version) ||
+                !reader.U32(header.featureFlags) || !reader.Text(header.target) || !reader.U32(header.chunkCount))
+                return Result<ArchiveHeader>::Failure(MakeError(InvalidArchive));
+            return Result<ArchiveHeader>::Success(header);
+        }
+
+        /** @brief Admit the bounded chunk count only for the supported format and requested target. */
+        [[nodiscard]] Result<std::uint32_t> ReadChunkCount(Reader &reader, const AssetCookTargetId &expectedTarget,
+                                                           const AssetArchiveLimits &limits) {
+            using Count = Result<std::uint32_t>;
+            auto parsed = ReadArchiveHeader(reader);
+            if (parsed.HasError())
+                return Count::Failure(std::move(parsed).ErrorValue());
+            const auto &header = parsed.Value();
+            if (header.version != FormatVersion || header.featureFlags != 0U)
+                return Count::Failure(MakeError(UnsupportedArchive));
+            if (header.target != expectedTarget.Value())
+                return Count::Failure(MakeError(TargetMismatch));
+            if (header.chunkCount == 0U || header.chunkCount > limits.maximumChunks)
+                return Count::Failure(MakeError(ArchiveTooLarge));
+            return Count::Success(header.chunkCount);
         }
 
         [[nodiscard]] Result<AssetChunkDefinition> ReadChunkHeader(Reader &reader) {
@@ -386,28 +423,13 @@ namespace Horo::Assets {
     Result<AssetArchiveProvider::Inventory> AssetArchiveProvider::ReadInventory(const std::span<const std::uint8_t> bytes,
                                                                                 const AssetCookTargetId &expectedTarget,
                                                                                 const AssetArchiveLimits &limits) {
-        if (!ValidLimits(limits) || !expectedTarget.IsValid() || bytes.size() > limits.maximumArchiveBytes ||
-            bytes.size() < Magic.size() + 4U + 32U)
-            return Result<Inventory>::Failure(MakeError(InvalidArchive));
-        if (!HasValidTrailer(bytes))
+        if (!ValidArchiveEnvelope(bytes, expectedTarget, limits))
             return Result<Inventory>::Failure(MakeError(InvalidArchive));
         Reader reader(bytes.first(bytes.size() - 32U));
-        std::span<const std::uint8_t> magic;
-        std::uint32_t version{};
-        std::uint32_t featureFlags{};
-        std::string_view targetText;
-        std::uint32_t chunkCount{};
-        if (!reader.Bytes(Magic.size(), magic) || !std::ranges::equal(magic, Magic) || !reader.U32(version) || !reader.U32(featureFlags) ||
-            !reader.Text(targetText) || !reader.U32(chunkCount))
-            return Result<Inventory>::Failure(MakeError(InvalidArchive));
-        if (version != FormatVersion || featureFlags != 0U)
-            return Result<Inventory>::Failure(MakeError(UnsupportedArchive));
-        if (targetText != expectedTarget.Value())
-            return Result<Inventory>::Failure(MakeError(TargetMismatch));
-        if (chunkCount == 0U || chunkCount > limits.maximumChunks)
-            return Result<Inventory>::Failure(MakeError(ArchiveTooLarge));
-
-        auto parsed = ReadArchiveChunks(reader, chunkCount, expectedTarget, limits);
+        auto chunkCount = ReadChunkCount(reader, expectedTarget, limits);
+        if (chunkCount.HasError())
+            return Result<Inventory>::Failure(std::move(chunkCount).ErrorValue());
+        auto parsed = ReadArchiveChunks(reader, chunkCount.Value(), expectedTarget, limits);
         if (parsed.HasError())
             return Result<Inventory>::Failure(parsed.ErrorValue());
         if (!reader.Done())
