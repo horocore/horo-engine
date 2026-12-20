@@ -55,7 +55,7 @@ namespace Horo::PCG {
                                               const PCGGeneratedOutputProvenance &right) noexcept {
             return left.logicalOutput == right.logicalOutput && left.lineage == right.lineage && left.set == right.set &&
                    left.ownershipGeneration == right.ownershipGeneration && left.targetOwner == right.targetOwner &&
-                   left.cell == right.cell;
+                   left.cell == right.cell && left.sourceOutput.execution.generation.graph == right.sourceOutput.execution.generation.graph;
         }
 
         [[nodiscard]] bool CheckedAdd(const std::uint64_t left, const std::uint64_t right, std::uint64_t &result) noexcept {
@@ -179,6 +179,9 @@ namespace Horo::PCG {
                 !SameOwnershipScope(delta.provenance, current->provenance) ||
                 delta.provenance.setRevision <= current->provenance.setRevision || delta.priorContent != current->content)
                 return Failure<void>(PCGErrors::GenerationOwnershipMismatch);
+            if (delta.provenance.sourceOutput.execution.generation.revision <
+                current->provenance.sourceOutput.execution.generation.revision)
+                return Failure<void>(PCGErrors::GenerationPlanStale);
             return Result<void>::Success();
         }
 
