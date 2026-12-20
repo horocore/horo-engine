@@ -1,3 +1,4 @@
+#include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Scene/CookedSceneDefinition.h"
 #include "PrefabSceneCookHostFixture.h"
 #include "RecordingImmutableFiles.h"
@@ -123,6 +124,31 @@ TEST_CASE("Production prefab cook qualifies repeated hierarchy resource closure 
         CHECK(RequirePublishedReference(fixture, hit.Value().generation, instances) == reference);
         CHECK(fixture.jobs.AdmissionSnapshot().queued == std::array<std::size_t, 3>{});
     }
+}
+
+TEST_CASE("A stale nested revision points cook diagnostics at the authored prefab and leaves the prior generation selected",
+          "[native][prefab-cook][qualification][host]") {
+    HostFixture fixture;
+    WriteReferenceScene(fixture, 1);
+    std::optional<Assets::AssetRecord> failedSource;
+    fixture.request.failedSource = &failedSource;
+    const auto previous = fixture.Cook();
+    REQUIRE(previous.HasValue());
+    REQUIRE_FALSE(failedSource);
+
+    // Replace the child without updating the parent's authored revision.
+    fixture.AddSpawnableRoot();
+    const auto stale = fixture.Cook();
+    REQUIRE(stale.HasError());
+    CHECK(stale.ErrorValue().code.Value() == Prefab::PrefabErrors::DependencyRevisionMismatch.code.Value());
+    REQUIRE(failedSource.has_value());
+    CHECK(failedSource->id == fixture.prefabId);
+    CHECK(failedSource->sourcePath.String() == "assets/hierarchy.prefab");
+    fixture.AssertRetained(previous.Value().generation);
+
+    WriteReferenceScene(fixture, 1);
+    REQUIRE(fixture.Cook().HasValue());
+    CHECK_FALSE(failedSource);
 }
 
 TEST_CASE("Repeated prefab placements count once against the cook asset limit", "[native][prefab-cook][host][closure-key]") {
