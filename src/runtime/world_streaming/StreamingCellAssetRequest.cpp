@@ -102,6 +102,19 @@ namespace Horo::WorldStreaming {
             return error;
         }
 
+        /** @brief Resolve a drained request once, giving child failures precedence over cancellation and stale authority. */
+        [[nodiscard]] Result<StreamingCellAssetBatch> FinishBatch(StreamingCellAssetBatch batch,
+                                                                  const StreamingCellAssetRequestState terminal, const bool current,
+                                                                  std::optional<Error> error) {
+            if (error)
+                return Result<StreamingCellAssetBatch>::Failure(std::move(*error));
+            if (terminal == StreamingCellAssetRequestState::Cancelled)
+                return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestCancelled);
+            if (!current)
+                return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestStale);
+            return Result<StreamingCellAssetBatch>::Success(std::move(batch));
+        }
+
         [[nodiscard]] Result<void> ValidateAdmissionContext(const CookedWorldIndexManifest &manifest,
                                                             const StreamingCellCandidate &candidate,
                                                             const StreamingCellAssetRequestContext &context) {
@@ -256,13 +269,8 @@ namespace Horo::WorldStreaming {
             return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestCapacityExceeded);
         consumedState = terminal;
         registry = {};
-        if (auto error = DrainChildren(std::move(handles), terminal, collect ? &batch : nullptr))
-            return Result<StreamingCellAssetBatch>::Failure(std::move(*error));
-        if (terminal == Cancelled)
-            return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestCancelled);
-        if (!current)
-            return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestStale);
-        return Result<StreamingCellAssetBatch>::Success(std::move(batch));
+        auto error = DrainChildren(std::move(handles), terminal, collect ? &batch : nullptr);
+        return FinishBatch(std::move(batch), terminal, current, std::move(error));
     }
 
     /** @copydoc RequestStreamingCellAssets */

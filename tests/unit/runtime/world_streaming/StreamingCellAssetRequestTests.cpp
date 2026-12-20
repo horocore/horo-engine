@@ -14,6 +14,7 @@
 #include <string>
 #include <thread>
 #include <type_traits>
+#include <utility>
 
 namespace Horo::WorldStreaming {
     namespace {
@@ -187,8 +188,8 @@ namespace Horo::WorldStreaming {
         RequireError(failed, WorldStreamingErrors::CellAssetRequestCapacityExceeded);
         REQUIRE(request.State() == StreamingCellAssetRequestState::Ready);
 
-        SECTION("retry with the same authority") {
-            const auto retry = request.TakeCurrentResult(id, operation, fixture.registry);
+        const auto verifyRetry = [&](StreamingCellAssetRequest &owner) {
+            const auto retry = owner.TakeCurrentResult(id, operation, fixture.registry);
             REQUIRE(retry.HasValue());
             CHECK(retry.Value().registryRevision == fixture.registry.Revision());
             REQUIRE(retry.Value().assets.size() == fixture.ids.size());
@@ -196,6 +197,22 @@ namespace Horo::WorldStreaming {
                 CHECK(retry.Value().assets[i].asset == fixture.ids[i]);
                 CHECK(retry.Value().assets[i].bytes == std::vector<std::uint8_t>{static_cast<std::uint8_t>(4 + i)});
             }
+        };
+        SECTION("retry with the same authority") {
+            verifyRetry(request);
+        }
+        SECTION("a second allocation failure still allows ownership transfer and publication") {
+            const auto failedAgain = [&] {
+                Tests::AllocationProbe::ScopedFailure failBatch;
+                return request.TakeResult();
+            }();
+            RequireError(failedAgain, WorldStreamingErrors::CellAssetRequestCapacityExceeded);
+            auto successor = std::move(request);
+            RequireError(request.TakeResult(), WorldStreamingErrors::CellAssetRequestLifecycleUnavailable);
+            REQUIRE(successor.State() == StreamingCellAssetRequestState::Ready);
+            verifyRetry(successor);
+            RequireError(successor.TakeResult(), WorldStreamingErrors::CellAssetRequestConsumed);
+            return;
         }
         SECTION("registry replaced before retry") {
             RequireError(request.TakeCurrentResult(id, operation, Registry(fixture.ids)), WorldStreamingErrors::CellAssetRequestStale);
