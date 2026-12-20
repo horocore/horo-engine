@@ -31,6 +31,8 @@ horo_register_catch_test(HoroVirtualTexturePublicationTests LABELS "unit;assets;
 
 add_executable(HoroVirtualTextureDemandTests
         unit/runtime/virtual_texture/PageEvictionTests.cpp
+        support/AllocationProbe.cpp
+        unit/runtime/virtual_texture/PageDemandBudgetTests.cpp
         unit/runtime/virtual_texture/PageDemandTests.cpp
         unit/runtime/virtual_texture/PageHintTests.cpp
         unit/runtime/virtual_texture/PagePriorityTests.cpp
