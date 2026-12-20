@@ -546,6 +546,20 @@ namespace Horo::VirtualTexture {
         const auto stage = [&](const Assets::AssetCookGeneration &generation) {
             return Application::StageNonVisualArchive(project.files, generation, roots, choices, {});
         };
+        SECTION("cancelling the server inventory after its manifest skips all artifact reads") {
+            ArchiveReader reader;
+            CancellationSource stop;
+            auto caller = stop.Token();
+            reader.onRead = [&] {
+                stop.RequestCancellation();
+                caller = {};
+            };
+            const auto stopped = Application::StageNonVisualArchive(reader, published.Value(), roots, choices, {}, caller);
+            REQUIRE(stopped.HasError());
+            CHECK(stopped.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+            CHECK(reader.reads == 1);
+            REQUIRE(stage(published.Value()).HasValue());
+        }
         const auto first = stage(ordinaryOnly.Value());
         REQUIRE(first.HasValue());
         const auto second = stage(published.Value());

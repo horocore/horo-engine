@@ -144,7 +144,9 @@ namespace Horo::Application {
                 available -= lease->packs.size();
             }
             std::vector<Assets::AssetChunkDefinition> chunks(roots.Chunks().begin(), roots.Chunks().end());
-            auto read = Assets::ReadCookGenerationContents(files, generation, limits.maximumArchiveBytes, bounds);
+            auto read = Assets::ReadCookGenerationContents(files, generation, limits.maximumArchiveBytes, bounds, stop);
+            if (stop.IsCancellationRequested())
+                return Staged::Failure(MakeError(ExtractionCancelled));
             if (read.HasError())
                 return Staged::Failure(read.ErrorValue());
             inventory = std::move(read).Value();

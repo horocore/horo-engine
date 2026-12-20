@@ -38,11 +38,12 @@ namespace Horo::Assets::CookStorageDetail {
     Result<std::optional<FileEntryInfo>> InspectStorageEntry(const DurableFileSystem &files, const std::filesystem::path &path);
 
     /** @brief Reads one regular single-link file through the same supplied authority with a finite byte bound. */
-    Result<std::vector<std::uint8_t>> ReadFile(const DurableFileSystem &files, const std::filesystem::path &path, std::size_t maxBytes);
+    Result<std::vector<std::uint8_t>> ReadFile(const DurableFileSystem &files, const std::filesystem::path &path, std::size_t maxBytes,
+                                               const CancellationToken &stop = {});
 
     /** @brief Requires complete bounded immediate children with single portable native filename components. */
     Result<std::vector<FileDirectoryEntry>> StorageInventory(const DurableFileSystem &files, const std::filesystem::path &path,
-                                                             std::size_t maximumEntries);
+                                                             std::size_t maximumEntries, const CancellationToken &stop = {});
 
     /** @brief Replaces prepared content and uses a native receipt to distinguish a committed selector with unknown durability. */
     Result<void> ReplaceDurably(DurableFileSystem *files, const std::filesystem::path &prepared, const std::filesystem::path &destination,

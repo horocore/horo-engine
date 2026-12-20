@@ -7,6 +7,7 @@
 
 #include "Horo/Assets/AssetCook.h"
 #include "Horo/Assets/AssetCookResult.h"
+#include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/Sha256.h"
@@ -77,6 +78,19 @@ namespace Horo::Assets {
                                                                                  const AssetCookGeneration &generation,
                                                                                  std::size_t maximumTotalBytes,
                                                                                  const AssetCookLimits &limits = {});
+
+    /**
+     * @brief Reads the same frozen inventory with cooperative cancellation during traversal and file reads.
+     * @param files Borrowed read authority. @param generation Selected immutable publication.
+     * @param maximumTotalBytes Aggregate envelope limit. @param limits Count and per-artifact bounds.
+     * @param cancellation Stop signal retained across storage callbacks.
+     * @return All verified envelopes, or a typed failure without a partial inventory.
+     */
+    [[nodiscard]] Result<AssetCookGenerationContents> ReadCookGenerationContents(const DurableFileSystem &files,
+                                                                                 const AssetCookGeneration &generation,
+                                                                                 std::size_t maximumTotalBytes,
+                                                                                 const AssetCookLimits &limits,
+                                                                                 CancellationToken cancellation);
 
     /**
      * @brief Validates the sole current authority and removes bounded, abandoned AssetCook private staging.

@@ -76,9 +76,11 @@ namespace Horo::Assets::CookStorageDetail {
 
     /** @copydoc StorageInventory */
     Result<std::vector<FileDirectoryEntry>> StorageInventory(const DurableFileSystem &files, const std::filesystem::path &path,
-                                                             const std::size_t maximumEntries) {
+                                                             const std::size_t maximumEntries, const CancellationToken &stop) {
         using Entries = std::vector<FileDirectoryEntry>;
-        auto entries = files.ListDirectory(path, maximumEntries);
+        auto entries = files.ListDirectory(path, maximumEntries, stop);
+        if (stop.IsCancellationRequested())
+            return Result<Entries>::Failure(MakeError(CookErrors::Cancelled));
         if (entries.HasError())
             return entries;
         auto owned = std::move(entries).Value();

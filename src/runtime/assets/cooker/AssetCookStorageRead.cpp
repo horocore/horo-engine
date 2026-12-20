@@ -108,7 +108,7 @@ namespace Horo::Assets::CookStorageDetail {
 
         /** @brief Requires exactly the declared regular single-link files through the supplied inventory authority. */
         Result<void> HasExactInventory(const DurableFileSystem &files, const std::filesystem::path &root,
-                                       const std::span<const AssetCookManifestEntry> entries) {
+                                       const std::span<const AssetCookManifestEntry> entries, const CancellationToken &stop = {}) {
             std::vector<std::string> names;
             names.reserve(entries.size() + 1U);
             names.emplace_back("manifest.json");
@@ -117,7 +117,7 @@ namespace Horo::Assets::CookStorageDetail {
             std::ranges::sort(names);
             if (std::ranges::adjacent_find(names) != names.end())
                 return Result<void>::Failure(MakeError(CookErrors::MalformedArtifact));
-            auto inventory = StorageInventory(files, root, names.size());
+            auto inventory = StorageInventory(files, root, names.size(), stop);
             if (inventory.HasError())
                 return Result<void>::Failure(inventory.ErrorValue());
             if (inventory.Value().size() != names.size())
@@ -250,7 +250,9 @@ namespace Horo::Assets::CookStorageDetail {
 
     /** @copydoc ReadFile */
     Result<std::vector<std::uint8_t>> ReadFile(const DurableFileSystem &files, const std::filesystem::path &path,
-                                               const std::size_t maxBytes) {
+                                               const std::size_t maxBytes, const CancellationToken &stop) {
+        if (stop.IsCancellationRequested())
+            return Result<std::vector<std::uint8_t>>::Failure(MakeError(CookErrors::Cancelled));
         auto entry = InspectStorageEntry(files, path);
         if (entry.HasError())
             return Result<std::vector<std::uint8_t>>::Failure(entry.ErrorValue());
@@ -258,7 +260,9 @@ namespace Horo::Assets::CookStorageDetail {
             return Result<std::vector<std::uint8_t>>::Failure(MakeError(CookErrors::MalformedArtifact));
         if (maxBytes == 0U || entry.Value()->sizeBytes > maxBytes)
             return Result<std::vector<std::uint8_t>>::Failure(MakeError(CookErrors::TooLarge));
-        auto bytes = files.ReadFileBounded(path, maxBytes);
+        auto bytes = files.ReadFileBounded(path, maxBytes, stop);
+        if (stop.IsCancellationRequested())
+            return Result<std::vector<std::uint8_t>>::Failure(MakeError(CookErrors::Cancelled));
         if (bytes.HasValue() && bytes.Value().size() > maxBytes)
             return Result<std::vector<std::uint8_t>>::Failure(MakeError(CookErrors::TooLarge));
         return bytes;
@@ -320,6 +324,15 @@ namespace Horo::Assets {
     /** @copydoc ReadCookGenerationContents */
     Result<AssetCookGenerationContents> ReadCookGenerationContents(const DurableFileSystem &files, const AssetCookGeneration &generation,
                                                                    const std::size_t maximumTotalBytes, const AssetCookLimits &limits) {
+        return ReadCookGenerationContents(files, generation, maximumTotalBytes, limits, {});
+    }
+
+    /** @copydoc ReadCookGenerationContents */
+    Result<AssetCookGenerationContents> ReadCookGenerationContents(const DurableFileSystem &files, const AssetCookGeneration &generation,
+                                                                   const std::size_t maximumTotalBytes, const AssetCookLimits &limits,
+                                                                   const CancellationToken cancellation) {
+        if (cancellation.IsCancellationRequested())
+            return Result<AssetCookGenerationContents>::Failure(MakeError(CookErrors::Cancelled));
         const auto invalid = [] {
             return Result<AssetCookGenerationContents>::Failure(MakeError(CookErrors::MalformedArtifact));
         };
@@ -330,7 +343,7 @@ namespace Horo::Assets {
             return Result<AssetCookGenerationContents>::Failure(directory.ErrorValue());
         if (!directory.Value() || directory.Value()->kind != FileEntryKind::Directory || generation.artifactCount > limits.maximumAssets)
             return invalid();
-        auto manifest = ReadFile(files, generation.generationRoot / "manifest.json", limits.maximumArtifactBytes);
+        auto manifest = ReadFile(files, generation.generationRoot / "manifest.json", limits.maximumArtifactBytes, cancellation);
         if (manifest.HasError())
             return Result<AssetCookGenerationContents>::Failure(manifest.ErrorValue());
         if (ComputeSha256(std::as_bytes(std::span{manifest.Value()})) != generation.manifestDigest)
@@ -338,14 +351,14 @@ namespace Horo::Assets {
         auto entries = ParseGenerationManifest(std::string{manifest.Value().begin(), manifest.Value().end()}, generation);
         if (entries.HasError())
             return Result<AssetCookGenerationContents>::Failure(entries.ErrorValue());
-        if (auto inventory = HasExactInventory(files, generation.generationRoot, entries.Value()); inventory.HasError())
+        if (auto inventory = HasExactInventory(files, generation.generationRoot, entries.Value(), cancellation); inventory.HasError())
             return Result<AssetCookGenerationContents>::Failure(inventory.ErrorValue());
         AssetCookGenerationContents contents;
         contents.entries = std::move(entries).Value();
         contents.artifacts.reserve(generation.artifactCount);
         std::size_t totalBytes{};
         for (const auto &entry : contents.entries) {
-            auto bytes = ReadFile(files, generation.generationRoot / entry.artifactFile, limits.maximumArtifactBytes);
+            auto bytes = ReadFile(files, generation.generationRoot / entry.artifactFile, limits.maximumArtifactBytes, cancellation);
             if (bytes.HasError())
                 return Result<AssetCookGenerationContents>::Failure(bytes.ErrorValue());
             if (bytes.Value().size() > maximumTotalBytes - totalBytes)
