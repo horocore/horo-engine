@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <utility>
 
@@ -219,6 +220,46 @@ namespace Horo::WorldStreaming {
             }
             REQUIRE(previous.has_value());
             previous->Finish();
+        }
+
+        TEST_CASE("Consecutive cancelled cell loads reuse one bounded slot through exact payload retirement",
+                  "[unit][world_streaming][shared_asset]") {
+            auto ledger = Ledger(5, 1, {1, 1, Cost(40)});
+            for (std::uint64_t generation = 1; generation <= 64; ++generation) {
+                const auto consumer = Consumer(generation);
+                const auto lease = Acquire(ledger, Key(), 40, consumer).Value();
+                REQUIRE(ledger.CancelAttempt(consumer.fence).HasValue());
+                REQUIRE(ledger.Release(lease).HasValue());
+                const auto retirement = ledger.BeginRetire(Key(), lease.charge).Value();
+                CHECK(CpuCharge(ledger) == 40);
+                REQUIRE(ledger.AcknowledgeRetired(retirement).HasValue());
+                CHECK(CpuCharge(ledger) == 0);
+            }
+            for (const auto generation : {1U, 32U, 64U})
+                RequireError(Acquire(ledger, Key(), 40, Consumer(generation)), WorldStreamingErrors::SharedAssetLifecycleUnavailable);
+        }
+
+        TEST_CASE("Cancelled generation ranges preserve gaps and other cells at capacity", "[unit][world_streaming][shared_asset]") {
+            auto ledger = Ledger(5, 1, {1, 2, Cost(40)});
+            constexpr auto last = std::numeric_limits<std::uint64_t>::max();
+            REQUIRE(ledger.CancelAttempt(Consumer(last).fence).HasValue());
+            REQUIRE(ledger.CancelAttempt(Consumer(last - 1).fence).HasValue());
+            REQUIRE(ledger.CancelAttempt(Consumer(last - 3).fence).HasValue());
+            const auto gap = Consumer(last - 2);
+            auto other = gap;
+            ++other.fence.cell.x;
+            RequireError(ledger.CancelAttempt(other.fence), WorldStreamingErrors::SharedAssetCapacityExceeded);
+            const auto lease = Acquire(ledger, Key(), 40, gap).Value();
+            REQUIRE(ledger.CancelAttempt(gap.fence).HasValue());
+            REQUIRE(ledger.CancelAttempt(gap.fence).HasValue());
+            REQUIRE(ledger.Release(lease).HasValue());
+            for (const auto generation : {last - 3, last - 2, last - 1, last})
+                RequireError(Acquire(ledger, Key(), 40, Consumer(generation)), WorldStreamingErrors::SharedAssetLifecycleUnavailable);
+            const auto independent = Acquire(ledger, Key(), 40, other).Value();
+            REQUIRE(ledger.CancelAttempt(other.fence).HasValue());
+            REQUIRE(ledger.Release(independent).HasValue());
+            RequireError(Acquire(ledger, Key(), 40, other), WorldStreamingErrors::SharedAssetLifecycleUnavailable);
+            REQUIRE(Acquire(ledger, Key(), 40, Consumer(1)).HasValue());
         }
 
         TEST_CASE("Moving shared asset authority closes moved-from admission", "[unit][world_streaming][shared_asset]") {

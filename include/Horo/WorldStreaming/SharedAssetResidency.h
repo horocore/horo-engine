@@ -150,6 +150,7 @@ namespace Horo::WorldStreaming {
         /**
          * @brief Fences one cancelled cell attempt against further leases without releasing accepted consumers.
          * @param fence Exact mounted attempt; its outstanding leases remain releasable after cancellation.
+         * @details Each disjoint run of cancelled generations for one cell occupies one slot, bounded by the lease limit.
          * @return Success (also for an idempotent repeat) or typed invalid/stale/capacity failure.
          */
         [[nodiscard]] Result<void> CancelAttempt(const StreamingFence &fence);
@@ -181,6 +182,20 @@ namespace Horo::WorldStreaming {
             bool retiring{};
         };
 
+        /** @brief Inclusive interval within this ledger's single partition and epoch. Gaps remain admissible. */
+        struct CancelledRange final {
+            StreamingCellId cell;
+            StreamingGeneration first;
+            StreamingGeneration last;
+
+            [[nodiscard]] bool Contains(const StreamingFence &fence) const noexcept {
+                return cell == fence.cell && first <= fence.generation && fence.generation <= last;
+            }
+        };
+
+        /** @brief Merges one validated attempt with adjacent ranges without filling uncancelled gaps. */
+        [[nodiscard]] Result<void> RecordCancellation(const StreamingFence &fence);
+
         struct ChargeCandidate final {
             SharedAssetChargeId id;
             bool isNew{};
@@ -196,6 +211,6 @@ namespace Horo::WorldStreaming {
         std::uint64_t nextChargeValue_{1};
         std::vector<Entry> entries_;
         std::vector<SharedAssetLease> leases_;
-        std::vector<StreamingFence> cancelledAttempts_;
+        std::vector<CancelledRange> cancelledAttempts_;
     };
 }  // namespace Horo::WorldStreaming

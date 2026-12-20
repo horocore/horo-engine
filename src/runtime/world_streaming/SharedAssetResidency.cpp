@@ -39,9 +39,8 @@ namespace Horo::WorldStreaming {
 
         /** @brief Validates an exact authority-side admission fence before consulting charged entries. */
         [[nodiscard]] Result<void> ValidateAcquireRequest(const SharedAssetResidencyState state, const StreamingRuntimeOwnerToken &owner,
-                                                          const std::vector<StreamingFence> &cancelledAttempts, const SharedAssetKey &key,
-                                                          const StreamingBudgetAmounts &cost, const SharedAssetConsumer &consumer,
-                                                          const StreamingFence &currentAttempt) {
+                                                          const SharedAssetKey &key, const StreamingBudgetAmounts &cost,
+                                                          const SharedAssetConsumer &consumer, const StreamingFence &currentAttempt) {
             if (state != SharedAssetResidencyState::Accepting)
                 return Failure<void>(WorldStreamingErrors::SharedAssetLifecycleUnavailable);
             if (!key.IsValid() || cost.IsZero() || !consumer.IsValid() || !currentAttempt.IsValid())
@@ -49,8 +48,6 @@ namespace Horo::WorldStreaming {
             if (consumer.fence.partition != owner.partition || consumer.fence.epoch != owner.epoch ||
                 currentAttempt.partition != owner.partition || currentAttempt.epoch != owner.epoch || consumer.fence != currentAttempt)
                 return Failure<void>(WorldStreamingErrors::SharedAssetStale);
-            if (std::ranges::find(cancelledAttempts, consumer.fence) != cancelledAttempts.end())
-                return Failure<void>(WorldStreamingErrors::SharedAssetLifecycleUnavailable);
             return Result<void>::Success();
         }
     }  // namespace
@@ -135,9 +132,12 @@ namespace Horo::WorldStreaming {
     Result<SharedAssetLease> SharedAssetResidencyLedger::Acquire(const SharedAssetKey &key, const StreamingBudgetAmounts &residentCost,
                                                                  const SharedAssetConsumer &consumer,
                                                                  const StreamingFence &currentAttempt) {
-        if (const auto request = ValidateAcquireRequest(state_, owner_, cancelledAttempts_, key, residentCost, consumer, currentAttempt);
-            request.HasError())
+        if (const auto request = ValidateAcquireRequest(state_, owner_, key, residentCost, consumer, currentAttempt); request.HasError())
             return Result<SharedAssetLease>::Failure(request.ErrorValue());
+        if (std::ranges::any_of(cancelledAttempts_, [&](const CancelledRange &range) {
+            return range.Contains(consumer.fence);
+        }))
+            return Failure<SharedAssetLease>(WorldStreamingErrors::SharedAssetLifecycleUnavailable);
         if (std::ranges::any_of(leases_, [&](const SharedAssetLease &lease) {
             return lease.key == key && lease.consumer == consumer;
         }))
@@ -218,11 +218,37 @@ namespace Horo::WorldStreaming {
             return Failure<void>(WorldStreamingErrors::SharedAssetInvalid);
         if (fence.partition != owner_.partition || fence.epoch != owner_.epoch)
             return Failure<void>(WorldStreamingErrors::SharedAssetStale);
-        if (std::ranges::find(cancelledAttempts_, fence) != cancelledAttempts_.end())
-            return Result<void>::Success();
-        if (cancelledAttempts_.size() >= limits_.leases)
-            return Failure<void>(WorldStreamingErrors::SharedAssetCapacityExceeded);
-        cancelledAttempts_.push_back(fence);
+        return RecordCancellation(fence);
+    }
+
+    /** @copydoc SharedAssetResidencyLedger::RecordCancellation */
+    Result<void> SharedAssetResidencyLedger::RecordCancellation(const StreamingFence &fence) {
+        auto before = cancelledAttempts_.end();
+        auto after = cancelledAttempts_.end();
+        for (auto it = cancelledAttempts_.begin(); it != cancelledAttempts_.end(); ++it) {
+            if (it->cell != fence.cell)
+                continue;
+            if (it->Contains(fence))
+                return Result<void>::Success();
+            // Generations are nonzero. Compare predecessors to avoid wrapping at the maximum generation.
+            if (it->last.Value() == fence.generation.Value() - 1)
+                before = it;
+            if (it->first.Value() - 1 == fence.generation.Value())
+                after = it;
+        }
+        if (before != cancelledAttempts_.end()) {
+            before->last = fence.generation;
+            if (after != cancelledAttempts_.end()) {
+                before->last = after->last;
+                cancelledAttempts_.erase(after);
+            }
+        } else if (after != cancelledAttempts_.end()) {
+            after->first = fence.generation;
+        } else {
+            if (cancelledAttempts_.size() >= limits_.leases)
+                return Failure<void>(WorldStreamingErrors::SharedAssetCapacityExceeded);
+            cancelledAttempts_.push_back({fence.cell, fence.generation, fence.generation});
+        }
         return Result<void>::Success();
     }
 
