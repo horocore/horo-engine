@@ -1,3 +1,4 @@
+#include "Horo/Assets/AssetErrorDomain.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/OperationStore.h"
 #include "NativeCacheFiles.h"
@@ -160,6 +161,7 @@ TEST_CASE("AssetCookService reports source admission failures with navigable dia
     const auto result = service.Cook(request, cancellation);
     REQUIRE(result.HasError());
     REQUIRE(result.ErrorValue().code.Value() == "asset.cook.cooker_missing");
+    CHECK(result.ErrorValue().domain.Value() == AssetErrorDomain().id.Value());
     const auto snapshot = output.SnapshotIfChanged(0);
     REQUIRE(snapshot.has_value());
     REQUIRE(snapshot->records.size() == 3);

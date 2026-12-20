@@ -100,7 +100,7 @@ namespace Horo::Assets {
             const auto *strategy = catalog.Find(slot.record.type, target);
 
             if (!strategy)
-                return Result<void>::Failure(Error{CookErrors::CookerMissing.code});
+                return Result<void>::Failure(MakeError(CookErrors::CookerMissing));
 
             const CookSourceView sourceView{
                 .id = slot.record.id,

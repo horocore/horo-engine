@@ -1,8 +1,11 @@
 #include "../../support/OwnedTestDirectory.h"
+#include "CliHostErrorTranslation.h"
+#include "Horo/Assets/AssetErrorDomain.h"
 #include "Horo/Cli/CliErrors.h"
 #include "Horo/Editor/ProjectMigrationTransaction.h"
 #include "PrefabCliHost.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -36,6 +39,32 @@ namespace Horo::Application::Internal {
         REQUIRE(configuration.HasValue());
         auto dispatcher = std::move(admitted).Value();
         return dispatcher.Dispatch(request, {.invocation = {1}, .configuration = &configuration.Value()});
+    }
+
+    TEST_CASE("Prefab cook CLI distinguishes missing cookers and execution failures from malformed input", "[prefab-cli][errors]") {
+        using enum Hosts::ExitCategory;
+        const auto translator = MakeCliHostErrorTranslator();
+        REQUIRE(translator.has_value());
+        const auto domain = Assets::AssetErrorDomain();
+        const std::array cases{std::pair{"asset.cook.cooker_missing", Capability},
+                               std::pair{"asset.cook.cooker_failed", Operation},
+                               std::pair{"asset.cook.operation_admission_failed", Operation},
+                               std::pair{"asset.cook.output_identity_exhausted", Operation},
+                               std::pair{"asset.cook.malformed_artifact", Validation},
+                               std::pair{"asset.cook.cancelled", Cancelled}};
+        for (const auto &[code, category] : cases) {
+            CAPTURE(code);
+            const auto descriptor = std::ranges::find_if(domain.descriptors, [code](const auto *entry) {
+                return entry->code.Value() == code;
+            });
+            REQUIRE(descriptor != domain.descriptors.end());
+            const auto presented = translator->Translate(MakeError(**descriptor, "private-cook-location"));
+            REQUIRE(presented.has_value());
+            CHECK(presented->Category() == category);
+            CHECK(presented->Failure().domain.Value() == domain.id.Value());
+            CHECK(presented->Failure().code.Value() == code);
+            CHECK(presented->Json().find("private-cook-location") == std::string::npos);
+        }
     }
 
     TEST_CASE("Prefab cook cannot acquire write authority from a configured project root", "[prefab-cli][authorization]") {
