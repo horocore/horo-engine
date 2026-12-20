@@ -79,6 +79,23 @@ namespace {
         CHECK(PrefabAssetMutation::HasLiveReference(moved.sourcePath.String(), current, displayed, scene, {}));
     }
 
+    TEST_CASE("A changed registry type does not erase a live scene prefab reference", "[editor][prefab][asset-mutation]") {
+        PrefabDocumentSessionTestSupport::Fixture fixture;
+        const auto displayed = fixture.project.registry.Snapshot();
+        const auto id = fixture.project.asset;
+        const Assets::AssetRecord changed{id, Assets::AssetTypeId::Parse("core.mesh").Value(),
+                                          ProjectPath::Parse("assets/geometry/retyped.mesh").Value(),
+                                          ProjectPath::Parse("assets/geometry/retyped.mesh.horo").Value()};
+        REQUIRE(fixture.project.registry.Publish({changed}).status == Assets::AssetRegistryBuildStatus::Complete);
+        const auto current = fixture.project.registry.Snapshot();
+        const std::array scene{SceneSource::ScenePrefabInstance{.instanceId = fixture.project.instance,
+                                                                .sourcePrefab = PrefabHierarchyTestSupport::PrefabAsset()}};
+        CHECK(PrefabAssetMutation::HasLiveReference("assets/geometry", current, displayed, scene, {}));
+        CHECK(PrefabAssetMutation::HasLiveReference(changed.metadataPath.String(), current, displayed, scene, {}));
+        CHECK_FALSE(PrefabAssetMutation::HasLiveReference("assets/geometry2", current, displayed, scene, {}));
+        CHECK_FALSE(PrefabAssetMutation::HasLiveReference(changed.sourcePath.String(), current, displayed, {}, {}));
+    }
+
     TEST_CASE("Content Browser preserves a retained prefab source and its undo history", "[editor][prefab][asset-mutation]") {
         PrefabWorkspaceTestSupport::Workspace workspace{"retained prefab ü", false, nullptr, true};
         auto &owner = *workspace.controller;
