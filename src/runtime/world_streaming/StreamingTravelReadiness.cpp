@@ -17,9 +17,8 @@ namespace Horo::WorldStreaming {
                 return Failure<void>(WorldStreamingErrors::SourceDescriptorInvalid);
             if (evidence.revision < state.latestResidencyRevision)
                 return Failure<void>(WorldStreamingErrors::PartitionRegistryStale);
-            // Polling an older clock must not revive a preload whose published plan already expired during staging.
-            if (serviceTimeMilliseconds < std::max(state.lastServiceTime, state.lastTravelPollTime) ||
-                evidence.sampledAtServiceMilliseconds > serviceTimeMilliseconds ||
+            // Service and travel polling share one clock for plan expiry.
+            if (serviceTimeMilliseconds < state.lastServiceTime || evidence.sampledAtServiceMilliseconds > serviceTimeMilliseconds ||
                 serviceTimeMilliseconds - evidence.sampledAtServiceMilliseconds > maximumEvidenceAgeMilliseconds)
                 return Failure<void>(WorldStreamingErrors::PartitionRegistryStale);
             std::optional<StreamingCellId> previous;
@@ -126,7 +125,7 @@ namespace Horo::WorldStreaming {
 
         // A failed validation must never supersede the last accepted residency publication.
         state_->latestResidencyRevision = evidence.revision;
-        state_->lastTravelPollTime = serviceTimeMilliseconds;
+        state_->lastServiceTime = serviceTimeMilliseconds;
         const bool expired = deadlineMilliseconds && serviceTimeMilliseconds >= *deadlineMilliseconds;
         return Result<StreamingTravelReadiness>::Success(TravelOutcome(*destination, expired));
     }

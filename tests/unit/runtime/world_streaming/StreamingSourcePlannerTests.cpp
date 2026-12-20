@@ -208,6 +208,33 @@ namespace Horo::WorldStreaming {
             REQUIRE_FALSE(released.cells.front().pinnedFloor.has_value());
         }
 
+        TEST_CASE("Travel polls expire pinned plans before the next planner service",
+                  "[world_streaming][source_planner][travel][lifecycle]") {
+            const auto partition = Partition();
+            auto planner = Planner(partition);
+            auto request = Source(1, StreamingSourceIntent::Preload, 0, 99);
+            request.retention = StreamingRetention::Pinned;
+            auto owner = planner->Register(request).Value();
+            const auto plan = Finish(*planner);
+            const auto &world = partition.Binding().owner;
+            const std::array facts{
+                StreamingTravelResidencyFact{{world.partition, world.epoch, plan.cells.front().cell.cell, Id<StreamingGeneration>(1)},
+                                             StreamingCellState::Resident}};
+            const auto expiry = 1'000 + Config().limits.maximumPlanAgeMilliseconds;
+            StreamingTravelResidencyEvidence evidence{partition.Binding(), 1, expiry, facts};
+            REQUIRE(planner->PollTravel(owner, request.revision, evidence, expiry, 10).Value() == StreamingTravelReadiness::Ready);
+            RequireError(planner->PollTravel(owner, request.revision, evidence, expiry + 11, 10),
+                         WorldStreamingErrors::PartitionRegistryStale);
+            REQUIRE(planner->Plan().Value().revision == plan.revision);
+
+            const auto now = expiry + 1;
+            REQUIRE(planner->PollTravel(owner, request.revision, evidence, now, 10).Value() == StreamingTravelReadiness::Pending);
+            RequireError(planner->Plan(), WorldStreamingErrors::PartitionRegistryUnavailable);
+            RequireError(planner->Service(expiry), WorldStreamingErrors::CellStabilityStale);
+            REQUIRE(Finish(*planner, now).cells.front().pinnedFloor == StreamingDesiredResidency::Loaded);
+            REQUIRE(planner->PollTravel(owner, request.revision, evidence, now, 10).Value() == StreamingTravelReadiness::Ready);
+        }
+
         TEST_CASE("Travel deadlines distinguish partial activation from missing cells without hiding a failed destination",
                   "[world_streaming][source_planner][travel]") {
             const auto partition = Partition();
