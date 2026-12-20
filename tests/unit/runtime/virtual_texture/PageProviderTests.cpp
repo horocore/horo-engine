@@ -382,6 +382,44 @@ namespace Horo::VirtualTexture {
         REQUIRE(provider->BeginRead(read).Value().Complete().HasValue());
     }
 
+    TEST_CASE("Cold open retains the verified texture identity when the host reselects during root load", "[vtx][provider][open]") {
+        struct Publication final : Assets::IAssetProvider {
+            Assets::MemoryAssetProvider source;
+            mutable PageOpenRequest selection;
+            Sha256Digest replacement;
+
+            Result<bool> Exists(Assets::AssetId id, const CancellationToken &stop) const override {
+                return source.Exists(id, stop);
+            }
+
+            Result<std::vector<std::uint8_t>> Load(Assets::AssetId id, const CancellationToken &stop) const override {
+                auto bytes = source.Load(id, stop);
+                if (id == selection.asset)
+                    selection.generation = replacement;
+                return bytes;
+            }
+        } publication;
+
+        ProviderFixture fixture;
+        fixture.Publish(publication.source);
+        publication.selection = fixture.Selection();
+        ++fixture.source.sourceRevision;
+        const auto next =
+            CookPageGeneration(fixture.source, fixture.source.sourceRevision, fixture.profile, fixture.options, fixture.cache);
+        REQUIRE(next.HasValue());
+        publication.replacement = next.Value()->manifest.digest;
+        REQUIRE(publication.replacement != fixture.generation->manifest.digest);
+
+        const auto opened = PageProvider::Open(publication, publication.selection, fixture.limits);
+        REQUIRE(opened.HasValue());
+        CHECK(publication.selection.generation == publication.replacement);
+        CHECK(opened.Value()->Identity().Manifest() == fixture.generation->manifest.digest);
+        CHECK(opened.Value()->Load(fixture.source.asset, {}).Value() == fixture.generation->manifest.envelope);
+        const auto retry = PageProvider::Open(publication.source, publication.selection, fixture.limits);
+        REQUIRE(retry.HasError());
+        CHECK(retry.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+    }
+
     TEST_CASE("Opening a texture requires a current selection and exact capacity", "[vtx][provider][open]") {
         ProviderFixture fixture;
         Assets::MemoryAssetProvider published;

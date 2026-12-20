@@ -50,7 +50,8 @@ namespace Horo::VirtualTexture {
         /** @brief Charges retained envelopes once and rejects replacement before trusting decoded fields. */
         struct Publication final {
             const Assets::IAssetProvider &provider;
-            const PageOpenRequest &request;
+            // A provider callback can change the host selection while the verified root is in flight.
+            const PageOpenRequest request;
             const CancellationToken &stop;
             std::size_t remaining;
 
