@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 #include <thread>
+#include <utility>
 
 namespace Horo::Network {
     namespace {
@@ -284,6 +285,49 @@ namespace Horo::Network {
         CHECK(saved.firstDivergence == initial);
         CHECK(saved.divergence.dropped == 2);
         CHECK(saved.capture.size == 34);
+    }
+
+    TEST_CASE("Eviction cannot contradict the first visible divergence receipt", "[network][debugger][prediction]") {
+        NetworkDebugger debugger;
+        REQUIRE(debugger.Begin(Source, true));
+        const auto initial = Scenario(true).divergence.records.front();
+        REQUIRE(debugger.Observe(Source, initial));
+        auto other = initial;
+        ++other.inputStream;
+        for (std::uint32_t field = 1; field <= 32; ++field) {
+            other.comparison.field = FieldId::Create(field).Value();
+            REQUIRE(debugger.Observe(Source, other));
+        }
+
+        auto conflict = initial;
+        SECTION("same field with another canonical comparison") {
+            std::swap(conflict.comparison.predicted, conflict.comparison.authoritative);
+        }
+        SECTION("another field with an overlapping retired interval") {
+            conflict.comparison.field = FieldId::Create(24).Value();
+            conflict.firstSequence = 2;
+        }
+        SECTION("a later tick cannot erase cumulative loss") {
+            ++conflict.comparison.tick;
+            conflict.firstSequence = ++conflict.lastSequence;
+            conflict.latestMissingTick = 0;
+        }
+        SECTION("an earlier receipt cannot overlap a pinned interval") {
+            --conflict.comparison.tick;
+            --conflict.lastSequence;
+        }
+        CHECK_FALSE(debugger.Observe(Source, conflict));
+        // Identical evidence may return after eviction. Only the rolling window suppresses duplicates.
+        REQUIRE(debugger.Observe(Source, initial));
+        CHECK_FALSE(debugger.Observe(Source, initial));
+        REQUIRE(debugger.Publish(Source, 1));
+        const auto saved = debugger.Snapshot();
+        CHECK(saved.firstDivergence == initial);
+        CHECK(saved.divergence.dropped == 2);
+        CHECK(saved.capture.size == 34);
+        REQUIRE(debugger.Request(Source, saved.revision, NetworkCaptureAction::Clear));
+        REQUIRE(debugger.Publish(Source, 2));
+        CHECK(debugger.Observe(Source, conflict));
     }
 
     TEST_CASE("A retained receipt has one retired interval and gap across all compared fields", "[network][debugger][prediction]") {

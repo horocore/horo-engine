@@ -65,10 +65,10 @@ namespace Horo::Network {
                    retained.latestMissingTick == candidate.latestMissingTick;
         }
 
-        /** @brief The first mismatch pins ownership without extending the rolling duplicate window. */
+        /** @brief Pinned evidence must remain consistent. Only the rolling window suppresses an identical repeat. */
         bool CompatibleHistory(const NetworkDebuggerSnapshot &snapshot, const NetworkPredictionDivergence &record) noexcept {
             const auto &first = snapshot.firstDivergence;
-            if (first && InputStreamIdentity(*first) == InputStreamIdentity(record) && !CompatibleRecipient(*first, record))
+            if (first && *first != record && !CompatibleObservation(*first, record))
                 return false;
             const auto &history = snapshot.divergence;
             for (std::size_t i = 0; i < history.size; ++i)

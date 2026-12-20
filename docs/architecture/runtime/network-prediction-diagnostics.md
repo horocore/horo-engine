@@ -61,8 +61,12 @@ check. The debugger retains no separate index of past simulation ticks.
 The first accepted mismatch since Begin or Clear is also stored in
 `firstDivergence`. The panel keeps it at ordinal one after eviction from the
 rolling window. Independent streams may use different tick origins, so the
-first observation wins. This redacted value survives pause and detach and
-does not extend the rolling duplicate check.
+first observation wins. This redacted value survives pause and detach.
+After eviction from the rolling window the same evidence may appear again.
+Comparisons must still agree with the visible first record on its recipient,
+tick origin, retired interval and cumulative loss. Repeating the same field
+and category at that tick with different hashes or magnitude is rejected.
+Clear removes both the pinned record and the rolling window.
 
 The general capture retains prediction tick markers under its existing pause
 and prefix-overflow policy. Live divergence history continues during capture
