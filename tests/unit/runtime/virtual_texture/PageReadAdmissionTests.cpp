@@ -28,6 +28,32 @@ namespace Horo::VirtualTexture {
         };
     }  // namespace
 
+    TEST_CASE("Sustained maximum priority churn cannot starve same-class aged pages", "[vtx][admission][starvation]") {
+        AdmissionFixture f;
+        f.allowance.ticksPerPriorityStep = 1;
+        const auto start = f.allowance.tick;
+        f.pending[0].priority = 255;
+        f.pending[1].priority = f.pending[2].priority = 0;
+        // A new top-priority request arrives every tick. Two older pages must win at saturation in coordinate order.
+        for (std::size_t tick = 0; tick <= 256; ++tick) {
+            CAPTURE(tick);
+            f.allowance.tick = start + tick;
+            f.pending[0].queuedAt = f.allowance.tick;
+            auto next = f.Dispatch();
+            REQUIRE(next.HasValue());
+            REQUIRE(next.Value());
+            const auto selected = next.Value()->index;
+            REQUIRE(selected == (tick < 255 ? 0 : tick - 254));
+            REQUIRE(f.jobs.AdmissionSnapshot().queued[2] == 1);
+            next.Value()->group->Shutdown();
+            REQUIRE(f.jobs.AdmissionSnapshot().queued[2] == 0);
+            REQUIRE(f.provider->ReadPressure().value().outstanding == 0);
+            f.pending[selected].queuedAt = f.allowance.tick;
+            f.pending[selected].scope.request.operation += f.pending.size();
+        }
+        CHECK(f.provider->ReadPressure().value().busyRejections == 0);
+    }
+
     TEST_CASE("Repeated coalescing and replacement share one scheduler and provider slot", "[vtx][admission][churn]") {
         AdmissionFixture f;
         for (std::size_t tick = 0; tick < 32; ++tick) {
