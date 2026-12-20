@@ -11,11 +11,13 @@
 #include <array>
 #include <format>
 #include <string>
+#include <tuple>
 #include <type_traits>
 
 namespace Horo::Editor {
     namespace {
-        constexpr std::array PreviewKeys{"preview.clear", "preview.congested", "preview.blackout", "preview.lag_spike"};
+        constexpr std::array PreviewKeys{"preview.clear", "preview.congested", "preview.blackout", "preview.lag_spike",
+                                         "preview.pause_traffic"};
         static_assert(PreviewKeys.size() == static_cast<std::size_t>(Application::NetworkPreviewAction::Count));
         constexpr std::array ViewKeys{"connections", "replication", "rpc",    "prediction", "interest",
                                       "trace",       "divergence",  "budget", "rpc_log",    "objects"};
@@ -101,34 +103,73 @@ namespace Horo::Editor {
         constexpr std::array PredictionCategories{"unavailable",        "category.gameplay",  "category.scene", "category.physics",
                                                   "category.character", "category.animation", "category.clock", "category.random_stream"};
 
-        /** @brief Searchable object, receipt interval and measured absolute error. */
+        /** @brief A missing grant cannot identify a client from its transport connection. */
+        std::string RecipientLabel(Network::NetworkPeerId recipient, const EditorGuiContext &context) {
+            return recipient.IsValid() ? std::to_string(recipient.Value())
+                                       : GlobalDockNetworkPane::kTextScope.Text(context.localization, "unavailable");
+        }
+
+        /** @brief Searchable recipient, object, receipt interval and measured absolute error. */
         std::string DescribeRecord(const Network::NetworkPredictionDivergence &record, const EditorGuiContext &context) {
-            return std::format("{} · {} · {} {}–{} · {} {}", Occurrence(record.object),
+            return std::format("{} {} · {} · {} · {} {}–{} · {} {}",
+                               GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.recipient"),
+                               RecipientLabel(record.recipient, context), Occurrence(record.object),
                                EnumLabel(record.comparison.category, PredictionCategories, context),
                                GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.ack"), record.firstSequence,
                                record.lastSequence, GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.correction"),
                                record.comparison.correctionMicrounits);
         }
 
-        constexpr std::array RpcOutcomes{"call.rejected",   "call.queued",    "call.duplicate", "call.rate",
-                                         "call.permission", "call.target",    "call.capacity",  "call.invalid",
-                                         "call.executed",   "call.cancelled", "call.handler"};
+        constexpr std::array RpcOutcomes{"call.rejected", "call.queued",    "call.duplicate",       "call.rate",     "call.permission",
+                                         "call.target",   "call.capacity",  "call.invalid",         "call.executed", "call.cancelled",
+                                         "call.handler",  "call.submitted", "call.transport_failed"};
         constexpr std::array RpcDirections{"call.to_authority", "call.to_client"};
-        constexpr std::array RpcPhases{"call.receive", "call.execute", "call.retired"};
+        constexpr std::array RpcTargets{"role.authority", "call.invoker", "call.owner", "call.all_clients"};
+        constexpr std::array RpcPhases{"call.receive", "call.execute", "call.retired", "call.send"};
+        constexpr std::array RpcTickLabels{"field.receipt_tick", "field.execution_tick", "field.receipt_tick", "field.send_tick"};
         constexpr std::array Deliveries{"call.unordered", "call.sequenced", "call.ordered", "call.reliable_unordered"};
+
+        /** @brief Show the validated route and local recipient. Rejected wire recipient IDs are never published. */
+        std::string RpcDestination(const Network::NetworkRpcEvent &event, const EditorGuiContext &context) {
+            const auto &target = EnumLabel(event.target, RpcTargets, context);
+            if (!event.recipient.IsValid())
+                return target;
+            return std::format("{} · {} {}", target, GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.recipient"),
+                               event.recipient.Value());
+        }
 
         /** @brief Searchable only by bounded identifiers and localized outcomes, including pre-decode rejections. */
         std::string DescribeRecord(const Network::NetworkRpcEvent &r, const EditorGuiContext &context) {
             const auto &absent = GlobalDockNetworkPane::kTextScope.Text(context.localization, "unavailable");
-            return std::format("{} · {} · {} {} · {} · {} · {}", EnumLabel(r.outcome, RpcOutcomes, context),
+            return std::format("{} · {} · {} {} · {} · {} · {} · {}", EnumLabel(r.outcome, RpcOutcomes, context),
                                EnumLabel(r.direction, RpcDirections, context),
                                GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.sender"), r.sender.Value(),
                                r.id.IsValid() ? std::to_string(r.id.Value()) : absent, r.object.IsValid() ? Occurrence(r.object) : absent,
-                               EnumLabel(r.delivery, Deliveries, context));
+                               EnumLabel(r.delivery, Deliveries, context), RpcDestination(r, context));
         }
 
         constexpr std::array ObjectRoles{"role.standalone", "role.authority", "role.autonomous", "role.simulated"};
         constexpr std::array ObjectCadence{"unavailable", "cadence.irrelevant", "cadence.active", "cadence.reduced", "cadence.dormant"};
+
+        /** @brief Match navigation evidence against the current recipient page without retaining a world lease. */
+        bool CurrentObject(const Network::NetworkDebuggerSnapshot &shown, const Network::NetworkObjectRecord &record,
+                           const Application::NetworkDebuggerProjection &current) {
+            const auto &snapshot = current.snapshot;
+            if (current.state != Application::NetworkDebuggerState::Live || !snapshot.attached || !snapshot.enabled ||
+                snapshot.source != shown.source || snapshot.revision != shown.revision)
+                return false;
+            const auto pageIdentity = [](const Network::NetworkObjectPage &page) {
+                return std::tie(page.session, page.recipient, page.mappingRevision, page.first, page.size, page.total);
+            };
+            const auto &page = snapshot.objects;
+            if (pageIdentity(page) != pageIdentity(shown.objects) || page.size > page.records.size())
+                return false;
+            const auto identity = [](const Network::NetworkObjectRecord &item) {
+                return std::tie(item.object, item.entityIndex, item.entityGeneration, item.authoredObject, item.schema, item.version);
+            };
+            const auto records = std::span{page.records}.first(page.size);
+            return std::ranges::find(records, identity(record), identity) != records.end();
+        }
 
         /** @brief Searchable only by metadata, never by replicated values. */
         std::string DescribeRecord(const Network::NetworkObjectRecord &r, const EditorGuiContext &context) {
@@ -147,10 +188,15 @@ namespace Horo::Editor {
 
         /** @brief Formats timing evidence while retaining unavailable and stale provenance. */
         std::string DescribeRecord(const Network::NetworkPredictionRecord &record, const EditorGuiContext &context) {
-            if (!record.hasMapping || record.stale)
-                return GlobalDockNetworkPane::kTextScope.Text(context.localization, record.hasMapping ? "timing.stale" : "unavailable");
-            return std::format("{}: {}", GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.local_tick"),
-                               record.localTick);
+            const auto text = [&](const char *key) -> const std::string & {
+                return GlobalDockNetworkPane::kTextScope.Text(context.localization, key);
+            };
+            auto timing = record.hasMapping && !record.stale ? std::format("{}: {}", text("field.local_tick"), record.localTick)
+                                                             : text(record.hasMapping ? "timing.stale" : "unavailable");
+            if (record.connection.IsValid())
+                return std::format("{} · {} {} · {} {}", timing, text("field.session"), record.peerSessionGeneration,
+                                   text("field.clock_epoch"), record.clockEpoch);
+            return timing;
         }
 
         /** @brief Localizes the selected authority decision independently of scoring and budget. */
@@ -198,6 +244,136 @@ namespace Horo::Editor {
                     return std::format("{}:{}", record.connection.Slot(), record.connection.Generation());
             }
             return "—";
+        }
+
+        /** @brief Derive elapsed-time weighted rates only from measured transport intervals. */
+        std::string DescribeTraffic(const Network::NetworkTrafficWindow &window, const EditorGuiContext &context) {
+            const auto text = [&](const char *key) -> const std::string & {
+                return GlobalDockNetworkPane::kTextScope.Text(context.localization, key);
+            };
+            if (!window.elapsedNanoseconds)
+                return text("unavailable");
+            const double seconds = static_cast<double>(window.elapsedNanoseconds) / 1e9;
+            return std::format("{} ns · {} {:.2f} {} · {} {:.2f} {}", window.elapsedNanoseconds, text("metric.send"),
+                               static_cast<double>(window.sentBytes) / seconds, text("metric.rate"), text("metric.receive"),
+                               static_cast<double>(window.receivedBytes) / seconds, text("metric.rate"));
+        }
+
+        /** @brief Render only the last bounded audit entry belonging to the displayed source. */
+        void DrawPreviewAudit(const Application::INetworkPreviewControl *preview, const Network::NetworkDiagnosticSource &source,
+                              const auto &text, const auto &row) {
+            if (!preview)
+                return;
+            const auto status = preview->Status();
+            const auto &audit = status.audit;
+            if (status.source != source || !audit.size || audit.size > audit.records.size())
+                return;
+            const auto &last = audit.records[audit.size - 1];
+            constexpr std::array outcomes{"preview.denied", "preview.queued", "preview.applied", "preview.failed"};
+            const auto preset = static_cast<std::size_t>(last.action);
+            const auto outcome = static_cast<std::size_t>(last.outcome);
+            if (preset < PreviewKeys.size() && outcome < outcomes.size())
+                row("preview.status", std::format("{}:{} · {} · {}", status.connection.Slot(), status.connection.Generation(),
+                                                  text(PreviewKeys[preset]), text(outcomes[outcome])));
+        }
+
+        /** @brief Measure the same localized controls and icons used by the horizontally scrolling toolbar. */
+        float NetworkToolbarWidth(const EditorGuiContext &context, bool multipleSources, bool preview, bool paused) {
+            const auto metrics = ResolveGlobalDockPaneMetrics();
+            float width = metrics.contentPadding * 2;
+            const auto add = [&](const char *key, Ui::UiIcon icon = Ui::UiIcon::None) {
+                const auto &label = GlobalDockNetworkPane::kTextScope.Text(context.localization, key);
+                width += MeasureGlobalDockToolbarChip({.id = key, .label = label, .icon = icon}, context.theme.fonts) + metrics.toolbarGap;
+            };
+            if (multipleSources)
+                add("next_source");
+            for (const auto *key : ViewKeys)
+                add(key);
+            if (preview)
+                for (const auto *key : PreviewKeys)
+                    add(key);
+            add(paused ? "resume_capture" : "pause_capture", paused ? Ui::UiIcon::Play : Ui::UiIcon::Pause);
+            add("clear", Ui::UiIcon::ClearAll);
+            return width;
+        }
+
+        /** @brief Bind pending gestures to the exact authorized link, including connection generation. */
+        void DrawPreviewActions(Application::INetworkPreviewControl &preview, const Application::NetworkDebuggerProjection &projection,
+                                const EditorGuiContext &context, const auto &chip) {
+            const auto status = preview.Status();
+            const auto &snapshot = projection.snapshot;
+            const bool unavailable = projection.state != Application::NetworkDebuggerState::Live ||
+                                     snapshot.provider != Network::NetworkDiagnosticProvider::Deterministic || !status.enabled ||
+                                     status.pending || status.source != snapshot.source || !status.connection.IsValid();
+            const auto link = std::format("{}/{}", status.connection.Slot(), status.connection.Generation());
+            ImGui::PushID(link.c_str());
+            ImGui::BeginDisabled(unavailable);
+            for (std::size_t index = 0; index < PreviewKeys.size(); ++index) {
+                const auto *key = PreviewKeys[index];
+                if (chip({.id = key, .label = GlobalDockNetworkPane::kTextScope.Text(context.localization, key), .disabled = unavailable}))
+                    (void)preview.Submit(snapshot.source, snapshot.revision, static_cast<Application::NetworkPreviewAction>(index));
+            }
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+
+        /** @brief Preserve the selected sample's own session and clock even when the connection is reused. */
+        void DrawTimingFields(const Network::NetworkPredictionRecord &r, const auto &text, const auto &field) {
+            field("field.local_tick", r.localTick);
+            field("field.session", r.peerSessionGeneration ? std::to_string(r.peerSessionGeneration) : text("unavailable"));
+            field("field.clock_epoch", r.clockEpoch ? std::to_string(r.clockEpoch) : text("unavailable"));
+            if (r.hasMapping && !r.stale)
+                field("field.server_tick", r.serverTick);
+            if (r.hasMapping)
+                field("field.sample_age", r.sampleAgeTicks);
+            field("field.mapping", text(!r.hasMapping ? "unavailable" : r.stale ? "timing.stale" : "timing.measured"));
+        }
+
+        /** @brief Render timing, interest and scheduling evidence using the selected record's own attribution. */
+        template <typename T> void DrawSimulationFields(const T &r, const EditorGuiContext &context, const auto &text, const auto &field) {
+            if constexpr (std::is_same_v<T, Network::NetworkPredictionRecord>) {
+                DrawTimingFields(r, text, field);
+            } else if constexpr (std::is_same_v<T, Network::NetworkInterestRecord>) {
+                field("field.considered", r.considered);
+                field("field.relevant", r.relevant);
+                if (r.outcome == Network::NetworkInterestOutcome::Aggregate) {
+                    field("field.deferred", r.deferred);
+                } else {
+                    field("field.session", r.session.Value());
+                    field("field.recipient", r.recipient.Value());
+                    field("field.object", Occurrence(r.object));
+                    field("field.server_tick", r.tick);
+                    field("interest", InterestReason(r.outcome, context));
+                }
+            } else if constexpr (std::is_same_v<T, Network::NetworkPredictionDivergence> ||
+                                 std::is_same_v<T, Network::NetworkScheduleRecord>) {
+                field("field.session", r.session.Value());
+                field("field.object", Occurrence(r.object));
+                if constexpr (std::is_same_v<T, Network::NetworkPredictionDivergence>) {
+                    field("field.recipient", RecipientLabel(r.recipient, context));
+                    field("field.category", EnumLabel(r.comparison.category, PredictionCategories, context));
+                    field("field.server_tick", r.comparison.tick);
+                    field("field.ownership", r.ownership.Value());
+                    field("field.schema", std::format("{}:{}.{}:{}", r.schema.Value(), r.schemaVersion.major, r.schemaVersion.minor,
+                                                      r.comparison.field.Value()));
+                    field("field.stream", r.inputStream);
+                    field("field.ack", std::format("{}–{}", r.firstSequence, r.lastSequence));
+                    field("field.correction", r.comparison.correctionMicrounits);
+                    if (r.latestMissingTick)
+                        field("field.missing", r.latestMissingTick);
+                } else {
+                    field("field.recipient", r.recipient.Value());
+                    field("field.server_tick", r.tick);
+                    field("field.bytes", r.bytes);
+                    field("field.age", r.age);
+                    field("field.priority", r.priority);
+                    field("field.relevance", r.relevance);
+                    field("field.decision", BudgetReason(r.reason, context));
+                }
+            } else {
+                field("field.sequence", r.sequence);
+                field("field.amount", r.amount);
+            }
         }
     }  // namespace
 
@@ -344,26 +520,10 @@ namespace Horo::Editor {
     /** @brief Keeps full-size localized controls reachable by horizontal scrolling at narrow widths. */
     void GlobalDockNetworkPane::DrawToolbar(const float width, const EditorGuiContext &context) {
         const auto metrics = ResolveGlobalDockPaneMetrics();
-        float requiredWidth = metrics.contentPadding * 2;
         const auto &nextSource = kTextScope.Text(context.localization, "next_source");
-        if (endpoints_.size() > 1)
-            requiredWidth +=
-                MeasureGlobalDockToolbarChip({.id = "NetworkNextSource", .label = nextSource}, context.theme.fonts) + metrics.toolbarGap;
-        for (const auto *key : ViewKeys)
-            requiredWidth +=
-                MeasureGlobalDockToolbarChip({.id = key, .label = kTextScope.Text(context.localization, key)}, context.theme.fonts) +
-                metrics.toolbarGap;
-        for (const auto *key : {projection_.snapshot.capturePaused ? "resume_capture" : "pause_capture", "clear"})
-            requiredWidth +=
-                MeasureGlobalDockToolbarChip({.id = key, .label = kTextScope.Text(context.localization, key), .icon = Ui::UiIcon::Pause},
-                                             context.theme.fonts) +
-                metrics.toolbarGap;
         auto *preview = endpoints_.empty() ? nullptr : endpoints_[endpointIndex_].preview;
-        if (preview)
-            for (const auto *key : PreviewKeys)
-                requiredWidth +=
-                    MeasureGlobalDockToolbarChip({.id = key, .label = kTextScope.Text(context.localization, key)}, context.theme.fonts) +
-                    metrics.toolbarGap;
+        const float requiredWidth =
+            NetworkToolbarWidth(context, endpoints_.size() > 1, preview != nullptr, projection_.snapshot.capturePaused);
         const float height = metrics.toolbarHeight + (requiredWidth > width ? ImGui::GetStyle().ScrollbarSize : 0.0F);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {metrics.contentPadding, (metrics.toolbarHeight - metrics.controlHeight) * 0.5F});
         ImGui::BeginChild("##NetworkToolbar", {width, height}, false,
@@ -391,21 +551,16 @@ namespace Horo::Editor {
                 rowsDirty_ = true;
             }
         }
-        if (preview) {
-            const auto status = preview->Status();
-            const auto &snapshot = projection_.snapshot;
-            const bool unavailable = projection_.state != Application::NetworkDebuggerState::Live ||
-                                     snapshot.provider != Network::NetworkDiagnosticProvider::Deterministic || !status.enabled ||
-                                     status.pending || status.source != snapshot.source || !status.connection.IsValid();
-            for (std::size_t index = 0; index < PreviewKeys.size(); ++index) {
-                const auto *key = PreviewKeys[index];
-                if (chip({.id = key, .label = kTextScope.Text(context.localization, key), .disabled = unavailable}))
-                    (void)preview->Submit(snapshot.source, snapshot.revision, static_cast<Application::NetworkPreviewAction>(index));
-            }
-        }
+        // A release belongs to the source that received the press. Ordinary publications keep focus.
+        const auto &source = projection_.snapshot.source;
+        const auto scope = std::format("{}/{}/{}/{}", source.process, source.session, source.scene, source.sceneGeneration);
+        ImGui::PushID(scope.c_str());
+        if (preview)
+            DrawPreviewActions(*preview, projection_, context, chip);
         const bool disabled = !control_ || projection_.state != Application::NetworkDebuggerState::Live;
+        ImGui::BeginDisabled(disabled);
         if (const bool paused = projection_.snapshot.capturePaused;
-            chip({.id = "NetworkPause",
+            chip({.id = paused ? "NetworkResume" : "NetworkPause",
                   .label = GlobalDockNetworkPane::kTextScope.Text(context.localization, paused ? "resume_capture" : "pause_capture"),
                   .disabled = disabled,
                   .icon = paused ? Ui::UiIcon::Play : Ui::UiIcon::Pause}))
@@ -415,6 +570,8 @@ namespace Horo::Editor {
                   .disabled = disabled,
                   .icon = Ui::UiIcon::ClearAll}))
             Request(Network::NetworkCaptureAction::Clear);
+        ImGui::EndDisabled();
+        ImGui::PopID();
         ImGui::SetCursorScreenPos({x, origin.y});
         ImGui::Dummy({1.0F, metrics.controlHeight});
         ImGui::EndChild();
@@ -442,19 +599,8 @@ namespace Horo::Editor {
         if (source.Valid())
             row("source.identity",
                 std::format("{} / {} / {} / {} | {}", source.process, source.session, source.scene, source.sceneGeneration, s.revision));
-        if (!endpoints_.empty() && endpoints_[endpointIndex_].preview) {
-            const auto status = endpoints_[endpointIndex_].preview->Status();
-            const auto &audit = status.audit;
-            if (status.source == source && audit.size && audit.size <= audit.records.size()) {
-                const auto &last = audit.records[audit.size - 1];
-                constexpr std::array outcomes{"preview.denied", "preview.queued", "preview.applied", "preview.failed"};
-                const auto preset = static_cast<std::size_t>(last.action);
-                const auto outcome = static_cast<std::size_t>(last.outcome);
-                if (preset < PreviewKeys.size() && outcome < outcomes.size())
-                    row("preview.status", std::format("{}:{} · {} · {}", status.connection.Slot(), status.connection.Generation(),
-                                                      text(PreviewKeys[preset]), text(outcomes[outcome])));
-            }
-        }
+        if (!endpoints_.empty())
+            DrawPreviewAudit(endpoints_[endpointIndex_].preview, source, text, row);
         if (!projection_.metricsFresh) {
             row("metric.session", m.closed ? text("event.closed") : m.enabled ? text("status.stale") : absent);
             return;
@@ -463,14 +609,9 @@ namespace Horo::Editor {
                                           m.activeConnectionsObserved ? std::to_string(m.activeConnections) : absent, text("metric.rtt"),
                                           m.rttAvailable && !m.saturated ? std::format("{} ms", m.rttMilliseconds) : absent,
                                           text("metric.loss"), m.lossAvailable ? std::to_string(m.packetsLost) : absent));
-        const auto &window = s.traffic;
-        if (window.elapsedNanoseconds) {
-            const double seconds = static_cast<double>(window.elapsedNanoseconds) / 1e9;
-            row("metric.window", std::format("{} ns · {} {:.2f} {} · {} {:.2f} {}", window.elapsedNanoseconds, text("metric.send"),
-                                             static_cast<double>(window.sentBytes) / seconds, text("metric.rate"), text("metric.receive"),
-                                             static_cast<double>(window.receivedBytes) / seconds, text("metric.rate")));
-        } else
-            row("metric.window", absent);
+        row("metric.window", DescribeTraffic(s.traffic, context));
+        row("metric.recent",
+            s.recentIntervals ? std::format("{} · {}", s.recentIntervals, DescribeTraffic(s.recentTraffic, context)) : absent);
         row("metric.totals", std::format("{} {} · {} {}", text("metric.send"), m.bytes[0][0], text("metric.receive"), m.bytes[1][0]));
         const auto queue = [&](Network::NetworkMetricQueue kind) {
             const auto i = static_cast<std::size_t>(kind);
@@ -544,8 +685,11 @@ namespace Horo::Editor {
             if (authored && !r.authoredObject)
                 continue;
             const auto *key = authored ? "objects.source" : "objects.entity";
-            if (Ui::TextLink(key, text(key).c_str(), context.theme.fonts.sansCompact, Theme::TextPx::Label()))
+            if (!Ui::TextLink(key, text(key).c_str(), context.theme.fonts.sansCompact, Theme::TextPx::Label()))
+                continue;
+            if (CurrentObject(s, r, query_->Query()))
                 (void)navigation->Reveal(s.source, s.revision, s.objects.session, r.object, authored);
+            return;
         }
     }
 
@@ -678,6 +822,17 @@ namespace Horo::Editor {
         return rowsUsed_ != 0;
     }
 
+    /** @brief Resolve only the selected RPC occurrence and revalidate the source at activation. */
+    void GlobalDockNetworkPane::DrawRpcSource(const EditorGuiContext &context, const Network::NetworkRpcEvent &r) const {
+        auto *navigation = endpoints_.empty() ? nullptr : endpoints_[endpointIndex_].rpcNavigation;
+        const Application::NetworkRpcSelection target{selection_->source, selection_->revision, selection_->ordinal, r};
+        if (navigation && target.Matches(projection_) &&
+            Ui::TextLink("NetworkRpcSource", kTextScope.Text(context.localization, "call.source").c_str(), context.theme.fonts.sansCompact,
+                         Theme::TextPx::Label()) &&
+            target.Matches(query_->Query()))
+            (void)navigation->Reveal(target);
+    }
+
     /** @brief Shows named typed fields from the selected immutable record, never a mutable runtime owner. */
     void GlobalDockNetworkPane::DrawDetails(const float width, const EditorGuiContext &context) {
         if (!selection_)
@@ -714,16 +869,11 @@ namespace Horo::Editor {
             } else if constexpr (std::is_same_v<T, Network::NetworkObjectRecord>) {
                 DrawObjectDetails(width, context, r);
             } else if constexpr (std::is_same_v<T, Network::NetworkRpcEvent>) {
-                auto *navigation = endpoints_.empty() ? nullptr : endpoints_[endpointIndex_].rpcNavigation;
-                const Application::NetworkRpcSelection target{selection_->source, selection_->revision, selection_->ordinal, r};
-                if (navigation && target.Matches(projection_) &&
-                    Ui::TextLink("NetworkRpcSource", text("call.source").c_str(), context.theme.fonts.sansCompact,
-                                 Theme::TextPx::Label()) &&
-                    target.Matches(query_->Query()))
-                    (void)navigation->Reveal(target);
+                DrawRpcSource(context, r);
                 field("field.session", r.peerSessionGeneration);
                 field("field.sender", r.sender.Value());
-                field(r.phase == Network::NetworkRpcPhase::Execute ? "field.execution_tick" : "field.receipt_tick", r.tick);
+                field("field.destination", RpcDestination(r, context));
+                DrawEvidenceRow(width, context, EnumLabel(r.phase, RpcTickLabels, context), std::to_string(r.tick));
                 field("field.direction", EnumLabel(r.direction, RpcDirections, context));
                 field("field.delivery", EnumLabel(r.delivery, Deliveries, context));
                 field("field.result", EnumLabel(r.outcome, RpcOutcomes, context));
@@ -736,52 +886,8 @@ namespace Horo::Editor {
                 field("field.succeeded", r.succeeded);
                 field("field.failed", r.failed);
                 field("field.cancelled", r.cancelled);
-            } else if constexpr (std::is_same_v<T, Network::NetworkPredictionRecord>) {
-                field("field.local_tick", r.localTick);
-                if (r.hasMapping && !r.stale)
-                    field("field.server_tick", r.serverTick);
-                if (r.hasMapping)
-                    field("field.sample_age", r.sampleAgeTicks);
-                field("field.mapping", text(!r.hasMapping ? "unavailable" : r.stale ? "timing.stale" : "timing.measured"));
-            } else if constexpr (std::is_same_v<T, Network::NetworkInterestRecord>) {
-                field("field.considered", r.considered);
-                field("field.relevant", r.relevant);
-                if (r.outcome == Network::NetworkInterestOutcome::Aggregate) {
-                    field("field.deferred", r.deferred);
-                } else {
-                    field("field.session", r.session.Value());
-                    field("field.recipient", r.recipient.Value());
-                    field("field.object", Occurrence(r.object));
-                    field("field.server_tick", r.tick);
-                    field("interest", InterestReason(r.outcome, context));
-                }
-            } else if constexpr (std::is_same_v<T, Network::NetworkPredictionDivergence> ||
-                                 std::is_same_v<T, Network::NetworkScheduleRecord>) {
-                field("field.session", r.session.Value());
-                field("field.object", Occurrence(r.object));
-                if constexpr (std::is_same_v<T, Network::NetworkPredictionDivergence>) {
-                    field("field.category", EnumLabel(r.comparison.category, PredictionCategories, context));
-                    field("field.server_tick", r.comparison.tick);
-                    field("field.ownership", r.ownership.Value());
-                    field("field.schema", std::format("{}:{}.{}:{}", r.schema.Value(), r.schemaVersion.major, r.schemaVersion.minor,
-                                                      r.comparison.field.Value()));
-                    field("field.stream", r.inputStream);
-                    field("field.ack", std::format("{}–{}", r.firstSequence, r.lastSequence));
-                    field("field.correction", r.comparison.correctionMicrounits);
-                    if (r.latestMissingTick)
-                        field("field.missing", r.latestMissingTick);
-                } else {
-                    field("field.recipient", r.recipient.Value());
-                    field("field.server_tick", r.tick);
-                    field("field.bytes", r.bytes);
-                    field("field.age", r.age);
-                    field("field.priority", r.priority);
-                    field("field.relevance", r.relevance);
-                    field("field.decision", BudgetReason(r.reason, context));
-                }
             } else {
-                field("field.sequence", r.sequence);
-                field("field.amount", r.amount);
+                DrawSimulationFields(r, context, text, field);
             }
         }, selection_->record);
         ImGui::Spacing();

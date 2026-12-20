@@ -222,6 +222,85 @@ namespace Horo::Runtime {
         }
     }
 
+    TEST_CASE("Revoked terrain preparation stops before the next attachment and preserves the active publication",
+              "[scene][cell_attachment][assets][rollback]") {
+        Fixture fixture;
+        const auto world = W::CandidateTestSupport::Manifest();
+        const auto cell = W::CandidateTestSupport::Candidate(world);
+        const auto &row = cell.Payloads()[1];
+        const auto definition = SceneDefinitionBuilder{{1}, {1}}.Build().Value();
+        const auto revision = IdentityFrom<W::CellAttachmentRevision>(1);
+        SceneCellAttachmentContext context{definition.Id(), definition.Revision(), cell.Operation(), revision, 1, 1};
+        const auto manifest = [&](W::CellAttachmentRevision version) {
+            W::CellAttachmentReference first{row.provider,
+                                             fixture.dependency.id,
+                                             IdentityFrom<W::CellAttachmentSubresource>(1),
+                                             version,
+                                             row.version,
+                                             W::StreamingCellPayloadRequirement::Optional,
+                                             fixture.digest,
+                                             fixture.pin.Bytes().size()};
+            auto second = first;
+            second.subresource = IdentityFrom<W::CellAttachmentSubresource>(2);
+            const std::array references{first, second};
+            return W::CellAttachmentManifest::Create(cell, version, references, {2, 2 * first.bytes}).Value();
+        };
+        AttachmentLifetime lifetime;
+        unsigned factories{};
+        unsigned validations{};
+        std::function<void()> revoke;
+        const auto prepare = [&](const W::CellAttachmentReference &, Assets::AssetPayloadLease, const RuntimeSceneDefinition &,
+                                 RuntimeSceneView) {
+            ++factories;
+            if (revoke)
+                revoke();
+            return Result<std::unique_ptr<SceneActivationCandidate>>::Success(std::make_unique<FeatureCandidate>(lifetime));
+        };
+        const SceneCellAttachmentProvider provider{row.provider, IdentityFrom<W::StreamingRuntimeServiceId>(1),
+                                                   IdentityFrom<W::StreamingRuntimeServiceRevision>(1), row.version, prepare};
+        auto owner =
+            SceneCellAttachmentParticipant::Create(context, manifest(revision), {provider}, {{fixture.dependency.id, fixture.pin}}).Value();
+        auto active = owner->Prepare(definition, *fixture.service.ActiveScene()).Value();
+        active->Publish();
+        REQUIRE(lifetime.publications == 2);
+        factories = 0;
+        const auto *expected = &W::CellAttachmentErrors::Closed;
+        lifetime.onValidation = [&] {
+            ++validations;
+        };
+        SECTION("cancellation during the factory skips validation") {
+            revoke = [&] {
+                owner->RequestCancellation();
+            };
+        }
+        SECTION("cancellation during successful validation retires the unadopted candidate") {
+            lifetime.onValidation = [&] {
+                ++validations;
+                owner->RequestCancellation();
+            };
+        }
+        SECTION("manifest replacement during failed optional validation aborts the whole attempt") {
+            expected = &W::CellAttachmentErrors::Stale;
+            lifetime.ready = false;
+            lifetime.onValidation = [&] {
+                if (++validations == 1) {
+                    context.manifestRevision = IdentityFrom<W::CellAttachmentRevision>(2);
+                    REQUIRE(owner->Replace(context, manifest(context.manifestRevision), {provider}, {{fixture.dependency.id, fixture.pin}})
+                                .HasValue());
+                }
+            };
+        }
+        W::TestSupport::RequireError(owner->Prepare(definition, *fixture.service.ActiveScene()), *expected);
+        CHECK(factories == 1);
+        CHECK(validations == (revoke ? 0U : 1U));
+        CHECK(lifetime.shutdowns == 1);
+        REQUIRE(owner->ActiveStatus().size() == 2);
+        CHECK(owner->ActiveStatus().front().reference.revision == revision);
+        active->Shutdown();
+        CHECK(lifetime.shutdowns == 3);
+        CHECK(owner->ActiveStatus().empty());
+    }
+
     TEST_CASE("Retired terrain attachments release evicted bytes while replacement status remains current",
               "[scene][cell_attachment][assets][lifetime]") {
         Fixture fixture;
@@ -270,6 +349,10 @@ namespace Horo::Runtime {
             };
             W::TestSupport::RequireError(pending->ValidatePublication(), W::CellAttachmentErrors::Stale);
         }
+        bool shutdown{};
+        SECTION("Explicit participant shutdown releases the final pin without destroying the owner") {
+            shutdown = true;
+        }
         SECTION("Retired wrappers release evicted bytes after replacement") {
             // A separate cache keeps the successor's allocation independent even when content is unchanged.
             auto successorCache = Assets::AssetPayloadCache::Create(1, 1024 * 1024).Value();
@@ -303,6 +386,26 @@ namespace Horo::Runtime {
             return;
         }
 
+        if (shutdown) {
+            const auto retained = fixture.cache->ObserveRetainedPayloadBytes();
+            fixture.cache->Evict(fixture.digest);
+            fixture.pin = {};
+            owner->Shutdown();
+            owner->Shutdown();
+            owner->RequestCancellation();
+            CHECK(owner->ActiveStatus().empty());
+            W::TestSupport::RequireError(owner->Prepare(definition, *fixture.service.ActiveScene()), W::CellAttachmentErrors::Closed);
+            W::TestSupport::RequireError(pending->ValidatePublication(), W::CellAttachmentErrors::Closed);
+            pending->Publish();
+            CHECK(lifetime.publications == 1);
+            REQUIRE(retained.Bytes() > 0);
+            active->Shutdown();
+            CHECK(retained.Bytes() > 0);
+            pending->Shutdown();
+            CHECK(retained.Bytes() == 0);
+            CHECK(lifetime.shutdowns == 2);
+            return;
+        }
         pending->Publish();
         pending->Shutdown();
         CHECK(lifetime.publications == 1);
@@ -333,6 +436,111 @@ namespace Horo::Runtime {
                                                 Owner(fixture.first, fixture.firstRequest, fixture.counts))
                     .HasValue());
         REQUIRE(emptyView.IsCurrent());
+    }
+
+    TEST_CASE("Cancelled child attachments release pins before inspecting cooked asset bytes",
+              "[scene][cell_attachment][assets][instances]") {
+        struct Source final : ScenePublicationCheck {
+            Result<void> ValidatePublication() const override {
+                return Result<void>::Success();
+            }
+        };
+
+        Fixture fixture;
+        const auto &payload = fixture.first;
+        auto request = fixture.firstRequest;
+        SceneInstanceAddress address{request.runtime, {2}, payload.Identity().scene, SceneInstanceMode::Embedded};
+        CancellationSource stop;
+        stop.RequestCancellation();
+        CancellationToken scope;
+        SECTION("embedded operation") {
+            request.cancellation = stop.Token();
+        }
+        SECTION("embedded parent") {
+            request.ownerCancellation = stop.Token();
+        }
+        SECTION("embedded module scope") {
+            scope = stop.Token();
+        }
+        SECTION("streamed operation") {
+            address.mode = SceneInstanceMode::Streamed;
+            request.cancellation = stop.Token();
+        }
+        SECTION("streamed parent") {
+            address.mode = SceneInstanceMode::Streamed;
+            request.ownerCancellation = stop.Token();
+        }
+        const auto queue = [&](const Assets::AssetPayloadLease &pin) {
+            if (address.mode == SceneInstanceMode::Streamed)
+                return QueueStreamedSceneInstance(fixture.service, address, payload, request, {{fixture.dependency, pin}},
+                                                  Owner(payload, request, fixture.counts));
+            const SceneStructuralAdmission admission{request.runtime, request.registry, request.cancellation, request.ownerCancellation,
+                                                     scope};
+            return QueueEmbeddedSceneInstance(fixture.service, address, payload.Definition(), {{fixture.dependency, pin}}, admission,
+                                              request.limits, nullptr, std::make_shared<Source>());
+        };
+        const auto initialBytes = fixture.cache->Snapshot().retainedPayloadBytes;
+        // A malformed envelope exposes any decode attempted before cancellation.
+        const std::array corrupt{std::byte{1}};
+        auto malformed = fixture.cache->Admit(corrupt).Value();
+        for (const auto &pin : {malformed, fixture.pin}) {
+            const auto rejected = queue(pin);
+            REQUIRE(rejected.HasError());
+            if (address.mode == SceneInstanceMode::Streamed)
+                CHECK(rejected.ErrorValue().code.Value() == SceneCellPayloadErrors::Cancelled.code.Value());
+            else
+                CHECK(IsJobCancelled(rejected.ErrorValue()));
+        }
+        fixture.cache->Evict(malformed.Digest());
+        malformed = {};
+        CHECK(fixture.cache->Snapshot().retainedPayloadBytes == initialBytes);
+        CHECK(fixture.service.ActiveScene()->BaselineCount() == 0);
+        request.cancellation = {};
+        request.ownerCancellation = {};
+        scope = {};
+        const auto retry = queue(fixture.pin);
+        REQUIRE(retry.HasValue());
+        Commit(fixture.service);
+        REQUIRE(retry.Value().Receipt()->ResultValue());
+        CHECK(fixture.service.ActiveScene()->BaselineCount() == 1);
+    }
+
+    TEST_CASE("A malformed second embedded resource releases every lease before publication",
+              "[scene][cell_attachment][assets][instances]") {
+        struct Source final : ScenePublicationCheck {
+            mutable unsigned checks{};
+
+            Result<void> ValidatePublication() const override {
+                ++checks;
+                return Result<void>::Success();
+            }
+        };
+
+        Fixture fixture;
+        const std::array dependencies{fixture.dependency, SceneAssetDependency{Asset(2), fixture.dependency.expectedType}};
+        const auto payload = Payload(0, dependencies);
+        const auto &request = fixture.firstRequest;
+        const SceneInstanceAddress address{request.runtime, {2}, payload.Identity().scene, SceneInstanceMode::Embedded};
+        const SceneStructuralAdmission admission{request.runtime, request.registry, {}, {}, {}};
+        const auto source = std::make_shared<Source>();
+        const std::array corrupt{std::byte{1}};
+        auto malformed = fixture.cache->Admit(corrupt).Value();
+        const auto decoded = Assets::DecodeCookedArtifactBytes(malformed.Bytes());
+        REQUIRE(decoded.HasError());
+        const auto rejected = QueueEmbeddedSceneInstance(fixture.service, address, payload.Definition(),
+                                                         {{dependencies[0], fixture.pin}, {dependencies[1], malformed}}, admission,
+                                                         request.limits, nullptr, source);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == decoded.ErrorValue().code.Value());
+        CHECK(source->checks == 0);
+        fixture.cache->Evict(fixture.digest);
+        fixture.cache->Evict(malformed.Digest());
+        fixture.pin = {};
+        malformed = {};
+        CHECK(fixture.cache->Snapshot().retainedPayloadBytes == 0);
+        Commit(fixture.service);
+        CHECK_FALSE(fixture.service.TakeOperationError().has_value());
+        CHECK(fixture.service.ActiveScene()->BaselineCount() == 0);
     }
 
     TEST_CASE("Cells share asset allocations until the final resident is retired", "[scene][cell_attachment][assets]") {

@@ -34,7 +34,7 @@ namespace Horo::Editor {
         const ImVec2 c{position.x + size.x * 0.5F, position.y + size.y * 0.5F};
         const ImVec2 visor[]{{c.x - 9, c.y + 3}, {c.x - 8, c.y - 4}, {c.x - 6, c.y - 5}, {c.x + 6, c.y - 5},
                              {c.x + 8, c.y - 4}, {c.x + 9, c.y + 3}, {c.x + 7, c.y + 5}, {c.x + 3, c.y + 5},
-                             {c.x, c.y + 2}, {c.x - 3, c.y + 5}, {c.x - 7, c.y + 5}};
+                             {c.x, c.y + 2},     {c.x - 3, c.y + 5}, {c.x - 7, c.y + 5}};
         drawList->AddPolyline(visor, 11, color, ImDrawFlags_Closed, 1.5F);
         drawList->AddCircleFilled({c.x - 4, c.y}, 1.6F, color);
         drawList->AddCircleFilled({c.x + 4, c.y}, 1.6F, color);
@@ -218,8 +218,8 @@ namespace Horo::Editor {
     }
 
     /** @copydoc XRSimulatorPanelView::Draw */
-    XRSimulatorPlayAction XRSimulatorPanelView::Draw(const EditorPlayState playState, const EditorGuiContext &context, const bool hasSelection,
-                                                     const EditorPlayViewSource source) {
+    XRSimulatorPlayAction XRSimulatorPanelView::Draw(const EditorPlayState playState, const EditorGuiContext &context,
+                                                     const bool hasSelection, const EditorPlayViewSource source) {
         const auto heading = [&](const char *key) {
             ImGui::PushTextWrapPos(0.0F);
             Ui::SectionTitle(textScope_.Text(context.localization, key).c_str(), context.theme.fonts);
@@ -256,13 +256,14 @@ namespace Horo::Editor {
             }
             if (snapshot.binding == XRSimulatorBinding::Unbound) {
                 hint("select_root");
-                return hasSelection && Button(context, "bind", ActionStyle::Primary) ? XRSimulatorPlayAction::Bind : XRSimulatorPlayAction::None;
+                return hasSelection && Button(context, "bind", ActionStyle::Primary) ? XRSimulatorPlayAction::Bind
+                                                                                     : XRSimulatorPlayAction::None;
             }
             ImGui::TextWrapped("%s", textScope_.Text(context.localization, "inactive").c_str());
             if (Button(context, "start", ActionStyle::Primary))
                 return XRSimulatorPlayAction::Start;
             return snapshot.binding == XRSimulatorBinding::Bound && Button(context, "release") ? XRSimulatorPlayAction::Release
-                                                                                              : XRSimulatorPlayAction::None;
+                                                                                               : XRSimulatorPlayAction::None;
         }
         // Keep feedback above the controls even when the simulator fills several scroll pages.
         if (hasError_)

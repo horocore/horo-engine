@@ -2,6 +2,7 @@
 #include "PrefabTestUtils.h"
 
 #include <algorithm>
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 #include <type_traits>
@@ -218,6 +219,49 @@ namespace Horo::Prefab {
         Reject(CookedPrefab::Create(data, Limits()), PrefabErrors::ObjectCountExceeded);
     }
 
+    TEST_CASE("Full prefab reload preserves slot order and rejects distant duplicate nested addresses", "[prefab][cooked][capacity]") {
+        auto data = Candidate();
+        const std::array scope{LocalObjectId{42}};
+        while (data.entities.size() < PrefabHardLimits::SourceObjectCount) {
+            auto entity = data.entities[1];
+            const auto local = static_cast<std::uint32_t>(PrefabHardLimits::SourceObjectCount - data.entities.size());
+            entity.provenance.sourceObject = PrefabObjectAddress::Create(scope, {local}).Value();
+            data.entities.push_back(std::move(entity));
+        }
+        const auto reloaded = CookedPrefab::Parse(Encoded(data), data.assetId, Limits());
+        REQUIRE(reloaded.HasValue());
+        CHECK(reloaded.Value().Data().entities.back().provenance.sourceObject == data.entities.back().provenance.sourceObject);
+        data.entities.back().provenance.sourceObject = data.entities[2].provenance.sourceObject;
+        Reject(CookedPrefab::Create(data, Limits()), PrefabErrors::CookArtifactInvalid);
+    }
+
+    TEST_CASE("Cooked prefab enforces the exact hierarchy depth during creation and reload", "[prefab][cooked][capacity]") {
+        auto data = Candidate();
+        const auto append = [&](std::uint32_t parent) {
+            CookedPrefabEntity entity;
+            entity.parent = CookedPrefabEntitySlot{parent};
+            entity.provenance = {data.assetId, PrefabObjectAddress::Create({}, {100 + parent}).Value(), Digest()};
+            data.entities.push_back(std::move(entity));
+        };
+        constexpr auto ceiling = PrefabHardLimits::SourceHierarchyDepth;
+        for (std::uint32_t parent = 1; parent < ceiling - 1; ++parent)
+            append(parent);
+        const auto bytes = Encoded(data);
+        const auto exact = CookedPrefab::Parse(bytes, data.assetId, Limits());
+        REQUIRE(exact.HasValue());
+        REQUIRE(exact.Value().Data().entities.size() == ceiling);
+        CHECK(exact.Value().Data().entities.back().parent == CookedPrefabEntitySlot{ceiling - 2});
+
+        append(ceiling - 1);
+        Reject(CookedPrefab::Create(data, Limits()), PrefabErrors::HierarchyDepthExceeded);
+        data.entities.back().parent = CookedPrefabEntitySlot{0};
+        const auto repaired = Encoded(data);
+        CHECK(CookedPrefab::Parse(repaired, data.assetId, Limits()).HasValue());
+        PrefabProjectPolicy lower;
+        lower.maximumHierarchyDepth = ceiling - 1;
+        Reject(CookedPrefab::Parse(repaired, data.assetId, Limits(lower)), PrefabErrors::HierarchyDepthExceeded);
+    }
+
     TEST_CASE("Cooked prefab applies caller-lowered collection and hierarchy ceilings", "[prefab][cooked]") {
         PrefabProjectPolicy policy;
         SECTION("objects") {
@@ -284,6 +328,25 @@ namespace Horo::Prefab {
             data.entities[1].provenance.sourceObject = {};
             Reject(CookedPrefab::Create(data, Limits()), PrefabErrors::CookArtifactInvalid);
         }
+    }
+
+    TEST_CASE("A cooked generation cannot combine two digests of the same source asset", "[prefab][cooked][generation]") {
+        auto data = Candidate();
+        auto &child = data.entities.back().provenance;
+        child.sourceDigest = Digest("other revision");
+        Reject(CookedPrefab::Create(data, Limits()), PrefabErrors::CookArtifactInvalid);
+        child.sourceAsset = Test::Asset(3);
+        auto bytes = Encoded(data);
+        CHECK(CookedPrefab::Parse(bytes, data.assetId, Limits()).HasValue());
+        // Simulate a well-formed package with contradictory provenance on the second object.
+        const auto id = child.sourceAsset.Bytes();
+        auto payload = std::span(bytes).subspan(CookedPrefabHeaderBytes);
+        const auto match = std::ranges::search(payload, std::as_bytes(std::span(id)));
+        REQUIRE(!match.empty());
+        const auto root = data.assetId.Bytes();
+        std::ranges::copy(std::as_bytes(std::span(root)), match.begin());
+        Reseal(bytes);
+        Reject(CookedPrefab::Parse(bytes, data.assetId, Limits()), PrefabErrors::CookArtifactInvalid);
     }
 
     TEST_CASE("Cooked prefab rejects malformed transforms and portable members", "[prefab][cooked]") {

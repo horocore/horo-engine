@@ -3185,6 +3185,23 @@ namespace Horo::Tests::OpenXRApplication {
                 CHECK(std::abs(eye.focalCenterOffset.x) <= 1.0F);
             }
             SECTION("the user withdraws consent while tracking remains active") {}
+            SECTION("consent revoked during the image wait withdraws the frame before binding") {
+                script.swapchain.afterCall = [&preview](const std::string_view operation) {
+                    if (operation == "wait")
+                        preview.RevokeEyeGaze();
+                };
+                script.frames.prediction += 1'000'000;
+                const auto prepared = fixture.play->PrepareRenderFrame(nextFrame++);
+                script.swapchain.afterCall = {};
+                REQUIRE_FALSE(RequireValue(prepared));
+                RequireValue(fixture.play->ProgressRenderTail());
+                CHECK_FALSE(fixture.play->ReadEyeGaze());
+                CHECK(script.frames.layers == 0);
+                CHECK(script.frames.ends == 3);
+                CHECK(script.swapchain.releases == 3);
+                CHECK(modes.back() == XR_FOVEATION_MODE_FIXED_HTC);
+                expectedModes = 4;
+            }
             SECTION("late presentation tracking loss invalidates the custom profile without changing Input") {
                 const auto revision = fixture.play->ReadInspection().trackingRevision;
                 const auto tracked = script.presentation.flags;

@@ -42,6 +42,10 @@ namespace Horo::Network {
     struct RpcGameplayDispatch::Object final {
         NetworkObjectId identity;
         std::shared_ptr<ReplicationRoleState> role;
+        std::uint64_t storageGeneration{};
+
+        /** @brief Read only the live role installed when the route was registered. */
+        [[nodiscard]] Result<ReplicationRoleBinding> Publication() const;
     };
 
     struct RpcGameplayDispatch::Binding final {
@@ -114,6 +118,7 @@ namespace Horo::Network {
         RpcDirection direction;
         DeliveryPolicy delivery;
         std::uint64_t receiptTick;
+        RpcTarget target;
     };
 
     struct RpcGameplayDispatch::ReplayScope final {

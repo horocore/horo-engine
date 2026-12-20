@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace Horo::WorldStreaming {
@@ -44,6 +45,14 @@ namespace Horo::WorldStreaming {
         std::optional<StreamingRuntimeServiceId> provider; /**< Empty for a cell lease, set for a feature-provider lease. */
         [[nodiscard]] bool IsValid() const noexcept;
         [[nodiscard]] auto operator<=>(const SharedAssetConsumer &) const noexcept = default;
+    };
+
+    /** @brief Detached evidence of one asset holding a cell attempt open. Grants no release authority. */
+    struct SharedAssetRetention final {
+        SharedAssetKey key;
+        SharedAssetChargeId charge;
+        std::optional<StreamingRuntimeServiceId> provider; /**< Empty for a direct cell claim. */
+        [[nodiscard]] bool operator==(const SharedAssetRetention &) const noexcept = default;
     };
 
     /** @brief Exact token whose release ends one consumer's retention, not the cache owner's allocation. */
@@ -150,6 +159,7 @@ namespace Horo::WorldStreaming {
         /**
          * @brief Fences one cancelled cell attempt against further leases without releasing accepted consumers.
          * @param fence Exact mounted attempt; its outstanding leases remain releasable after cancellation.
+         * @details Each disjoint run of cancelled generations for one cell occupies one slot, bounded by the lease limit.
          * @return Success (also for an idempotent repeat) or typed invalid/stale/capacity failure.
          */
         [[nodiscard]] Result<void> CancelAttempt(const StreamingFence &fence);
@@ -169,6 +179,17 @@ namespace Horo::WorldStreaming {
         /** @brief Returns consumer leases not yet released. @return Retained lease count. */
         [[nodiscard]] std::size_t LeaseCount() const noexcept;
 
+        /**
+         * @brief Copy all asset claims for one exact cell attempt in lease acquisition order.
+         * @param owner Expected mounted ledger lifetime.
+         * @param attempt Cell generation to inspect, including cancelled attempts still draining.
+         * @param output Caller storage. On failure no rows change.
+         * @return Number of copied rows, zero for no retained claims, or a typed rejection.
+         * @details Call on the streaming authority. Scans at most twice the lease bound without retaining cache bytes.
+         */
+        [[nodiscard]] Result<std::size_t> InspectCellRetention(const StreamingRuntimeOwnerToken &owner, const StreamingFence &attempt,
+                                                               std::span<SharedAssetRetention> output) const;
+
         /** @brief Inspects one canonical charge without creating a lease or changing ownership.
          * @param key Exact asset/content identity. @return Current charge, empty for absence, or typed invalid error. */
         [[nodiscard]] Result<std::optional<SharedAssetCharge>> Inspect(const SharedAssetKey &key) const;
@@ -180,6 +201,20 @@ namespace Horo::WorldStreaming {
             StreamingBudgetAmounts cost;
             bool retiring{};
         };
+
+        /** @brief Inclusive interval within this ledger's single partition and epoch. Gaps remain admissible. */
+        struct CancelledRange final {
+            StreamingCellId cell;
+            StreamingGeneration first;
+            StreamingGeneration last;
+
+            [[nodiscard]] bool Contains(const StreamingFence &fence) const noexcept {
+                return cell == fence.cell && first <= fence.generation && fence.generation <= last;
+            }
+        };
+
+        /** @brief Merges one validated attempt with adjacent ranges without filling uncancelled gaps. */
+        [[nodiscard]] Result<void> RecordCancellation(const StreamingFence &fence);
 
         struct ChargeCandidate final {
             SharedAssetChargeId id;
@@ -196,6 +231,6 @@ namespace Horo::WorldStreaming {
         std::uint64_t nextChargeValue_{1};
         std::vector<Entry> entries_;
         std::vector<SharedAssetLease> leases_;
-        std::vector<StreamingFence> cancelledAttempts_;
+        std::vector<CancelledRange> cancelledAttempts_;
     };
 }  // namespace Horo::WorldStreaming

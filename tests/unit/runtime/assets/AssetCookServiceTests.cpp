@@ -1,3 +1,4 @@
+#include "Horo/Assets/AssetErrorDomain.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/OperationStore.h"
 #include "NativeCacheFiles.h"
@@ -160,6 +161,7 @@ TEST_CASE("AssetCookService reports source admission failures with navigable dia
     const auto result = service.Cook(request, cancellation);
     REQUIRE(result.HasError());
     REQUIRE(result.ErrorValue().code.Value() == "asset.cook.cooker_missing");
+    CHECK(result.ErrorValue().domain.Value() == AssetErrorDomain().id.Value());
     const auto snapshot = output.SnapshotIfChanged(0);
     REQUIRE(snapshot.has_value());
     REQUIRE(snapshot->records.size() == 3);
@@ -320,4 +322,87 @@ TEST_CASE("Cooker exceptions retain source navigation without publishing private
         }
     }
     CHECK(found);
+}
+
+TEST_CASE("Cached payload validator exceptions preserve the current generation and report the owning asset",
+          "[native][assets][exception][cache]") {
+    struct Validator final : ICookerStrategy {
+        enum class Fault {
+            None,
+            Standard,
+            Foreign
+        };
+        Fault fault{Fault::None};
+
+        Result<CookOutputSink> Cook(const CookSourceView &, const CancellationToken &) const override {
+            return Result<CookOutputSink>::Success(CookOutputSink{.payload = {1}});
+        }
+
+        Result<void> ValidateCookedPayload(const CookSourceView &, std::span<const std::uint8_t>) const override {
+            if (fault == Fault::Foreign)
+                throw 42;
+            if (fault == Fault::Standard)
+                throw std::runtime_error{"private-validator-detail"};
+            return Result<void>::Success();
+        }
+    };
+
+    TestProject project;
+    TempDir cache;
+    TempDir cooked;
+    JobSystem jobs;
+    AssetRegistry registry;
+    REQUIRE(registry.Publish({TestMeshRecord()}).status == AssetRegistryBuildStatus::Complete);
+    const auto target = Target("headless-null");
+    const auto validator = std::make_shared<Validator>();
+    CookerCatalog catalog;
+    REQUIRE(catalog.Register({"test.validator", Type("core.mesh"), {target}, validator}).HasValue());
+    AssetCookService service{jobs, catalog.Publish().Value()};
+    AssetCookRequest request{.sourceRoot = project.dir.path,
+                             .cacheFiles = Horo::TestSupport::NativeCacheFiles(cache.path),
+                             .cookedRoot = cooked.path,
+                             .registry = registry.Snapshot(),
+                             .target = target};
+    CookPublicationTestSupport::ConfigureNativeCookPublication(request);
+    const auto first = service.Cook(request, {});
+    REQUIRE(first.HasValue());
+    REQUIRE(first.Value().cookedAssets == 1);
+
+    OperationStore operations{4, 4};
+    BuildOutputStore output{16};
+    request.operationStore = &operations;
+    request.buildOutputStore = &output;
+    SECTION("foreign exception") {
+        validator->fault = Validator::Fault::Foreign;
+    }
+    SECTION("standard exception") {
+        validator->fault = Validator::Fault::Standard;
+    }
+    const auto rejected = service.Cook(request, {});
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == "asset.cook.cooker_failed");
+    CHECK(rejected.ErrorValue().message.find("private-validator-detail") == std::string::npos);
+    const auto snapshot = operations.SnapshotIfChanged(0);
+    REQUIRE(snapshot);
+    REQUIRE(snapshot->operations.size() == 1);
+    CHECK(snapshot->operations.front().state == OperationState::Failed);
+    const auto records = output.SnapshotIfChanged(0);
+    REQUIRE(records);
+    bool located{};
+    for (const auto &record : records->records) {
+        CHECK(record.message.find("private-validator-detail") == std::string::npos);
+        if (record.stage == "cache_check" && record.code.Value() == "asset.cook.cooker_failed" && record.source) {
+            located = true;
+            CHECK(record.source->absolutePath == project.sourceFile.string());
+            CHECK(record.result == BuildOutputResult::Failed);
+        }
+    }
+    CHECK(located);
+    const auto current = ResolveCurrentCookGeneration(NativeDurableFileSystem{}, cooked.path);
+    REQUIRE(current.HasValue());
+    CHECK(current.Value().manifestDigest == first.Value().generation.manifestDigest);
+    validator->fault = Validator::Fault::None;
+    const auto retry = service.Cook(request, {});
+    REQUIRE(retry.HasValue());
+    CHECK(retry.Value().cacheHits == 1);
 }

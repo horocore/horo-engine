@@ -67,12 +67,14 @@ namespace Horo::Audio {
             return {};
         if (request.id.timeline != timeline_ || request.id.sequence < sequence_)
             return {Status::Stale};
+        // A retry or competing request still observes the clock for the pending handoff.
+        const auto clockStatus = ObserveClock(timeline_, clock, lastFrame_);
         if (request.id.sequence == sequence_)
             return {Status::Duplicate};
         if (state_ == Status::Scheduled)
             return {Status::Busy};
-        if (const auto status = ObserveClock(timeline_, clock, lastFrame_); status != Status::Scheduled)
-            return {status};
+        if (clockStatus != Status::Scheduled)
+            return {clockStatus};
         const auto result = Resolve(clock.sampleFrame, request, boundaries);
         if (result.status != Status::Scheduled && result.status != Status::DeferredLate && result.status != Status::DeferredPrefetch)
             return result;

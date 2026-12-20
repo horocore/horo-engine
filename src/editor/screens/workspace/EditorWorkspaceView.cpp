@@ -3,7 +3,6 @@
 #include "EditorWorkspaceActiveDocument.h"
 #include "EditorWorkspaceViewCommandData.h"
 #include "EditorWorkspaceViewModel.h"
-#include "SidebarPanel.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/EditorUiLayout.h"
@@ -12,6 +11,7 @@
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "Horo/Editor/WorkspaceLayout.h"
+#include "SidebarPanel.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
@@ -24,6 +24,7 @@
 #include <cstring>
 #include <format>
 #include <imgui_internal.h>
+#include <utility>
 
 namespace Horo::Editor {
     constexpr float kMenuBarH = 28.0F;
@@ -586,23 +587,28 @@ namespace Horo::Editor {
                 return false;
             float needed = titleWidth + Ui::ScaledLayoutValue(3 * kCaptionButtonWidth + 96);
             for (const auto &menu : GetEditorMenuModel().menus)
-                needed += ImGui::CalcTextSize(context.localization.Get("editor", menu.labelKey).c_str()).x +
-                          2 * ImGui::GetStyle().ItemSpacing.x;
+                needed +=
+                    ImGui::CalcTextSize(context.localization.Get("editor", menu.labelKey).c_str()).x + 2 * ImGui::GetStyle().ItemSpacing.x;
             return width >= needed;
         }
 
         /** @brief Draws the workspace caption controls and publishes just the unused strip as draggable. */
-        void DrawCaptionControls(EditorWindowCaption &bar, float width, float height) {
+        void DrawCaptionControls(EditorWindowCaption &bar, float width, float height, const ILocalizationService &localization) {
             const float button = Ui::ScaledLayoutValue(kCaptionButtonWidth);
             bar.height = height;
             bar.dragStart = ImGui::GetCursorScreenPos().x;
             bar.dragEnd = width - 3 * button;
             auto *draw = ImGui::GetWindowDrawList();
             float x = bar.dragEnd;
-            for (auto action : {EditorWindowAction::Minimize, EditorWindowAction::ToggleMaximize, EditorWindowAction::Close}) {
+            const std::pair<EditorWindowAction, const char *> actions[] = {
+                {EditorWindowAction::Minimize, "workspace.window.minimize"},
+                {EditorWindowAction::ToggleMaximize, bar.maximized ? "workspace.window.restore" : "workspace.window.maximize"},
+                {EditorWindowAction::Close, "workspace.window.close"},
+            };
+            for (const auto &[action, key] : actions) {
                 ImGui::SetCursorScreenPos({x, 0});
                 ImGui::PushID(static_cast<int>(action));
-                if (ImGui::InvisibleButton("##CaptionAction", {button, height}, ImGuiButtonFlags_EnableNav))
+                if (Ui::CustomButton("##CaptionAction", {button, height}, localization.Get("editor", key).c_str()))
                     bar.action = action;
                 if (ImGui::IsItemHovered() || ImGui::IsItemFocused())
                     draw->AddRectFilled({x, 0}, {x + button, height},
@@ -690,7 +696,7 @@ namespace Horo::Editor {
             }
             DrawFallbackMenus(viewModel, outCommand, m_context);
             if (integrated)
-                DrawCaptionControls(*m_context.caption, display.x, height);
+                DrawCaptionControls(*m_context.caption, display.x, height, m_context.localization);
             ImGui::EndMenuBar();
         }
 
@@ -1068,8 +1074,8 @@ namespace Horo::Editor {
             const Ui::ScopedContentRegion body{SidebarPanel::Body(id.c_str(), ImGui::GetContentRegionAvail())};
             const auto available = ImGui::GetContentRegionAvail();
             GuiLive::InvokeVirtual<&IWorkspacePanel::DrawPanel>(m_context.theme.liveReload, *panel, ImGui::GetCursorScreenPos(),
-                                                                ImVec2{std::max(1.0F, available.x), std::max(1.0F, available.y)},
-                                                                viewModel, outCommand, m_context);
+                                                                ImVec2{std::max(1.0F, available.x), std::max(1.0F, available.y)}, viewModel,
+                                                                outCommand, m_context);
             return;
         }
         GuiLive::InvokeVirtual<&IWorkspacePanel::DrawPanel>(m_context.theme.liveReload, *panel, ImGui::GetWindowPos(),

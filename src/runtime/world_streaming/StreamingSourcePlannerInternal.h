@@ -54,6 +54,7 @@ namespace Horo::WorldStreaming {
         struct Lookup final {
             std::uint64_t cycle{};
             std::uint32_t row{};
+            std::uint64_t latestResidencyGeneration{}; /**< Survives replanning until the partition is replaced. */
         };
 
         std::vector<Lookup> lookup;
@@ -65,7 +66,6 @@ namespace Horo::WorldStreaming {
         std::uint64_t revision{1};
         std::uint64_t lastServiceTime{};
         std::uint64_t latestResidencyRevision{};
-        std::uint64_t lastTravelPollTime{};
         bool closed{};
 
         StreamingSourcePlannerState(StreamingSourcePlannerConfig configValue, WorldPartitionRegistrySnapshot partitionValue)

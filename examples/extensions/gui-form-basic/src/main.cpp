@@ -100,6 +100,22 @@ namespace {
             return Result<EditorUiForm>::Failure(result.ErrorValue());
         return std::move(builder).Build();
     }
+
+    /** @brief Checks the host-visible action identity and focus semantics without a native editor. */
+    bool HasAccessibleApply(const EditorUiRenderSnapshot &snapshot) {
+        if (snapshot.nodes.size() != snapshot.accessibility.size())
+            return false;
+        for (std::size_t index = 0; index < snapshot.nodes.size(); ++index) {
+            const auto &node = snapshot.nodes[index];
+            if (node.id.value != "apply")
+                continue;
+            const auto &semantic = snapshot.accessibility[index];
+            return node.focusable && node.enabled && semantic.id == node.id && semantic.parent == node.parent && semantic.focusable &&
+                   semantic.focusOrder == node.focusOrder && semantic.role == EditorUiAccessibleRole::Action &&
+                   semantic.name.kind == EditorUiTextKind::LocalizationKey && semantic.name.value == "examples.gui_form_basic.apply";
+        }
+        return false;
+    }
 }  // namespace
 
 int main() {
@@ -109,5 +125,15 @@ int main() {
 
     Horo::Extensions::EditorUiThemeFrame theme;
     const auto snapshot = Horo::Extensions::BuildEditorUiRenderSnapshot(form.Value(), theme, 640.0F);
-    return snapshot.HasValue() && snapshot.Value().nodes.size() == form.Value().nodes.size() ? 0 : 1;
+    if (snapshot.HasError() || snapshot.Value().nodes.size() != form.Value().nodes.size() || !HasAccessibleApply(snapshot.Value()))
+        return 2;
+
+    // Reproject the same owned form after a host theme change. The previous frame remains usable.
+    ++theme.revision;
+    theme.uiScale = 1.5F;
+    const auto scaled = Horo::Extensions::BuildEditorUiRenderSnapshot(form.Value(), theme, 640.0F);
+    if (scaled.HasError() || !HasAccessibleApply(scaled.Value()) || scaled.Value().themeRevision != theme.revision ||
+        scaled.Value().availableWidth != 960.0F)
+        return 3;
+    return snapshot.Value().availableWidth == 640.0F && snapshot.Value().themeRevision + 1 == theme.revision ? 0 : 4;
 }

@@ -174,7 +174,7 @@ namespace Horo::Application {
         class PreparationDiagnostics;
 
         /** @brief Runs one operation with optional validated release semantics included in its immutable cache identity. */
-        [[nodiscard]] Result<Assets::AssetCookReport> CookImpl(const PrefabSceneCookRequest &request, const CancellationToken &cancellation,
+        [[nodiscard]] Result<Assets::AssetCookReport> CookImpl(const PrefabSceneCookRequest &request, CancellationToken cancellation,
                                                                const Release::ReleaseExecutionPlan *releasePlan);
         /** @brief Captures and cooks while retaining exclusive project mutation ownership through joined publication.
          * @param request Complete host inputs.

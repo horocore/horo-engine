@@ -3,6 +3,7 @@
 #include "Horo/Terrain/TerrainErrors.h"
 
 #include <algorithm>
+#include <atomic>
 #include <limits>
 #include <new>
 #include <ranges>
@@ -12,6 +13,21 @@
 
 namespace Horo::Terrain {
     namespace {
+        /**
+         * @brief Issues process-local identities across independent owner lanes and replacement owners.
+         * @details Only uniqueness is shared. Relaxed ordering publishes no job state. Shutdown never resets the
+         * counter, and failed dispatches leave gaps so that an old ID can never name another load.
+         */
+        [[nodiscard]] Result<TerrainAsyncWorkId> IssueWorkId() {
+            static std::atomic<std::uint64_t> next{1};
+            auto candidate = next.load(std::memory_order_relaxed);
+            while (candidate != std::numeric_limits<std::uint64_t>::max()) {
+                if (next.compare_exchange_weak(candidate, candidate + 1, std::memory_order_relaxed))
+                    return TerrainAsyncWorkId::Create(candidate);
+            }
+            return Result<TerrainAsyncWorkId>::Failure(MakeError(TerrainErrors::GenerationExhausted));
+        }
+
         [[nodiscard]] bool IsWorkerTerminal(const JobHandle &job) {
             const auto snapshot = job.Snapshot();
             return snapshot.has_value() && snapshot->terminalResult.has_value();
@@ -48,7 +64,6 @@ namespace Horo::Terrain {
         TerrainFoliageCapabilitySet available;
         TerrainAsyncJobLimits limits;
         std::vector<std::unique_ptr<Record>> records;
-        std::uint64_t nextId{1};
         bool accepting{true};
         bool publishing{false};
 
@@ -99,7 +114,6 @@ namespace Horo::Terrain {
             record->job = std::move(submitted).Value();
             record->snapshot.jobId = record->job.Id();
             records.push_back(std::move(record));
-            ++nextId;
             return Result<TerrainAsyncWorkId>::Success(id);
         }
 
@@ -174,10 +188,7 @@ namespace Horo::Terrain {
             return Result<TerrainAsyncWorkId>::Failure(JobCancelled().ErrorValue());
         if (impl_->records.size() >= impl_->limits.maximumTracked)
             return Result<TerrainAsyncWorkId>::Failure(MakeError(TerrainErrors::CapacityExceeded));
-        if (impl_->nextId == std::numeric_limits<std::uint64_t>::max())
-            return Result<TerrainAsyncWorkId>::Failure(MakeError(TerrainErrors::GenerationExhausted));
-
-        const auto id = TerrainAsyncWorkId::Create(impl_->nextId);
+        const auto id = IssueWorkId();
         if (id.HasError())
             return Result<TerrainAsyncWorkId>::Failure(id.ErrorValue());
         try {

@@ -94,9 +94,9 @@ listen and dedicated worlds; dedicated selects no presentation or local-player
 factory. This built-in minimal Scene is not a general authored-project loader.
 The reference executable has no installed credential/trust authorities: native
 `Accepted` and `Connected` events are bounded by its transport poll and explicitly
-closed, never admitted as gameplay sessions. A policy-backed transport-to-session
-path and player roster belong to NET-007.3; typed project/map server launch
-configuration belongs to NET-007.4. Neither is implied by this reference path.
+closed, never admitted as gameplay sessions. Hosts that provide trust authorities
+can use the [player roster](network-player-roster.md) after peer activation
+(NET-007.3). Typed project/map launch belongs to NET-007.4.
 
 Client session exposure requires `PeerSessionLifecycle::AdmitGameplay` for the
 exact connection and generation; pre-Active transport connectivity is invisible
@@ -107,6 +107,11 @@ swaps fresh Scene and authority identities at `CommitDeferredLifecycleChanges`;
 failure retains the old pair. Shutdown revokes role views first and releases
 participants in reverse construction order. Host-provided factories remain
 responsible for their concrete worker, lease, and native-resource teardown.
+
+Travel copies the validated world set before invoking service factories. A
+callback cannot start another replacement during preparation. Shutdown during
+construction, preparation or activation unwinds detached services in reverse
+order without publishing them.
 
 The private application `ClientSessionOwner` retains the exact shared
 `PeerSessionLifecycle` supplied by the host trust authority. Its explicitly
@@ -1247,6 +1252,47 @@ The new observer parameters on existing network factories default to null;
 existing callers keep their behavior and need no migration. Hosts opting in
 must enforce the documented owner and shutdown order.
 
+### Optional network work tracing
+
+Enable `NetworkIoServiceLimits::traceEnabled` at service construction and
+use `PollBackendAtTick` with the positive network tick. The default remains
+off. Rebuild consumers of the limits and completion consumer interface
+together. Existing consumers keep their ordinary callback through the
+default `ConsumeTraced` implementation. A zero tick or a cancelled job uses
+ordinary delivery. Tracing cannot make a rejected completion admissible.
+
+The producer assigns a process-local correlation at successful FIFO admission
+and stores a context beside the completion. Owner dispatch records the
+elapsed queue time as its offset and the callback cost as its duration.
+The connection generation and tick always refer to the original admission.
+Copy the context into jobs to time later session, capture, encode, schedule,
+decode, apply, replay and Gameplay work. These additional scopes are explicit
+host instrumentation. Independent pipelines can use a session-owned
+`NetworkTrace` and start a root with `Begin`.
+
+```cpp
+NetworkTraceScope decode{context, NetworkTraceStage::Decode};
+auto result = DecodeRecord();
+if (result.HasValue())
+    QueueApply(result.Value(), decode.Context());
+(void)decode.Finish(result.HasValue() ? Telemetry::SpanStatus::Succeeded
+                                      : Telemetry::SpanStatus::Failed);
+```
+
+Nested work uses Foundation operation IDs and the parent's numeric ID.
+Children may finish first. No ambient logging fields, packet bytes, names,
+addresses or application objects are recorded. The local connection handle
+is for in-process correlation. Keep these records out of diagnostic exports.
+The root token propagates cancellation. Unfinished scopes cancel on destruction.
+Closing the owner fences later publication. Job contexts hold only weak
+trace ownership and cannot keep the service alive.
+
+Drain into caller storage with `DrainTrace` or `NetworkTrace::Drain`.
+The fixed FIFO retains up to 256 terminal stages. Producers drop new evidence
+on contention or overflow. A drain reports saturating drops since the last
+drain and preserves unread rows. Drain once after shutdown for final evidence.
+Disabled services allocate no side queue and never sample a profiling clock.
+
 ### Full updates after confirmed initial state
 
 Hosts using world binding may opt in to `NetworkStateUpdatePolicy` and supply
@@ -1348,6 +1394,14 @@ submissions, and pass selected short-lived baseline copies into the codec. Copie
 maintenance or lifecycle retirement. No Scene/Gameplay mutation, transport I/O,
 automatic registration or public dependency direction changes are introduced.
 
+### Replication authoring evidence
+
+The behavior inspector reads a detached project registry projection. For both
+native and scripted behaviors the exact owner and version select the schema.
+Retired field IDs appear separately from active field values and stay reserved
+for compatibility. They have no edit action. A module identifier alone cannot
+associate an RPC with an individual behavior.
+
 ### Network debugger projection and capture
 
 `NetworkDebugger` is an opt-in `NetworkApi` diagnostics owner. Host composition
@@ -1377,11 +1431,18 @@ default catalog or product launch path opts in.
 
 Use `net.debug_status` to obtain the exact process, session, scene, generation
 and revision. The command accepts those five positive Int64 arguments in that
-order, followed by `clear`, `congested`, `blackout` or `lag_spike`. For example,
+order, followed by `clear`, `congested`, `blackout`, `lag_spike` or `pause_traffic`. For example,
 `net.preview_link 7 3 12 4 91 congested` requests congestion for that publication
 alone. Only Editor and Development registries with developer permission and
 audit admission accept it. Successful submission means queued. The owner
 revalidates the grant and the publication before applying the preset.
+
+The **Pause delivery for 3 ticks** button and `pause_traffic` command stall
+delivery on the authorized preview link for three network ticks. Existing
+queue and impairment limits still apply to sends. At tick T+3 delivery resumes.
+The owner requires a running link, no pending schedule or checkpoints,
+two journal slots and enough time to resume before the end of the run.
+Replay uses the same stall and resume records.
 
 The **Trigger lag spike** button and `lag_spike` command add four latency
 ticks for sends during three consecutive network ticks. The owner journals
@@ -1398,8 +1459,10 @@ one isolated simulated Preview link, maps its scope to the debugger's process
 and session, and constructs the control for that activation. Consume at most one
 request before the next network tick with `ApplyPending`. A successful call
 already advances the scenario. Otherwise handle the error without advancing a
-replacement link. Publish fresh evidence before submitting again. The owner
-retains only the last 16 audit outcomes. Revoke before unbinding or replacing
+replacement link. A scenario revision changed by an independent owner edit
+retires the control on its next drain. Create a new control for that revision.
+A mistimed command can retry on the existing control after a fresh publication.
+The owner retains only the last 16 audit outcomes. Revoke before unbinding or replacing
 any dependency. No replay seed, transport capacity, endpoint or credentials are
 accepted through the commands.
 
@@ -1409,26 +1472,45 @@ For object inspection, call `InspectReplicationObjects` before each debugger
 publication with one live world lease and the selected recipient's sorted,
 authorized routing evidence. Keep the optional capture and selected baseline
 alive through the call only. The projector checks the exact mapping and role
-publication. A page copies up to 32 occurrences and eight field IDs per matching
-schema. It reports both totals, retaining neither values nor mapping or capture
+publication. Client bindings must name the selected local peer. Captured states
+and acknowledged baselines must pin the same live world record, even when
+another world uses identical numeric identities. A page copies up to 32
+occurrences and eight field IDs per matching schema. It reports both totals, retaining neither values nor mapping or capture
 pins. An absent or different schema version leaves the mapping visible as unknown.
 A publication without inspection clears the page. A changed world or recipient
 resets paging. The panel searches the displayed page. Row selection follows the
 exact epoch, slot and generation and is cleared on recipient or source changes.
-Optional navigation is an editor host capability. Re-resolve the exact selected
-object against the stamped revision before revealing an entity or authored source.
+Optional navigation is an editor host capability. On activation the pane
+queries the source again and checks the publication, recipient, mapping page
+and selected occurrence against the rendered evidence. The host must still
+re-resolve the object before revealing an entity or authored source.
 
-An independent 64-event RPC log records registered peer receipts, gameplay
+An independent 64-event RPC log records local submissions, registered peer receipts, gameplay
 execution and retirement. Global size, session and thread guards still run before
 instrumentation. The registered peer supplies sender identity and direction.
 A complete envelope supplies the RPC ID, object occurrence and invocation
 sequence. Rejected undecodable envelopes carry no such identity. Receipt ticks
 and execution ticks are distinct. Revocation and shutdown preserve the original
 receipt tick, since those operations have no simulation timestamp. Duplicate
-classification comes exclusively from the reliable replay check. The panel
+classification comes exclusively from the reliable replay check. An expired
+handler reports a missing target at receipt or execution, preserving the
+original dispatch error and terminal counters. The panel
 filters the redacted metadata and localized outcomes, including the exact
 connection generation. It retains neither parameter values nor error messages.
-Receipt does not establish a successful send on the remote peer. Existing
+For outbound evidence the host calls `NetworkMetricTransport::SendRpc` at
+NetworkFlush with an authorized encoded envelope and identity copied from the
+same invocation. It forwards the envelope once. The result distinguishes local
+acceptance, capacity limits and transport failure. A successful submission may
+still be lost. Missing diagnostic evidence never changes delivery. Generic
+`Send` remains opaque and cannot create an RPC event.
+
+Receipt does not establish a successful send on the remote peer. After the
+live route check, evidence includes the descriptor target and, for client
+destinations, the registered local recipient. Rejected wire recipient IDs
+are excluded. Execution and retirement preserve the validated route even
+after a handler disappears. Losing the active world retires all pending
+commands once at their original receipt ticks. Both the history and source
+navigation reject incoherent lifecycle events. Existing
 aggregate terminal counters remain independent of this log. Rebuild consumers
 of the snapshot and dispatcher together.
 
@@ -1442,11 +1524,17 @@ Only session events report gameplay admission. Only a packet observation
 reports a byte count, including a measured zero.
 
 Transport rates use byte differences between two distinct unsaturated metric
-publications and their monotonic observation interval. Duplicate samples and
-capture actions cannot refresh metrics. Older revisions are rejected before
-processing queued actions. RTT is a window mean and loss a cumulative observed
-packet count. Queue and connection gauges distinguish observed zero from absent
-data. Rebuild consumers of the extended in-memory snapshots together. Existing
+publications and their monotonic observation interval. A second rate sums
+bytes and elapsed time over the most recent eight consecutive usable intervals.
+The view shows the actual window length during warmup. Saturation, counter
+rollback, a zero interval or a closed or disabled source clears the window.
+Duplicate samples and capture actions cannot refresh metrics. Older revisions
+are rejected before processing queued actions. RTT is a window mean and loss
+a cumulative observed packet count. At each successful product poll the bound
+debugger requests at most one RTT sample for the active admitted local client.
+An absent ping or provider failure leaves RTT unavailable. A measured zero is
+valid. The original host cannot publish to or detach a replacement source.
+Queue and connection gauges distinguish observed zero from absent data. Rebuild consumers of the extended in-memory snapshots together. Existing
 single-source hosts keep `Attach`; no protocol or telemetry export format changes.
 
 Hosts may pass a borrowed `NetworkObjectProbe` to `ApplyInterestPolicy` and `Schedule` on the producer
@@ -1456,7 +1544,10 @@ reported, and eligibility age saturates at the starvation deadline. No observer
 can consume tokens or request a new simulation sample. Rebuild consumers of the
 snapshot and scheduler together. Existing callers omit the optional probe.
 The Network pane reads only published records. Timing, budget and divergence
-remain unavailable without evidence. Clock continuity across pause or suspend
+remain unavailable without evidence. Timing samples identify the transport
+connection, admitted peer session generation and clock epoch together.
+Historical selections preserve these identities across reconnection. Older
+unattributed records leave all three fields unavailable. Clock continuity across pause or suspend
 does not count as a measured mapping. The first new sample in that clock epoch
 restores timing evidence. Until then the details show the committed local tick.
 A stale mapping still reports its sample age and hides the obsolete server
@@ -1465,7 +1556,11 @@ estimate. A measured age of zero remains a valid observation.
 Divergence shows the localized state category, accepted input range, schema,
 field, ownership revision and absolute correction in millionths without retaining
 input values or exposing state hashes. A search can match the epoch, slot and
-generation together. A peer identifier is independent of the transport handle.
+generation together. The accepted autonomous grant supplies the recipient
+peer for filtering and inspection. Missing attribution stays unavailable.
+Conflicting known peer identities for one input stream are rejected against
+the retained history and the pinned first mismatch. Rebuild consumers of
+`NetworkPredictionDivergence` and debugger snapshots together.
 
 `NetworkDebuggerService` in the dedicated `NetworkDebuggerApplication` target
 exposes narrow immutable query and typed capture-command capabilities. Only owner
@@ -1689,7 +1784,9 @@ refresh during admission must cancel the old run before publishing readiness.
 Any exit requests group cancellation. Owner stop, startup timeout, refusal,
 changed preflight evidence and destruction drain all dispatched process trees
 before releasing the listener. Empty temporary directories are pruned. Written
-content, diagnostics and the used run identity remain. If the runner throws
+content, diagnostics and the used run identity remain. A terminal process result
+or an explicit ProcessLaunchFailed confirms retirement. If the runner throws
+or reports an I/O failure
 without confirming termination, the listener marker stays quarantined.
 Recovery requires all owners stopped and independent confirmation of descendant
 exit as documented in `PlayPreviewWorkspace.h`.
@@ -1756,7 +1853,9 @@ transport requirements and compares the full wire digests through their componen
 identities. Each declared RPC needs an exact delivery mode common to the
 packaged and installed providers on both peers. Unreliable RPCs accept either
 sequenced or unordered delivery only when the same mode is available end to
-end. Diagnostics carry stable schema/field or RPC/parameter IDs. No rebuild,
+end. Diagnostics carry stable schema/field or RPC/parameter IDs. When active
+members agree, the first differing retired identity identifies the incompatible
+field or RPC parameter. No rebuild,
 backend activation or execution of gameplay adapters is needed. The adapter is
 opt-in. Existing standalone release profiles do not acquire a network dependency.
 
@@ -1770,6 +1869,30 @@ fails with `NetworkTargetManifestInvalid` and incompatible declarations fail
 with `HandshakeIncompatible`. Use the pure comparison for component details.
 The existing release host owns signing requirements, progress, cancellation
 and publication. This check starts no processes and opens no network links.
+
+### Offline release-pair operation (NET-009.11)
+
+After the release host independently verifies both staged products, pass their
+immutable declarations, manifests and receipts to `CheckNetworkReleasePair`.
+Either input order produces the same client and server identities. The caller
+must keep both inputs and directories unchanged through the operation.
+
+The optional synchronous observer receives role resolution, schema
+comparison and tree verification phases. Before each tree read it receives
+`CheckingTree` with the client side first, then the server. Cancelling from
+that callback skips the read. Cancellation during a read takes effect as
+soon as that tree check returns. A rejected tree sets `failedTree` to its
+side. Cancellation clears the side. Invalid or cancelled results carry
+no receipt identities. Incompatible pairs report the stable declaration and
+member IDs with both verified manifest digests. Only `Compatible` passes the
+network check. The release host still owns signing policy, launch smoke tests,
+the executable-mode check for dedicated servers and final promotion.
+
+The operation reads no command line, emits no paths and starts no processes.
+It is an application API for hosts with existing release receipts. No new
+GUI, CLI or MCP command is registered. Network CI also selects qualification
+for preview and console bindings, process smoke scripts and test support.
+An incomplete rename or comparison keeps qualification enabled.
 
 ### Optional transport adapter package (NET-009.7)
 
@@ -1791,6 +1914,10 @@ select a factory, modify project settings or supply vendor options. This
 contract supports host-linked adapters and does not load a vendor library
 from an archive.
 
+Construct and operate the adapter on the package owner thread. Cross-thread
+activation, startup and fact queries return InvalidLifecycle. Off-thread status
+queries return an empty snapshot without reading registration state.
+
 Enabling publishes only a registration. Read `Facts()` for the current host
 revision and pass that exact revision with the selected target to `Start`.
 Both the packaged inventory and the project requirements must admit the
@@ -1808,8 +1935,9 @@ For the desktop single-archive layout, pass the accepted release plan, a
 dedicated-only product and the exact approved outputs to
 `AssembleNetworkServerManifest`. Specify the launcher and selected runtime
 libraries under `bin/`, the server cook as `assets.horo`, any notices under
-`notices/` and the optional checksum inventory at `checksums.txt`. Keep
-symbols in their separate product. The only implicit runtime feature is
+`notices/` and the optional checksum inventory at `checksums.txt`. A file
+cannot double as a directory, including across ASCII case variants such as
+`bin/game` and `bin/Game/transport.so`. Keep symbols in their separate product. The only implicit runtime feature is
 `network`. The host must authorize every additional feature and binary from
 the target graph. A directory listing cannot establish the role of a library.
 
@@ -1826,6 +1954,9 @@ files. The signing selection must match the frozen plan. Only the release
 verifier can authenticate a signature. After `VerifyReleaseCandidate`, pass
 its receipt and the same approved inputs to `VerifyNetworkServerArtifact`
 before promotion. It rechecks exact tree membership and content, including
-the verified envelope when present. This offline check requires no display,
+the verified envelope when present. Linux and macOS staging hosts also check
+that a Linux or macOS entry point is a regular file with at least one execute
+bit. Windows staging requires a separate target-mode check for POSIX packages.
+This offline check requires no display,
 project source or running server. It cannot establish process readiness,
 headless launch support or runtime dependency closure on the target OS.

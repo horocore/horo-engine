@@ -759,8 +759,8 @@ namespace Horo::Application::Internal {
         }
         if (!acquired.Value())
             return Output::Success(false);
-        // The late locate may invalidate the tracked views used before swapchain acquisition.
-        if (render_->gazeProfile && !render_->lastProjectedViews)
+        // Native image waits and late view location can invalidate consent or tracking before binding.
+        if (!render_->GazeProfileCurrent())
             return withdrawGazeFrame();
         if (auto bound = BindRenderFrame(frameNumber, admittedCanvas.Value(), comfortOpacity); bound.HasError())
             return RevokeImageOwnerAdmission() ? Output::Failure(bound.ErrorValue()) : render_->Fail(bound.ErrorValue());

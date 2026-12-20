@@ -144,6 +144,37 @@ namespace Horo::Runtime::Ui {
             REQUIRE(hardBreak.Value().Lines()[1].glyphCount == 1);
         }
 
+        TEST_CASE("Newline carets follow the resolved paragraph edge independently of flow alignment", "[runtime_ui][text_layout][bidi]") {
+            TwoClusterText text;
+            std::array<UiTextShapedCluster, 3> clusters{{{0, 1, 0, 1, {64, 0}, UiTextBreakOpportunity::None},
+                                                         {1, 2, NoUiTextLayoutCluster, 0, {}, UiTextBreakOpportunity::Mandatory},
+                                                         {2, 3, 1, 1, {64, 0}, UiTextBreakOpportunity::None}}};
+            auto request = Request(text, 192);
+            request.shaped.clusters = clusters;
+            request.shaped.sourceBytes = 3;
+            request.assignedContent.origin.x = 7;
+            request.options.direction = UiTextFlowDirection::RightToLeft;
+            request.options.horizontal = UiTextHorizontalAlignment::Leading;
+            SECTION("an RTL paragraph ending in a left-to-right run") {
+                clusters[0].bidiLevel = 2;
+                clusters[1].bidiLevel = 1;
+            }
+            SECTION("a left-to-right paragraph in a right-aligned view") {}
+            auto engine = MakeEngine();
+            const auto result = engine.Layout(request);
+            REQUIRE(result.HasValue());
+            REQUIRE(result.Value().Lines().size() == 2);
+            REQUIRE(result.Value().Glyphs().size() == 2);
+            const auto visual = result.Value().Clusters();
+            REQUIRE(visual.size() == 3);
+            CHECK(visual[0].origin.x == 135);
+            CHECK(visual[1].line == 0);
+            CHECK(visual[1].advance == 0);
+            CHECK(visual[1].rightToLeft == (clusters[1].bidiLevel == 1));
+            CHECK(visual[1].origin.x == (clusters[1].bidiLevel == 1 ? 135 : 199));
+            CHECK(visual[2].line == 1);
+        }
+
         TEST_CASE("Text layout clips without deleting source glyphs and scales logical measurement deterministically",
                   "[runtime_ui][text_layout][edge]") {
             TwoClusterText text;
@@ -183,6 +214,31 @@ namespace Horo::Runtime::Ui {
 
             request.ellipsis.reset();
             RequireError(engine.Layout(request), UiErrors::TextLayoutEllipsisInvalid);
+        }
+
+        TEST_CASE("A narrow ellipsis never emits part of a shaped cluster", "[runtime_ui][text_layout][overflow]") {
+            ShapedText text;
+            TwoClusterText marks;
+            const std::array<UiTextShapedCluster, 1> combined{{{0, 2, 0, 2, {128, 0}, UiTextBreakOpportunity::None}}};
+            auto ellipsis = marks.View();
+            ellipsis.clusters = combined;
+            auto engine = MakeEngine();
+            auto request = Request(text, 64);
+            request.options.wrap = UiTextWrapMode::NoWrap;
+            request.options.overflow = UiTextOverflowMode::Ellipsis;
+            request.ellipsis = ellipsis;
+            const auto narrow = engine.Layout(request);
+            REQUIRE(narrow.HasValue());
+            CHECK(narrow.Value().Overflow().truncated);
+            CHECK(narrow.Value().Glyphs().empty());
+            CHECK_FALSE(narrow.Value().Lines().front().ellipsis);
+            request.assignedContent.extent.width = 128;
+            request.constraints = {{0, 0}, {128, 256}};
+            const auto exact = engine.Layout(request);
+            REQUIRE(exact.HasValue());
+            REQUIRE(exact.Value().Glyphs().size() == 2);
+            CHECK(exact.Value().Lines().front().ellipsis);
+            CHECK(exact.Value().Glyphs().back().glyph == 22);
         }
 
         TEST_CASE("RTL ellipsis occupies the visual trailing edge with explicit flow alignment", "[runtime_ui][text_layout][overflow]") {

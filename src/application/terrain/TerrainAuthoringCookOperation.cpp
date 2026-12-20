@@ -1,6 +1,9 @@
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Foundation/ImmutableFileStorage.h"
 #include "TerrainAuthoringCookInternal.h"
+
+#include <chrono>
 
 namespace Horo::Application::TerrainCookDetail {
     namespace {
@@ -52,57 +55,100 @@ namespace Horo::Application::TerrainCookDetail {
                                                           request.profile.assets.maximumAssets);
         }
 
-        Result<Assets::AssetCookReport> Publish(const TerrainAuthoringCookEnvironment &environment,
-                                                const TerrainAuthoringCookRequest &request, std::shared_ptr<const Capture> capture,
-                                                const CancellationToken &cancellation) {
-            using Return = Result<Assets::AssetCookReport>;
+        /** @brief Capture the exact source closure and configure the synchronous publication under the caller's mutation lease. */
+        Result<std::shared_ptr<const Assets::CookerCatalogSnapshot>> PreparePublication(const TerrainAuthoringCookEnvironment &environment,
+                                                                                        const TerrainAuthoringCookRequest &request,
+                                                                                        const CancellationToken &cancellation,
+                                                                                        Assets::AssetCookRequest &cook) {
+            using Prepared = Result<std::shared_ptr<const Assets::CookerCatalogSnapshot>>;
+            auto captured = CaptureSources(environment, request, cancellation);
+            if (captured.HasError())
+                return Prepared::Failure(std::move(captured).ErrorValue());
+            auto capture = std::make_shared<const Capture>(std::move(captured).Value());
             auto catalog = MakeCatalog(capture, request, cancellation);
             if (catalog.HasError())
-                return Return::Failure(std::move(catalog).ErrorValue());
+                return Prepared::Failure(std::move(catalog).ErrorValue());
             auto selected = RootRecord(*capture);
             if (selected.HasError())
-                return Return::Failure(std::move(selected).ErrorValue());
+                return Prepared::Failure(std::move(selected).ErrorValue());
             auto projection = Projection(*capture, request);
             if (projection.HasError())
-                return Return::Failure(std::move(projection).ErrorValue());
-            Assets::AssetCookRequest cook{.sourceRoot = request.sourceRoot,
-                                          .cacheFiles = environment.cacheFiles,
-                                          .cookedRoot = request.cookedRoot,
-                                          .registry = std::move(selected).Value(),
-                                          .target = request.profile.target,
-                                          .limits = request.profile.assets,
-                                          .buildOutputStore = environment.buildOutput,
-                                          .operationStore = environment.operations,
-                                          .publicationFiles = environment.publicationFiles,
-                                          .newPublicationOperationId = environment.newPublicationOperationId,
-                                          .pinnedInputs = capture->inputs,
-                                          .keyProjection = std::move(projection).Value(),
-                                          .validateHostInputs = [&environment, &request, capture, cancellation] {
+                return Prepared::Failure(std::move(projection).ErrorValue());
+            cook.registry = std::move(selected).Value();
+            cook.pinnedInputs = capture->inputs;
+            cook.keyProjection = std::move(projection).Value();
+            cook.validateHostInputs = [&environment, &request, capture, cancellation] {
                 return VerifySources(environment, request, *capture, cancellation);
-            }};
-            Assets::AssetCookService service(*environment.jobs, std::move(catalog).Value());
-            return service.Cook(cook, cancellation);
+            };
+            return catalog;
         }
+
     }  // namespace
+
+    /** @copydoc ReportPreparationFailure */
+    void ReportPreparationFailure(Assets::AssetCookActivity &activity, const Assets::AssetId asset, const std::string_view stage,
+                                  const Error &error) noexcept {
+        try {
+            const bool cancelled =
+                ErrorChainContains(error, TerrainAuthoringCookErrors::Cancelled.domain, TerrainAuthoringCookErrors::Cancelled.code) ||
+                ErrorChainContains(error, Terrain::TerrainSourceErrors::Cancelled.domain, Terrain::TerrainSourceErrors::Cancelled.code) ||
+                ErrorChainContains(error, Assets::CookErrors::Cancelled.domain, Assets::CookErrors::Cancelled.code) ||
+                ErrorChainContains(error, FileStorageErrors::Cancelled.domain, FileStorageErrors::Cancelled.code);
+            const auto advice = cancelled                      ? "Cook cancelled. Retry when ready."
+                                : stage == "terrain.preflight" ? "Check the terrain cook profile and project limits."
+                                                               : "Check the saved terrain source and dependencies, then retry.";
+            const auto message = "Terrain [" + asset.ToString() + "] " + advice;
+            activity.FailPreparation({.code = error.code, .domain = error.domain, .severity = error.severity, .message = message},
+                                     {.timestampUtc = std::chrono::system_clock::now(),
+                                      .severity = cancelled ? DiagnosticSeverity::Warning : DiagnosticSeverity::Error,
+                                      .result = cancelled ? BuildOutputResult::Cancelled : BuildOutputResult::Failed,
+                                      .stage = std::string{stage},
+                                      .code = DiagnosticCode{error.code.Value()},
+                                      .message = message});
+        } catch (...) {
+            // Optional diagnostics must not replace the preparation error. The activity still closes on destruction.
+        }
+    }
 
     /** @copydoc CookAttempt */
     Result<Assets::AssetCookReport> CookAttempt(const TerrainAuthoringCookEnvironment &environment,
                                                 const TerrainAuthoringCookRequest &request, const CancellationToken &cancellation) {
         using Return = Result<Assets::AssetCookReport>;
+        Assets::AssetCookRequest cook{.sourceRoot = request.sourceRoot,
+                                      .cacheFiles = environment.cacheFiles,
+                                      .cookedRoot = request.cookedRoot,
+                                      .target = request.profile.target,
+                                      .limits = request.profile.assets,
+                                      .buildOutputStore = environment.buildOutput,
+                                      .operationStore = environment.operations,
+                                      .publicationFiles = environment.publicationFiles,
+                                      .newPublicationOperationId = environment.newPublicationOperationId};
+        const char *stage = "terrain.preflight";
+        auto admitted = Assets::AssetCookActivity::Begin(cook, cancellation, "Cook terrain", stage);
+        if (admitted.HasError())
+            return Return::Failure(std::move(admitted).ErrorValue());
+        auto activity = std::move(admitted).Value();
+        const auto reject = [&](Error error) {
+            ReportPreparationFailure(activity, request.asset, stage, error);
+            return Return::Failure(std::move(error));
+        };
         if (cancellation.IsCancellationRequested())
-            return Return::Failure(MakeError(TerrainAuthoringCookErrors::Cancelled));
+            return reject(MakeError(TerrainAuthoringCookErrors::Cancelled));
         if (!CaptureLimits(request.profile) || !OutputLimits(request.profile))
-            return Return::Failure(MakeError(Terrain::TerrainSourceErrors::LimitExceeded));
+            return reject(MakeError(Terrain::TerrainSourceErrors::LimitExceeded));
         if (!FitsProjectProfile(request.profile))
-            return Return::Failure(MakeError(Terrain::TerrainTileCookErrors::InvalidProfile));
+            return reject(MakeError(Terrain::TerrainTileCookErrors::InvalidProfile));
+
+        stage = "terrain.capture_sources";
+        activity.Update(stage, {}, 0.05F);
         auto lease = environment.mutations->TryAcquire({request.sourceRoot, Editor::ProjectMutationOwner::Asset, "terrain.authoring.cook"});
         if (lease.HasError())
-            return Return::Failure(std::move(lease).ErrorValue());
+            return reject(std::move(lease).ErrorValue());
         const auto mutationLease = std::move(lease).Value();
-        auto captured = CaptureSources(environment, request, cancellation);
-        if (captured.HasError())
-            return Return::Failure(std::move(captured).ErrorValue());
-        auto capture = std::make_shared<const Capture>(std::move(captured).Value());
-        return Publish(environment, request, std::move(capture), cancellation);
+        auto catalog = PreparePublication(environment, request, cancellation, cook);
+        if (catalog.HasError())
+            return reject(std::move(catalog).ErrorValue());
+        Assets::AssetCookService service(*environment.jobs, std::move(catalog).Value());
+        return service.CookPrepared(cook, std::move(activity));
     }
 }  // namespace Horo::Application::TerrainCookDetail

@@ -139,6 +139,11 @@ def main():
                 wait_for(lambda: not (runtime / "pipewire-0").exists(), "old PipeWire socket was not retired")
                 start_session(runtime, env, logs, tools, "horo-test-c", processes)
                 (root / "restarted").touch()
+                wait_for((root / "sink-ready").exists, "restarted output did not reach native rendering")
+                remove_device(env, logs, tools, "horo-test-c")
+                wait_for((root / "sink-detached").exists, "removed output did not prove callback detachment")
+                add_default_device(env, logs, tools, "horo-test-c", 100)
+                (root / "sink-replaced").touch()
                 if backend.wait(timeout=10):
                     raise RuntimeError("native PipeWire backend contract failed after restart")
             except (RuntimeError, subprocess.SubprocessError):

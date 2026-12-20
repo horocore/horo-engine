@@ -138,6 +138,10 @@ namespace Horo::SceneSource {
         Result<void> ValidateDocumentEncoding(const SceneSourceDocument &document) {
             if (!document.childScenes.empty())
                 return Result<void>::Failure(MakeError(Detail::SceneChildReferencesUnsupported));
+            // The typed encoder omits unrecognized components. A round trip cannot validate their source.
+            if (!document.unsupportedComponentOwners.empty())
+                return Result<void>::Failure(
+                    MakeError(Prefab::PrefabErrors::AdmissionRejected, "Resolve unsupported scene components before prefab expansion."));
             if (!AdmitDocument(document))
                 return Result<void>::Failure(MakeError(Prefab::PrefabErrors::PayloadTooLarge));
             try {
@@ -162,8 +166,8 @@ namespace Horo::SceneSource {
 
         /** @brief Checks complete ordered authored input without rebuilding a JSON tree under completion allocation pressure. */
         bool SameAuthoredDocument(const SceneSourceDocument &left, const SceneSourceDocument &right) noexcept {
-            return left.childScenes == right.childScenes && left.prefabInstances == right.prefabInstances &&
-                   std::ranges::equal(left.objects, right.objects, SameAuthoredObject);
+            return left.childScenes == right.childScenes && left.unsupportedComponentOwners == right.unsupportedComponentOwners &&
+                   left.prefabInstances == right.prefabInstances && std::ranges::equal(left.objects, right.objects, SameAuthoredObject);
         }
 
         /** @brief Recognizes terminal scheduler state; its snapshot lock synchronizes the completed owned envelope. */

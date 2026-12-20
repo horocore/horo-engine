@@ -67,9 +67,9 @@ namespace Horo::Audio::Internal {
     /** @copydoc AudioMiddlewareEventBridge::Activate */
     MiddlewareEventStatus AudioMiddlewareEventBridge::Activate(const MiddlewareBridgeConfig &config) noexcept {
         const auto limits = budget_.Limits();
-        if (limits.model != AudioMiddlewareModel::EventBridge || !config.scene.IsValid() || config.scene.owner != limits.runtime ||
-            !MatchesAudioDeviceEpoch(config.epoch, config.epoch) || config.epoch.device.owner != limits.runtime ||
-            !config.contentGeneration || !ValidateMiddlewareRegistry(config))
+        if (!limits.IsValid() || limits.model != AudioMiddlewareModel::EventBridge || !config.scene.IsValid() ||
+            config.scene.owner != limits.runtime || !MatchesAudioDeviceEpoch(config.epoch, config.epoch) ||
+            config.epoch.device.owner != limits.runtime || !config.contentGeneration || !ValidateMiddlewareRegistry(config))
             return Status::InvalidRegistry;
         if (budget_.Usage().active)
             return Status::Busy;
@@ -93,7 +93,7 @@ namespace Horo::Audio::Internal {
 
     /** @copydoc AudioMiddlewareEventBridge::Post */
     MiddlewareEventOutcome AudioMiddlewareEventBridge::Post(const MiddlewareEventBinding &event, const AudioFrontendFrame &frame,
-                                                            const AudioVoiceAdmissionRequest &request) {
+                                                            const AudioVoiceAdmissionRequest &request, const std::uint64_t submittedAt) {
         const AudioEventVoiceCost cost{frame.instance, frame.proxy,         frame.priority,
                                        event.physical, event.virtualVoices, event.virtualStart};
         const auto decision = budget_.Reserve(request, cost);
@@ -105,7 +105,7 @@ namespace Horo::Audio::Internal {
         lastRequest_ = frame.requestId;
         if (!accepted)
             return {Status::AdapterRejected, frame.requestId, {status, {}}};
-        instances_[frame.instance.slot - 1] = {frame, frame.sampleFrame, 0, Status::Queued};
+        instances_[frame.instance.slot - 1] = {frame, frame.sampleFrame, submittedAt, Status::Queued};
         return {Status::Queued, frame.requestId, decision};
     }
 
@@ -133,7 +133,7 @@ namespace Horo::Audio::Internal {
         if (frame.bus != event->bus)
             return {Status::InvalidFrame};
         if (frame.operation == Operation::Post)
-            return admission ? Post(*event, frame, *admission) : MiddlewareEventOutcome{Status::InvalidFrame};
+            return admission ? Post(*event, frame, *admission, now) : MiddlewareEventOutcome{Status::InvalidFrame};
 
         auto &slot = instances_[frame.instance.slot - 1];
         if (!Matches(slot.post, frame) || slot.stopping || slot.cancelling || slot.stolen || slot.phase == Status::Tail ||

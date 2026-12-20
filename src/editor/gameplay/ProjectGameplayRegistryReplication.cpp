@@ -67,6 +67,7 @@ namespace Horo::Editor {
                 row.version = schema.version;
                 row.compatibility = schema.compatibility;
                 row.module = schema.owner.value;
+                row.tombstonedFields = schema.tombstonedFields;
                 row.fields.reserve(schema.fields.size());
                 for (const auto &field : schema.fields)
                     row.fields.push_back({field.id, field.valueType, field.codec, field.introducedVersion, field.condition,
@@ -235,8 +236,10 @@ namespace Horo::Editor {
             projection->overflow || std::ranges::any_of(diagnostics, &Network::ReplicationDeclarationDiagnostic::blocking);
         projection->failed = blocking;
         IncludeDiscoveryFailures(*projection, diagnostics_);
-        if (blocking && !initial)
+        if (blocking && !initial) {
+            projection->rejectedLuaCandidate = static_cast<bool>(replacement);
             return reject(MakeError(Network::NetworkErrors::ReplicationDescriptorIncompatible));
+        }
         const bool publishCapture =
             replacement || !replicationMetadata_ || replicationMetadata_->Fingerprint() != capture.Value()->Fingerprint();
         if (replacement) {

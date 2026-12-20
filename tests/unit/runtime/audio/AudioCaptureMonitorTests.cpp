@@ -3,6 +3,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
+#include <span>
 
 namespace Horo::Audio::Backend {
     namespace {
@@ -81,6 +82,44 @@ namespace Horo::Audio::Backend {
             CHECK(ReadAudioMonitorBlock(buffer, fixture.route, {5, 200'022'001}, block, pcm) == AudioMonitorRead::Expired);
             CHECK(block.sequence == 1);
             CHECK((pcm == std::array{0.0F, 0.0F, 99.0F}));
+        }
+
+        TEST_CASE("A short monitor read preserves the block but retry rechecks age and cancellation", "[audio][capture][monitor]") {
+            const MonitorFixture fixture;
+            auto buffer = fixture.Buffer();
+            const AudioMonotonicTimestamp start{fixture.route.clockDomain, 1'000};
+            const AudioMonotonicTimestamp deadline{start.clockDomain, start.nanoseconds + fixture.route.maximumAgeNanoseconds};
+            const std::array input{0.5F, -0.5F, 1.0F, -1.0F};
+            REQUIRE(buffer.TryWrite(start, 0, 2, input) == AudioCaptureWrite::Accepted);
+            AudioCapturedBlock block{.sequence = 42};
+            constexpr std::array untouched{9.0F, 9.0F, 9.0F, 9.0F, 99.0F};
+            auto pcm = untouched;
+            const auto shortOutput = std::span(pcm).first(input.size() - 1);
+            REQUIRE(ReadAudioMonitorBlock(buffer, fixture.route, start, block, shortOutput) == AudioMonitorRead::InsufficientSpace);
+            CHECK(block.sequence == 42);
+            CHECK(pcm == untouched);
+
+            SECTION("the age limit includes the original stereo block exactly once") {
+                REQUIRE(ReadAudioMonitorBlock(buffer, fixture.route, deadline, block, pcm) == AudioMonitorRead::Copied);
+                CHECK(block.sequence == 1);
+                CHECK(block.frames == 2);
+                CHECK(block.start.nanoseconds == start.nanoseconds);
+                CHECK((pcm == std::array{0.25F, -0.25F, 0.5F, -0.5F, 99.0F}));
+                CHECK(ReadAudioMonitorBlock(buffer, fixture.route, deadline, block, pcm) == AudioMonitorRead::Empty);
+            }
+            SECTION("one nanosecond late clears only the expired payload") {
+                const AudioMonotonicTimestamp late{deadline.clockDomain, deadline.nanoseconds + 1};
+                REQUIRE(ReadAudioMonitorBlock(buffer, fixture.route, late, block, pcm) == AudioMonitorRead::Expired);
+                CHECK(block.sequence == 42);
+                CHECK((pcm == std::array{0.0F, 0.0F, 0.0F, 0.0F, 99.0F}));
+                CHECK(ReadAudioMonitorBlock(buffer, fixture.route, late, block, pcm) == AudioMonitorRead::Empty);
+            }
+            SECTION("cancellation prevents delivery even at an eligible timestamp") {
+                buffer.Cancel();
+                CHECK(ReadAudioMonitorBlock(buffer, fixture.route, deadline, block, pcm) == AudioMonitorRead::Cancelled);
+                CHECK(block.sequence == 42);
+                CHECK(pcm == untouched);
+            }
         }
 
         TEST_CASE("Incomplete output epochs cannot consume queued monitor PCM", "[audio][capture][monitor]") {

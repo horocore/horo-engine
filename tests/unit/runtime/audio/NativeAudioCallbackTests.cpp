@@ -6,20 +6,25 @@
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <utility>
 
 namespace Horo::Audio::Backend {
     namespace {
         constexpr std::uint64_t Domain = 600;
 
-        /** @brief A deterministic PipeWire-style interleaved device with caller-selected native request sizes. */
+        /** @brief A deterministic interleaved device with caller-selected native request sizes. */
         struct VariablePeriodDriver final : NativeAudioDriver {
+            AudioBackendKind kind{AudioBackendKind::PipeWire};
+            std::optional<AudioDeviceEpoch> loss;
+            unsigned stopPolls{};
+            bool deferRetirement{};
             AudioDeviceId device;
             std::uint64_t revision{1};
             NativeAudioRenderPort port;
             ResourceDisposition resources{ResourceDisposition::Closed};
 
             AudioBackendKind Kind() const noexcept override {
-                return AudioBackendKind::PipeWire;
+                return kind;
             }
 
             ResourceDisposition Resources() const noexcept override {
@@ -27,7 +32,7 @@ namespace Horo::Audio::Backend {
             }
 
             bool HasUndrainedRequiredFacts() const noexcept override {
-                return false;
+                return loss.has_value();
             }
 
             Result<AudioBackendProbe> Probe() override {
@@ -56,18 +61,27 @@ namespace Horo::Audio::Backend {
             }
 
             NativeRetirementResult Stop(AudioMonotonicTimestamp) override {
+                ++stopPolls;
+                if (std::exchange(deferRetirement, false))
+                    return NativeRetirementResult::Success(NativeRetirementProgress::Pending);
                 port = {};
                 resources = ResourceDisposition::CallbackDetached;
                 return NativeRetirementResult::Success(NativeRetirementProgress::Complete);
             }
 
             NativeRetirementResult Close() override {
+                if (std::exchange(deferRetirement, false))
+                    return NativeRetirementResult::Success(NativeRetirementProgress::Pending);
                 resources = ResourceDisposition::Closed;
                 return NativeRetirementResult::Success(NativeRetirementProgress::Complete);
             }
 
-            std::size_t DrainEvents(std::span<Event>) noexcept override {
-                return 0;
+            std::size_t DrainEvents(std::span<Event> output) noexcept override {
+                if (!loss || output.empty())
+                    return 0;
+                output.front() = {device.owner, DeviceLost{*loss, DeviceLossCause::ServiceRestart}};
+                loss.reset();
+                return 1;
             }
 
             /** @brief Invoke the real native interleave adapter between guard samples. */
@@ -82,15 +96,29 @@ namespace Horo::Audio::Backend {
             }
         };
 
-        /** @brief Complete synchronous operations and drive the one asynchronous quiescence block. */
+        /** @brief Drive a normal callback acknowledgement or verify a delayed native retirement poll. */
         template <class Expected>
         void FinishNative(NativeAudioBackend &backend, const Request &request, const VariablePeriodDriver &driver) {
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
             const auto nanos = std::chrono::duration_cast<std::chrono::nanoseconds>(deadline.time_since_epoch()).count();
             auto id = backend.Begin(request, {Domain, static_cast<std::uint64_t>(nanos)});
             REQUIRE(id.HasValue());
+            const bool pending = driver.deferRetirement;
             REQUIRE(backend.AdvanceControl().HasValue());
-            if constexpr (std::is_same_v<Expected, Quiesced>) {
+            if (pending) {
+                const auto poll = backend.Poll(id.Value());
+                REQUIRE(poll.HasValue());
+                REQUIRE_FALSE(poll.Value().has_value());
+                std::array<Event, 4> events{};
+                CHECK(backend.DrainEvents(events) == 0);
+                if constexpr (std::is_same_v<Expected, Quiesced>) {
+                    CHECK(driver.Resources() == ResourceDisposition::Retained);
+                    CHECK(driver.port.process != nullptr);
+                } else {
+                    CHECK(driver.Resources() == ResourceDisposition::CallbackDetached);
+                }
+                REQUIRE(backend.AdvanceControl().HasValue());
+            } else if constexpr (std::is_same_v<Expected, Quiesced>) {
                 std::array<float, 1024> output{};
                 driver.RequestFrames(output, 512);
                 REQUIRE(backend.AdvanceControl().HasValue());
@@ -113,7 +141,65 @@ namespace Horo::Audio::Backend {
             std::fill_n(invocation.output.planes[1], invocation.output.validFrames, -2.0F);
             return {RenderDisposition::Rendered, AudioCallbackFaultCode::None};
         }
+
+        /** @brief Simulate a service restart without a final native callback. */
+        void RetireLostDevice(NativeAudioBackend &backend, VariablePeriodDriver &device, AudioDeviceEpoch epoch) {
+            std::array<Event, 4> events{};
+            device.loss = epoch;
+            REQUIRE(backend.DrainEvents(events) == 1);
+            REQUIRE(std::holds_alternative<DeviceLost>(events.front().fact));
+            device.deferRetirement = true;
+            FinishNative<Quiesced>(backend, Quiesce{epoch}, device);
+            CHECK(device.port.process == nullptr);
+            REQUIRE(backend.DrainEvents(events) == 1);
+            const auto *callback = std::get_if<AudioCallbackEvent>(&events.front().fact);
+            REQUIRE(callback);
+            CHECK(callback->epoch == epoch);
+            CHECK(std::holds_alternative<AudioCallbackQuiesced>(callback->fact));
+            FinishNative<Stopped>(backend, Stop{epoch}, device);
+            CHECK(device.stopPolls == 2);
+            device.deferRetirement = true;
+            FinishNative<Closed>(backend, Close{}, device);
+            CHECK(device.Resources() == ResourceDisposition::Closed);
+        }
     }  // namespace
+
+    TEST_CASE("Headless native peers wait for loss retirement before rendering a fresh epoch", "[audio][native][recovery]") {
+        const auto owner = AudioRuntimeId::Create(Domain).Value();
+        const AudioDeviceFormatRequest format{.device = AudioDefaultDeviceRole::Multimedia,
+                                              .preferred = {48'000, MakeAudioSpeakerLayout(AudioSpeakerPreset::Stereo)},
+                                              .period = {64, 256, 2048}};
+        for (auto kind : {AudioBackendKind::WASAPI, AudioBackendKind::CoreAudio, AudioBackendKind::PipeWire}) {
+            CAPTURE(kind);
+            auto driver = std::make_unique<VariablePeriodDriver>();
+            auto &device = *driver;
+            device.kind = kind;
+            device.device = {owner, 1, 1};
+            unsigned renders{};
+            auto backend = CreateNativeAudioBackend({owner, Domain}, std::move(driver)).Value();
+            FinishNative<AudioDeviceSnapshot>(*backend, Enumerate{}, device);
+            for (unsigned cycle : {1U, 2U}) {
+                const AudioDeviceEpoch epoch{device.device, cycle, cycle};
+                FinishNative<Opened>(*backend, Open{epoch, format}, device);
+                FinishNative<Started>(*backend, Start{epoch, {&renders, RenderBoundary}}, device);
+                std::array<float, 512> output{};
+                device.RequestFrames(output, 256);
+                REQUIRE(backend->CommitRendering(epoch).HasValue());
+                device.RequestFrames(output, 256);
+                CHECK(renders == cycle);
+                CHECK(output.front() == 1.0F);
+                std::array<Event, 4> events{};
+                REQUIRE(backend->DrainEvents(events) == 1);
+                if (cycle == 1)
+                    RetireLostDevice(*backend, device, epoch);
+                else {
+                    FinishNative<Quiesced>(*backend, Quiesce{epoch}, device);
+                    FinishNative<Stopped>(*backend, Stop{epoch}, device);
+                    FinishNative<Closed>(*backend, Close{}, device);
+                }
+            }
+        }
+    }
 
     TEST_CASE("Native output discards buffered PCM when a malformed period faults between render blocks", "[audio][native][period]") {
         const auto owner = AudioRuntimeId::Create(Domain).Value();

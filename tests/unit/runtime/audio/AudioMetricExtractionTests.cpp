@@ -32,9 +32,13 @@ namespace Horo::Audio {
         auto descriptor = AudioExtractionDescriptor{.epoch = Epoch(), .slots = 3, .budgetBytes = 16'384};
         REQUIRE_FALSE(AudioMetricExtractionQueue::Create(descriptor).HasValue());
         descriptor.slots = 4;
-        descriptor.budgetBytes = 1;
-        REQUIRE_FALSE(AudioMetricExtractionQueue::Create(descriptor).HasValue());
-        descriptor.budgetBytes = 16'384;
+        descriptor.budgetBytes = descriptor.slots * sizeof(AudioExtractionRecord) - 1;
+        const auto denied = AudioMetricExtractionQueue::Create(descriptor);
+        REQUIRE(denied.HasError());
+        REQUIRE(denied.ErrorValue().diagnostics.size() == 1);
+        CHECK(denied.ErrorValue().diagnostics.front().code.Value() == "audio.budget.extraction_bytes");
+        ++descriptor.budgetBytes;
+        REQUIRE(AudioMetricExtractionQueue::Create(descriptor).HasValue());
         descriptor.epoch = {};
         REQUIRE_FALSE(AudioMetricExtractionQueue::Create(descriptor).HasValue());
 
@@ -64,6 +68,16 @@ namespace Horo::Audio {
         REQUIRE(consumed.sampleFrame == 13);
         REQUIRE(consumed.seconds == 0.004);
         REQUIRE(consumed.samples == 3);
+
+        AudioMetrics metrics{1, true};
+        REQUIRE(metrics.ObserveExtractedRecord(consumed));
+        REQUIRE(metrics.ObserveTiming(AudioMetricTiming::CallbackDuration, 0.001));
+        REQUIRE(metrics.Publish());
+        const auto snapshot = metrics.Snapshot();
+        constexpr auto duration = static_cast<std::size_t>(AudioMetricTiming::CallbackDuration);
+        CHECK(snapshot.timingSequence[duration] == 4);
+        CHECK(snapshot.timings[duration] == 0.001);
+
         REQUIRE_FALSE(queue.TryConsume(consumed));
         REQUIRE_FALSE(queue.IsDrained());
         queue.Close();

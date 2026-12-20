@@ -271,13 +271,20 @@ TEST_CASE("Generator rejection identifies the first unaffordable node and clears
     REQUIRE(failure.dimension == GeneratorBudget::None);
     auto limits = Limits();
     limits.maximumBlockOperations = 2 * plan.Costs().operationsPerBlock - 1;
-    REQUIRE(GeneratorVoicePool::Prepare(plan, {}, limits, &failure).HasError());
-    REQUIRE(failure.dimension == GeneratorBudget::PoolWork);
+    const auto checkDenied = [&](GeneratorBudget axis, const char *code) {
+        const auto denied = GeneratorVoicePool::Prepare(plan, {}, limits);
+        REQUIRE(denied.HasError());
+        REQUIRE(denied.ErrorValue().diagnostics.size() == 1);
+        CHECK(denied.ErrorValue().diagnostics.front().code.Value() == code);
+        REQUIRE(GeneratorVoicePool::Prepare(plan, {}, limits, &failure).HasError());
+        REQUIRE(failure.dimension == axis);
+        CHECK(failure.required > failure.available);
+    };
+    checkDenied(GeneratorBudget::PoolWork, "audio.budget.generator_operations");
     REQUIRE(failure.required == limits.maximumBlockOperations + 1);
     ++limits.maximumBlockOperations;
     limits.maximumBytes = 0;
-    REQUIRE(GeneratorVoicePool::Prepare(plan, {}, limits, &failure).HasError());
-    REQUIRE(failure.dimension == GeneratorBudget::PoolBytes);
+    checkDenied(GeneratorBudget::PoolBytes, "audio.budget.generator_bytes");
     REQUIRE(failure.asset == plan.Asset());
     REQUIRE_FALSE(failure.node.IsValid());
     limits.maximumBytes = failure.required;
@@ -326,4 +333,43 @@ TEST_CASE("Generator profiling replays a separate voice without consuming live s
     REQUIRE(pool.Render(reference, 1, false) == Status::Rendered);
     REQUIRE(first.left == second.left);
     REQUIRE(first.right == second.right);
+}
+
+TEST_CASE("Generator profile charges identify the first unaffordable instruction in execution order", "[generator][profile]") {
+    const auto sum = IdOf<GeneratorNodeId>(1), first = IdOf<GeneratorNodeId>(2), second = IdOf<GeneratorNodeId>(3);
+    const std::array nodes{GeneratorNode{sum, GeneratorSum{}}, GeneratorNode{second, GeneratorWhiteNoise{}},
+                           GeneratorNode{first, GeneratorWhiteNoise{}}};
+    const std::array links{GeneratorLink{IdOf<GeneratorLinkId>(1), second, sum, 0}, GeneratorLink{IdOf<GeneratorLinkId>(2), first, sum, 1}};
+    const std::array outputs{sum, sum};
+    const SoundGeneratorSource source{GeneratorAssetId::Create(AssetKey).Value(), 13, 1, nodes, links, outputs};
+    auto profile = Program().Profile();
+    const auto plan = CompiledSoundGenerator::Compile(source, profile).Value();
+    const auto report = GeneratorVoicePool::Prepare(plan, {}, Limits()).Value().ProfileOffline(16, 7).Value();
+    REQUIRE(report.nodes.size() == 3);
+    REQUIRE(report.nodes.front().node == first);
+    REQUIRE(report.nodes[1].node == second);
+    REQUIRE(report.nodes.back().node == sum);
+
+    const auto reject = [&](GeneratorBudget axis, GeneratorNodeId expected, std::uint64_t charge) {
+        GeneratorBudgetRejection failure;
+        REQUIRE(CompiledSoundGenerator::Compile(source, profile, &failure).HasError());
+        CHECK(failure.asset == report.asset);
+        CHECK(failure.revision == report.revision);
+        CHECK(failure.dimension == axis);
+        CHECK(failure.node == expected);
+        CHECK(failure.required == charge);
+        CHECK(failure.available == charge - 1);
+    };
+    const auto throughSecond = report.nodes[0].stateBytes + report.nodes[1].stateBytes;
+    REQUIRE(throughSecond > 0);
+    profile.maximumStateBytes = throughSecond - 1;
+    reject(GeneratorBudget::State, second, throughSecond);
+    profile.maximumStateBytes = report.perVoice.stateBytes;
+    profile.maximumScratchBytes = report.perVoice.scratchBytes - 1;
+    reject(GeneratorBudget::Scratch, sum, report.perVoice.scratchBytes);
+    ++profile.maximumScratchBytes;
+    profile.maximumOperations = report.perVoice.operationsPerBlock - 1;
+    reject(GeneratorBudget::Work, sum, report.perVoice.operationsPerBlock);
+    ++profile.maximumOperations;
+    REQUIRE(CompiledSoundGenerator::Compile(source, profile).HasValue());
 }

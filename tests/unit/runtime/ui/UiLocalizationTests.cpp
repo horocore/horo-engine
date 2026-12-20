@@ -66,6 +66,15 @@ namespace Horo::Runtime::Ui {
             REQUIRE(UiLocaleTag::Parse("en-x-private").Value().Value() == "en-x-private");
             REQUIRE(UiLocaleTag::Parse("de-419").Value().Value() == "de-419");
 
+            REQUIRE(UiLocaleTag::Parse("de-DE-U-CA-GREGORY").Value().Value() == "de-DE-u-ca-gregory");
+            REQUIRE(UiLocaleTag::Parse("en-X-AB-Test-a").Value().Value() == "en-x-ab-test-a");
+            REQUIRE_FALSE(UiLocaleTag{"de-DE-u-CA-gregory"}.IsValid());
+            for (const auto invalid : {"en-", "en-US-", "en-u", "en-x", "en-u-x-private", "en-u-ca--gregory"}) {
+                const auto parsed = UiLocaleTag::Parse(invalid);
+                REQUIRE(parsed.HasError());
+                CHECK(parsed.ErrorValue().code.Value() == UiErrors::LocaleInvalid.code.Value());
+                CHECK_FALSE(UiLocaleTag{invalid}.IsValid());
+            }
             REQUIRE(UiLocaleTag::Parse("en--US").HasError());
             REQUIRE(UiLocaleTag::Parse("e-US").HasError());
             REQUIRE(UiLocaleTag{"EN-us"}.IsValid() == false);
@@ -206,6 +215,32 @@ namespace Horo::Runtime::Ui {
             REQUIRE(reference.Resolve(oversized).HasError());
             REQUIRE(UiLocaleFallbackChain::Create({}).HasError());
             REQUIRE(UiLocaleFallbackChain::Create({invalid}).HasError());
+        }
+
+        TEST_CASE("Locale switches honor script priority and reject invalid trailing fallback evidence",
+                  "[runtime_ui][localization][asset]") {
+            const auto reference = UiLocalizedAssetReference::Create(Type("core.font"), UiLocalizedAssetFallbackPolicy::Required,
+                                                                     {{Locale("sr-Latn"), Asset(1)}, {Locale("sr-Cyrl"), Asset(2)}});
+            REQUIRE(reference.HasValue());
+            const std::array cyrillic{Locale("sr-Cyrl-RS"), Locale("SR-cyrl"), Locale("sr-Latn")};
+            const auto first = reference.Value().Resolve(cyrillic);
+            REQUIRE(first.HasValue());
+            REQUIRE(first.Value().has_value());
+            CHECK(first.Value()->asset == Asset(2));
+            CHECK(first.Value()->matchedLocale == "sr-Cyrl");
+
+            const std::array duplicate{Locale("sr-Latn"), Locale("sr-Cyrl"), Locale("SR-latn")};
+            const auto rejected = reference.Value().Resolve(duplicate);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == UiErrors::LocaleFallbackChainInvalid.code.Value());
+
+            const auto latin = UiLocaleFallbackChain::Create({Locale("sr-Latn-RS"), Locale("sr-Latn"), Locale("sr-Cyrl")});
+            REQUIRE(latin.HasValue());
+            const auto second = reference.Value().Resolve(latin.Value());
+            REQUIRE(second.HasValue());
+            REQUIRE(second.Value().has_value());
+            CHECK(second.Value()->asset == Asset(1));
+            CHECK(first.Value()->matchedLocale == "sr-Cyrl");
         }
 
         TEST_CASE("Runtime UI documents atomically enumerate localized asset dependencies", "[runtime_ui][localization][document]") {

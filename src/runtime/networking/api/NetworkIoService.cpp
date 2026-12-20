@@ -30,14 +30,39 @@ namespace Horo::Network {
             }
             return true;
         }
+
+        /** @brief Optional side storage so ordinary completions never contain profiler data. */
+        struct IoTracing final {
+            explicit IoTracing(std::size_t capacity) : queued(capacity) {}
+
+            NetworkTrace trace;
+            std::vector<NetworkTraceContext> queued;
+            std::uint64_t tick{};
+            CancellationToken cancellation;
+
+            /** @brief Time owner dispatch outside the queue lock and pass lineage to the host. */
+            static void Dispatch(INetworkIoCompletionConsumer &consumer, NetworkIoCompletion completion,
+                                 const NetworkTraceContext &context) noexcept {
+                if (!context.Active()) {
+                    consumer.Consume(std::move(completion));
+                    return;
+                }
+                NetworkTraceScope scope{context, NetworkTraceStage::OwnerDispatch};
+                consumer.ConsumeTraced(std::move(completion), scope.Context());
+                (void)scope.Finish(Telemetry::SpanStatus::Succeeded);
+            }
+        };
     }  // namespace
 
     class NetworkIoServiceState final {
     public:
         explicit NetworkIoServiceState(const NetworkIoServiceLimits &configuredLimits,
                                        std::vector<std::optional<NetworkIoCompletion>> preparedRecords,
-                                       std::shared_ptr<std::atomic<bool>> admissionGate) noexcept
-            : limits(configuredLimits), records(std::move(preparedRecords)), metricAdmission(std::move(admissionGate)) {}
+                                       std::shared_ptr<std::atomic<bool>> admissionGate)
+            : limits(configuredLimits), records(std::move(preparedRecords)), metricAdmission(std::move(admissionGate)) {
+            if (limits.traceEnabled)
+                tracing = std::make_unique<IoTracing>(limits.maximumQueuedCompletions);
+        }
 
         [[nodiscard]] Result<void> Publish(NetworkIoCompletion completion, const std::uint64_t observedPollGeneration) {
             std::scoped_lock lock{queueMutex};
@@ -46,13 +71,7 @@ namespace Horo::Network {
             if (!pollActive || observedPollGeneration != pollGeneration)
                 return Fail<void>(NetworkErrors::NetworkIoPollStale);
             if (remainingPollCompletions == 0 || size == limits.maximumQueuedCompletions) {
-                if (metricAdmission && metricAdmission->load()) {
-                    auto observed = capacityDrops.load();
-                    while (observed != std::numeric_limits<std::uint64_t>::max() &&
-                           !capacityDrops.compare_exchange_weak(observed, observed + 1)) {
-                        // The owner may exchange the counter while this producer retries.
-                    }
-                }
+                CountCapacityDrop();
                 return Fail<void>(NetworkErrors::NetworkIoCompletionQueueFull);
             }
             if (nextSequence == 0 || nextSequence == std::numeric_limits<std::uint64_t>::max())
@@ -60,6 +79,8 @@ namespace Horo::Network {
             completion.sequence_ = nextSequence++;
             if (completion.Kind() == NetworkIoCompletionKind::PacketReceived)
                 ++inboundPackets;
+            if (tracing)
+                tracing->queued[tail] = tracing->trace.Begin(completion.Connection(), tracing->tick, tracing->cancellation);
             records[tail].emplace(std::move(completion));
             tail = (tail + 1) % limits.maximumQueuedCompletions;
             ++size;
@@ -70,6 +91,33 @@ namespace Horo::Network {
     private:
         friend class NetworkIoService;
 
+        /** @brief Accumulate capacity failures until the next network safe point. */
+        void CountCapacityDrop() noexcept {
+            if (metricAdmission && metricAdmission->load()) {
+                auto observed = capacityDrops.load();
+                while (observed != std::numeric_limits<std::uint64_t>::max() &&
+                       !capacityDrops.compare_exchange_weak(observed, observed + 1)) {
+                    // The owner may exchange the counter while this producer retries.
+                }
+            }
+        }
+
+        /** @brief Move the completion and its optional lineage together before invoking any callback. */
+        std::optional<NetworkIoCompletion> Pop(std::optional<NetworkTraceContext> &context) {
+            std::scoped_lock lock{queueMutex};
+            if (size == 0)
+                return std::nullopt;
+            if (records[head]->Kind() == NetworkIoCompletionKind::PacketReceived)
+                --inboundPackets;
+            if (tracing)
+                context.emplace(std::move(tracing->queued[head]));
+            auto completion = std::exchange(records[head], std::nullopt);
+            head = (head + 1) % limits.maximumQueuedCompletions;
+            --size;
+            return completion;
+        }
+
+        std::unique_ptr<IoTracing> tracing;
         NetworkIoServiceLimits limits;
         std::vector<std::optional<NetworkIoCompletion>> records;
         std::shared_ptr<std::atomic<bool>> metricAdmission;
@@ -159,6 +207,17 @@ namespace Horo::Network {
 
     /** @copydoc NetworkIoService::PollBackend */
     Result<void> NetworkIoService::PollBackend(const std::size_t maximumCompletions, const CancellationToken &cancellation) {
+        return PollBackendAtTick(0, maximumCompletions, cancellation);
+    }
+
+    /** @copydoc NetworkIoService::DrainTrace */
+    NetworkTraceDrain NetworkIoService::DrainTrace(std::span<NetworkTraceRecord> output) const noexcept {
+        return state_->tracing ? state_->tracing->trace.Drain(output) : NetworkTraceDrain{};
+    }
+
+    /** @copydoc NetworkIoService::PollBackendAtTick */
+    Result<void> NetworkIoService::PollBackendAtTick(std::uint64_t tick, std::size_t maximumCompletions,
+                                                     const CancellationToken &cancellation) {
         if (maximumCompletions == 0 || maximumCompletions > state_->limits.maximumCompletionsPerPoll)
             return Fail<void>(NetworkErrors::NetworkIoServiceInvalid);
         if (cancellation.IsCancellationRequested())
@@ -179,6 +238,10 @@ namespace Horo::Network {
                 return Fail<void>(NetworkErrors::NetworkIoSequenceExhausted);
             generation = ++state_->pollGeneration;
             state_->remainingPollCompletions = maximumCompletions;
+            if (state_->tracing) {
+                state_->tracing->tick = tick;
+                state_->tracing->cancellation = cancellation;
+            }
             state_->pollActive = true;
         }
 
@@ -186,6 +249,8 @@ namespace Horo::Network {
         Result<void> result = backend_->Poll(producer, maximumCompletions, cancellation);
         {
             std::scoped_lock queueGuard{state_->queueMutex};
+            if (state_->tracing)
+                state_->tracing->cancellation = {};
             state_->pollActive = false;
             state_->remainingPollCompletions = 0;
         }
@@ -204,21 +269,16 @@ namespace Horo::Network {
 
         std::size_t drained{};
         while (drained < maximumCompletions) {
-            std::optional<NetworkIoCompletion> completion;
-            {
-                std::scoped_lock lock{state_->queueMutex};
-                if (state_->size == 0)
-                    break;
-                if (state_->records[state_->head]->Kind() == NetworkIoCompletionKind::PacketReceived)
-                    --state_->inboundPackets;
-                completion.emplace(std::move(*state_->records[state_->head]));
-                state_->records[state_->head].reset();
-                state_->head = (state_->head + 1) % state_->limits.maximumQueuedCompletions;
-                --state_->size;
-            }
+            std::optional<NetworkTraceContext> context;
+            auto completion = state_->Pop(context);
+            if (!completion)
+                break;
             if (metrics_ && completion->Kind() == NetworkIoCompletionKind::OperationFailed)
                 (void)metrics_->RecordFailure(NetworkMetricFailure::Transport);
-            consumer.Consume(std::move(*completion));
+            if (context)
+                IoTracing::Dispatch(consumer, std::move(*completion), *context);
+            else
+                consumer.Consume(std::move(*completion));
             ++drained;
         }
         if (metrics_ && metrics_->IsCollecting()) {
@@ -240,6 +300,8 @@ namespace Horo::Network {
     void NetworkIoService::Shutdown() noexcept {
         if (state_->shuttingDown.exchange(true))
             return;
+        if (state_->tracing)
+            state_->tracing->trace.Close();
         backend_->RequestStop();
         {
             std::scoped_lock pollGuard{pollMutex_};
@@ -253,6 +315,8 @@ namespace Horo::Network {
             state_->head = (state_->head + 1) % state_->limits.maximumQueuedCompletions;
             --state_->size;
         }
+        if (state_->tracing)
+            state_->tracing->queued.clear();
         state_->inboundPackets = 0;
     }
 

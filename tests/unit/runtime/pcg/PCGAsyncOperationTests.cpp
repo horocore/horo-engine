@@ -1,11 +1,14 @@
 #include "Horo/PCG/PCGAsyncOperation.h"
 #include "Horo/PCG/PCGErrors.h"
+#include "PCGCookedPlanTestFixtures.h"
 
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <cstdint>
 #include <future>
+#include <memory>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -242,6 +245,69 @@ namespace Horo::PCG {
         CHECK(terminal.state == PCGAsyncState::Cancelled);
         CHECK(publications == 0);
         CHECK(operations->IsDrained());
+    }
+
+    TEST_CASE("PCG async releases a cooked plan at rejection or owner completion before forgetting the record",
+              "[unit][pcg][async][plan-lease]") {
+        const auto workers = GENERATE(1U, 2U, 3U);
+        CAPTURE(workers);
+        JobSystem jobs({.workerCount = workers, .maxQueuedJobs = 1});
+        auto operations = PCGAsyncOperations::Create(jobs, {.maximumTracked = 1}).Value();
+        const auto graph = CookedPlanFixtures::Asset();
+        auto registry = CookedPlanFixtures::Registry();
+        auto compiled = CookedPlanFixtures::Compile(graph, registry.Snapshot().Value());
+        REQUIRE(compiled.HasValue());
+        auto plan = std::make_shared<const PCGCookedPlan>(std::move(compiled).Value());
+        const std::weak_ptr lease{plan};
+        auto fence = Fence();
+        fence.graph = plan->Generation();
+        fence.sourceDigest = plan->SourceDigest();
+        REQUIRE(operations->RegisterFence(fence).HasValue());
+
+        std::atomic<int> publications{0};
+        Sha256Digest published{};
+        const auto submitted = [&] {
+            auto request = Request(fence, publications);
+            request.publish = [held = std::move(plan), &published, &publications](const CancellationToken &) {
+                published = held->SourceDigest();
+                ++publications;
+                return Result<void>::Success();
+            };
+            return operations->Submit(PCGAsyncKind::Evaluate, std::move(request));
+        }();
+        if (workers == 1) {
+            RequireCode(submitted, PCGErrors::AsyncCapacityExceeded);
+            CHECK(lease.expired());
+            CHECK(publications == 0);
+            return;
+        }
+        REQUIRE(submitted.HasValue());
+        const auto id = submitted.Value();
+        // Drain only the worker. The owner still holds the exact plan until it decides publication.
+        jobs.Shutdown(ShutdownPolicy::Drain);
+        RequireCode(operations->Forget(id), PCGErrors::AsyncNotReady);
+        auto expected = PCGAsyncState::Succeeded;
+        SECTION("current publication") {}
+        SECTION("same source with a newer plan") {
+            auto replacement = fence;
+            ++replacement.planGeneration;
+            REQUIRE(operations->ReplaceFence(replacement).HasValue());
+            expected = PCGAsyncState::Stale;
+        }
+        CHECK_FALSE(lease.expired());
+        const auto first = operations->Advance(id);
+        REQUIRE(first.HasValue());
+        REQUIRE(first.Value().terminal);
+        CHECK(first.Value().terminal->state == expected);
+        if (expected == PCGAsyncState::Stale) {
+            REQUIRE(first.Value().terminal->error);
+            CHECK(first.Value().terminal->error->code.Value() == PCGErrors::AsyncStale.code.Value());
+        }
+        CHECK(lease.expired());
+        CHECK(operations->Advance(id).Value().state == expected);
+        CHECK(publications == (expected == PCGAsyncState::Succeeded ? 1 : 0));
+        CHECK(published == (expected == PCGAsyncState::Succeeded ? fence.sourceDigest : Sha256Digest{}));
+        REQUIRE(operations->Forget(id).HasValue());
     }
 
     TEST_CASE("PCG async exact source digest and replacement fence reject stale publication", "[unit][pcg][async]") {

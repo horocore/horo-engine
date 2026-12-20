@@ -10,7 +10,8 @@ int main() {
         return 1;
     nlohmann::json fixtures = nlohmann::json::array();
     for (std::size_t index = 0; index < HostErrorFixture::Descriptors.size(); ++index) {
-        const auto translated = translator->Translate(HostErrorFixture::Failure(index));
+        const auto failure = Horo::WithCause(HostErrorFixture::Failure(index), HostErrorFixture::FullCauseChain());
+        const auto translated = translator->Translate(failure);
         if (!translated)
             return 1;
         const auto gui = Horo::Hosts::TranslateGuiError(*translated, Horo::Hosts::GuiErrorSurface::Workflow);

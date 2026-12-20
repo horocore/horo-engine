@@ -99,6 +99,15 @@ namespace Horo::Assets {
         explicit AssetCookCache(const ImmutableFileStorage &files, const AssetCookLimits &limits = {}) noexcept;
 
         /**
+         * @brief Compares the borrowed storage instances without I/O.
+         * @param other Cache view to compare with this one.
+         * @return True when both views borrow the same storage object. Distinct objects may still share a namespace.
+         */
+        [[nodiscard]] bool SharesStorageWith(const AssetCookCache &other) const noexcept {
+            return &files_ == &other.files_;
+        }
+
+        /**
          * @brief Loads bounded encoded bytes through the supplied authority.
          * @param key Cache key to look up.
          * @param cancellation Cancellation token for cooperative abort.

@@ -65,6 +65,10 @@ authored network object. An entity with multiple matching owner occurrences
 is rejected because a mapping currently carries one schema. An embedding
 host can supply an explicit binding list through the same transaction.
 
+Capture the authored inventory through a lease for the current mapping revision.
+A lease retained across retirement may still describe a live Scene, but its
+earlier inventory cannot seed another client.
+
 The authority world assigns the initial slots in stable authored object order
 and stages the complete mapping privately. The normal lifecycle safe point
 publishes the mapping with its world role. Duplicate or stale bindings and
@@ -72,6 +76,11 @@ activation cancellation discard the candidate without replacing the old world.
 An authored object identity is retained as provenance. Clients do not derive
 network identities from local object order and require the authenticated
 initial state synchronization path for receiving mappings.
+
+A complete initial inventory has strictly increasing object slots. The manifest
+producer and inbox reject repeated slots even across object generations. A
+rejected record cannot spend the remaining receive budget or publish a partial
+ownership set.
 
 The initial field snapshot uses a reliable Control manifest followed by
 contiguous record segments. The manifest declares the authoritative tick,
@@ -214,6 +223,11 @@ used for authored discovery. Members without an admitted owner stay local.
 Scene travel and shutdown revoke the old grant, and the client factory receives
 no authority grant.
 
+Both creation and retirement validate distinct Scene entity slots across the
+entire cooked group, including local-only siblings. Two generations of one slot
+cannot coexist in a single transaction. Rejection leaves the published mapping
+intact.
+
 Each published Prefab mapping carries the cooked asset ID and verified
 envelope digest, the complete prepared entity count, and the member's
 position in that order. Local-only members still occupy their prepared slots.
@@ -344,6 +358,16 @@ committed grants and retires any unbound prediction history. Rebuild
 consumers of the additive Runtime API and follow the
 [RPC wire migration](networking-architecture.md#delivery-semantics-and-backpressure)
 before enabling live transfers.
+
+After a handoff, the RPC dispatcher remembers the newest matching role
+publication it observes for that occurrence. Registration, dispatch and
+retirement cannot reinstate an older revision. Retirement may read the last
+committed role after shutdown solely to retain this evidence. Pending changes
+never authorize input or advance the remembered revision. Each registered
+route also pins the local role storage generation. Replacing the role in place
+invalidates queued and incoming calls and ownership transfers, even when the
+binding values match. Revoking the route cannot adopt a publication from the
+replacement. Revoke and register the replacement explicitly before using it.
 
 Field routing evaluates the descriptor's closed `ReplicationCondition` against one
 validated pinned recipient value in constant work. `InitialOnly` depends on the typed
@@ -907,6 +931,19 @@ validation and uses an injected server-only progression commit capability. Predi
 and rollback of the same stable occurrence cannot emit a second logical mutation, and
 the listen-server client world gains no authority from process locality.
 
+### Presentation after replication
+
+The remote presentation buffer interpolates two committed poses on the delayed
+server timeline. Only the blend picks a consistent quaternion sign for half-turn
+ties. Replacing a sample with an equivalent rotation preserves the visual arc.
+The extrapolation limit includes the horizon itself. Even the smallest positive
+fraction beyond it reports a hold at the capped position.
+
+Local visual offsets use the same half-turn convention. A non-finite scale
+during extraction cancels the pending blend without moving the correction
+sequence backwards. A fresh correction may start a new blend. Extraction
+always operates on a copy of the committed transform.
+
 ## Interest Management
 
 `ReplicationScheduler` is the sole interest/priority/budget authority for an
@@ -943,6 +980,27 @@ deferred in stable object-ID order and revalidated next tick.
 Interest is a read-only routing input. It cannot grant authority, mutate Scene,
 mark values dirty or change schema compatibility. Despawn and permission revocation
 use the reserved lifecycle class rather than ordinary relevance deferral.
+
+Register all providers against one immutable query cut. Cancellation between a
+visit and emission stops the write. Revoking any contributor invalidates the
+whole union, including completed contributions. The next provider is skipped and
+actual work remains charged.
+
+A spatial subtree with identical coordinates can be rejected in one visit beyond
+the active radius. With previous membership, pruning uses the exit radius.
+In-range points still incur individual visit costs and membership checks.
+
+Each route carries its query cut. Field and streaming filters verify that
+identity before using borrowed route storage. Consume the view before reusing
+its scratch space, even within the same cut.
+
+When a temporary work grant blocks a serviceable lifecycle or deadline row, the
+first such row protects its token requirement from lower-ranked sends. Excess
+tokens remain available. An oversized row never earns this protection.
+
+Dormancy wake completion requires the selected spawn or state decision for the
+same cut and object. Sending cosmetic or control traffic leaves the pending
+state obligation intact.
 
 ### World reservations
 
@@ -1011,6 +1069,27 @@ Reconnect replaces the client session generation; disconnect cannot promote a
 client world to standalone or transfer listen-server authority. Shutdown removes
 all gameplay role views and invalidates grants before retiring worlds and sessions.
 
+### Transactional travel
+
+Transactional non-seamless travel is the 1.0 baseline for
+[NET-007.7](https://github.com/horocore/horo-engine/issues/1167).
+Seamless travel remains a future capability and is not required before NET-011.
+
+The host selects replacement Scenes locally. The server issues a fresh world
+session and authority epoch, then sends PREPARE bound to the exact prior
+world. A remote client stages the replacement privately and waits for the
+matching COMMIT. The server reserves COMMIT before local publication and
+sends it after publication. A listen server publishes both local worlds
+together at the lifecycle safe point.
+
+Cancellation or timeout before publication leaves the old world available
+while the peer remains admitted. Repeating PREPARE for the same pending
+candidate is safe. Once the client has staged a candidate, the next attempt
+must advance both its world session and its authority epoch, even after
+cancellation. A late COMMIT cannot activate a different replacement. The
+client keeps these two counters with the published world and discards them
+when that admission ends.
+
 ## Network Transport
 
 Replication submits bounded messages through the backend-neutral network runtime;
@@ -1061,6 +1140,12 @@ explicit reservations/weights. Selection uses class, deficit/age and stable obje
 ID; rotating connection start plus accumulated deficit prevents a fixed low-ID
 connection from always winning world budgets.
 
+Each dispatch decision retains the exact first tick of continuous eligibility.
+The reported age saturates at the service deadline, so two pending updates can
+share an age even when they became eligible on different ticks. A dormancy
+handoff must match the pending update's first eligible tick as well as its
+object, recipient, scheduling cut and state-bearing traffic class.
+
 Overload is bounded: stop admission at capacity, preserve control/lifecycle,
 coalesce newest replaceable unreliable state, defer lower classes with fairness,
 reject reliable queue overflow, then degrade optional frequency/classes and close a
@@ -1074,6 +1159,16 @@ missed deadlines. Only transport acceptance resets delivery age. At most one
 oldest deferred occurrence per cut enters the debugger's 32-entry schedule
 history, even when no object fits the current token balance. An obsolete
 debugger source cannot redirect observations to a replacement session.
+
+A reservation can also expire without a local handoff. On the next
+accepted cut, `overdueHandoffs` counts continuing objects whose previous
+selection remains unconfirmed past the starvation limit. The report
+identifies the oldest such occurrence, breaking ties by canonical slot.
+Read `ReplicationUpdateReport::Recovery()` for the combined response.
+It requests resynchronization even if every new reservation fits. The
+scheduler's own counters continue to describe only the current budget.
+The host owns recovery and must confirm accepted sends before advancing
+the cut. A local handoff makes no claim about delivery to the peer.
 
 For replaceable full updates, the current authority may return one
 `ReplicationUpdateActivity` per object on each resolution. Each row pins

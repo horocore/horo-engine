@@ -522,7 +522,7 @@ namespace Horo::Network {
             }
 
             /** @brief Composes a router borrowing the fixture's stable registry; the router must retire before this fixture. */
-            std::unique_ptr<InboundMessageDispatcher> Router(ImpairedTransport &transport) {
+            std::unique_ptr<InboundMessageDispatcher> Router(INetworkTransport &transport) {
                 REQUIRE_FALSE(envelopeCodecs.has_value());
                 const auto protocol = TestSupport::WireIdentity<ProtocolId>(1);
                 const auto messageId = TestSupport::WireIdentity<MessageTypeId>(2);

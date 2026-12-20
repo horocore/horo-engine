@@ -6,7 +6,9 @@
 #include <format>
 #include <limits>
 #include <new>
+#include <optional>
 #include <set>
+#include <span>
 #include <utility>
 
 namespace Horo::Application {
@@ -39,16 +41,67 @@ namespace Horo::Application {
             return {};
         }
 
-        /** @brief Preserve the source field even in consumers displaying only the primary error message. */
-        Imported Reject(const EffectImportReference &reference, const ErrorCodeDescriptor &reason, std::string_view expected) {
+        /** @brief Keep the first failure as the queue summary and every unresolved site in source order. */
+        void ReportReference(std::optional<Error> &failure, const EffectImportReference &reference, const ErrorCodeDescriptor &reason,
+                             std::string_view expected) {
             auto message = std::format("{} Expected {} {} at {} (line {}).", reason.summary, expected, reference.asset.ToString(),
                                        reference.field, reference.line);
-            auto error = MakeError(reason, message);
-            error.diagnostics.push_back({.code = DiagnosticCode{reason.code.Value()},
-                                         .message = std::move(message),
-                                         .location = {.line = reference.line},
-                                         .path = reference.field});
-            return Imported::Failure(std::move(error));
+            if (!failure)
+                failure = MakeError(reason, message);
+            failure->diagnostics.push_back({.code = DiagnosticCode{reason.code.Value()},
+                                            .message = std::move(message),
+                                            .location = {.line = reference.line},
+                                            .path = reference.field});
+        }
+
+        /** @brief Validate payload limits before planning topology or looking up any reference. */
+        Result<void> ValidateDecodedEffect(const DecodedEffectImport &decoded, std::span<const EffectNodeSchema> catalog,
+                                           const CancellationToken &cancellation) {
+            if (decoded.editorPayload.empty())
+                return Result<void>::Failure(MakeError(Invalid));
+            if (decoded.references.size() > MaximumReferences || decoded.editorPayload.size() > MaximumPayloadBytes)
+                return Result<void>::Failure(MakeError(Assets::AssetSourceErrors::Limit));
+            if (!catalog.empty() && !decoded.graph)
+                return Result<void>::Failure(MakeError(Invalid, "The graph decoder must supply the authored topology."));
+            if (decoded.graph) {
+                auto order = PlanEffectGraph(*decoded.graph, catalog, cancellation);
+                if (order.HasError())
+                    return Result<void>::Failure(std::move(order).ErrorValue());
+            }
+            return Result<void>::Success();
+        }
+
+        /** @brief Check that the source role and location can be represented in a navigable diagnostic. */
+        bool ValidReferenceSite(const EffectImportReference &reference, std::string_view expected) noexcept {
+            const auto &field = reference.field;
+            return !expected.empty() && reference.line && reference.line <= std::numeric_limits<int>::max() && !field.empty() &&
+                   field.size() <= MaximumFieldBytes && field.front() == '/' && field.find_first_of("\r\n\0", 0, 3) == std::string::npos;
+        }
+
+        /** @brief Collect every unresolved site in source order and publish unique dependencies only on success. */
+        Result<std::vector<Assets::AssetId>> ResolveDependencies(std::span<const EffectImportReference> references,
+                                                                 const Assets::AssetRegistrySnapshot &registry,
+                                                                 const CancellationToken &cancellation) {
+            using Dependencies = Result<std::vector<Assets::AssetId>>;
+            std::set<Assets::AssetId> dependencies;
+            std::optional<Error> failure;
+            for (const auto &reference : references) {
+                if (cancellation.IsCancellationRequested())
+                    return Dependencies::Failure(MakeError(Assets::AssetSourceErrors::Cancelled));
+                const auto expected = ExpectedType(reference.kind);
+                if (!ValidReferenceSite(reference, expected))
+                    return Dependencies::Failure(MakeError(Invalid));
+                const auto *record = registry.Find(reference.asset);
+                if (!record || record->type.Value() != expected)
+                    ReportReference(failure, reference, record ? WrongType : Missing, expected);
+                else
+                    dependencies.insert(reference.asset);
+            }
+            if (cancellation.IsCancellationRequested())
+                return Dependencies::Failure(MakeError(Assets::AssetSourceErrors::Cancelled));
+            if (failure)
+                return Dependencies::Failure(std::move(*failure));
+            return Dependencies::Success({dependencies.begin(), dependencies.end()});
         }
     }  // namespace
 
@@ -71,38 +124,14 @@ namespace Horo::Application {
             if (result.HasError())
                 return Imported::Failure(std::move(result).ErrorValue());
             auto decoded = std::move(result).Value();
-            if (decoded.editorPayload.empty())
-                return Imported::Failure(MakeError(Invalid));
-            if (decoded.references.size() > MaximumReferences || decoded.editorPayload.size() > MaximumPayloadBytes)
-                return Imported::Failure(MakeError(Assets::AssetSourceErrors::Limit));
-            if (!catalog_.empty() && !decoded.graph)
-                return Imported::Failure(MakeError(Invalid, "The graph decoder must supply the authored topology."));
-            if (decoded.graph) {
-                auto order = PlanEffectGraph(*decoded.graph, catalog_, cancellation);
-                if (order.HasError())
-                    return Imported::Failure(std::move(order).ErrorValue());
-            }
-            std::set<Assets::AssetId> dependencies;
-            for (const auto &reference : decoded.references) {
-                if (cancellation.IsCancellationRequested())
-                    return Imported::Failure(MakeError(Assets::AssetSourceErrors::Cancelled));
-                const auto expected = ExpectedType(reference.kind);
-                if (expected.empty() || !reference.line || reference.line > std::numeric_limits<int>::max() || reference.field.empty() ||
-                    reference.field.size() > MaximumFieldBytes || reference.field.front() != '/' ||
-                    reference.field.find_first_of("\r\n\0", 0, 3) != std::string::npos)
-                    return Imported::Failure(MakeError(Invalid));
-                const auto *record = registry_.Find(reference.asset);
-                if (!record)
-                    return Reject(reference, Missing, expected);
-                if (record->type.Value() != expected)
-                    return Reject(reference, WrongType, expected);
-                dependencies.insert(reference.asset);
-            }
-            if (cancellation.IsCancellationRequested())
-                return Imported::Failure(MakeError(Assets::AssetSourceErrors::Cancelled));
+            if (auto valid = ValidateDecodedEffect(decoded, catalog_, cancellation); valid.HasError())
+                return Imported::Failure(std::move(valid).ErrorValue());
+            auto dependencies = ResolveDependencies(decoded.references, registry_, cancellation);
+            if (dependencies.HasError())
+                return Imported::Failure(std::move(dependencies).ErrorValue());
             return Imported::Success({.type = Assets::AssetTypeId::Parse(EffectType).Value(),
                                       .editorPayload = std::move(decoded.editorPayload),
-                                      .dependencies = {dependencies.begin(), dependencies.end()}});
+                                      .dependencies = std::move(dependencies).Value()});
         } catch (const std::bad_alloc &) {
             return Imported::Failure(MakeError(Assets::AssetSourceErrors::Limit));
         } catch (...) {

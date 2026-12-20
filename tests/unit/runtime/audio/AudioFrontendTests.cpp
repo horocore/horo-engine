@@ -370,19 +370,28 @@ namespace Horo::Tests::VoiceRenderFixture {
             CHECK_FALSE(rig.frontend->Snapshot().outputTiming.opened.has_value());
         }
 
-        TEST_CASE("AudioFrontend keeps reported output evidence when an estimate is available", "[audio][frontend][timing]") {
+        TEST_CASE("AudioFrontend protects existing output evidence from backend estimates", "[audio][frontend][timing]") {
+            using enum AudioObservationQuality;
             PreviewRig rig{16, AudioLatencyProfile::Balanced, 1, AudioBackendKind::SDL3Audio};
-            rig.output->openedPlaybackLatency = {AudioObservationQuality::Reported, AudioObservationSource::BackendApi, 4'000,
-                                                 AudioMonotonicTimestamp{1, 0}};
+            auto &opened = rig.output->openedPlaybackLatency;
+            SECTION("reported hardware API value") {
+                opened = {Reported, AudioObservationSource::BackendApi, 4'000, AudioMonotonicTimestamp{1, 0}};
+            }
+            SECTION("adapter estimate") {
+                opened = {Estimated, AudioObservationSource::Adapter, 5'000, AudioMonotonicTimestamp{1, 0}};
+            }
+            SECTION("unsupported physical latency") {
+                opened.quality = Unsupported;
+            }
             rig.Activate();
-            rig.output->playbackLatency =
-                Audio::Backend::PlaybackLatencyEstimate{rig.frontend->Snapshot().device,
-                                                        {AudioObservationQuality::Estimated, AudioObservationSource::BackendApi, 3'000,
-                                                         AudioMonotonicTimestamp{1, 10}}};
+            rig.output->playbackLatency = Audio::Backend::PlaybackLatencyEstimate{rig.frontend->Snapshot().device,
+                                                                                  {Estimated, AudioObservationSource::BackendApi, 3'000,
+                                                                                   AudioMonotonicTimestamp{1, 10}}};
             REQUIRE(rig.frontend->Pump({1, 1'000'000'000}).HasValue());
             const auto report = rig.frontend->Snapshot().outputTiming.opened->observations;
-            CHECK(report.endToEndLatency.quality == AudioObservationQuality::Reported);
-            CHECK(report.endToEndLatency.nanoseconds == 4'000);
+            CHECK(report.endToEndLatency.quality == opened.quality);
+            CHECK(report.endToEndLatency.source == opened.source);
+            CHECK(report.endToEndLatency.nanoseconds == opened.nanoseconds);
             CHECK(report.capturedAt.nanoseconds == 0);
         }
 

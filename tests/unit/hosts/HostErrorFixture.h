@@ -69,4 +69,12 @@ namespace HostErrorFixture {
         error.diagnostics.push_back({DiagnosticCode{"project.translation.other"}, DiagnosticSeverity::Note, "Second finding", {}, {}});
         return WithCause(std::move(error), MakeError(Descriptors[3], "Private cause detail"));
     }
+
+    /** @brief Fill the fifteen cause slots below a host error with a private diagnostic near the leaf. */
+    inline Error FullCauseChain() {
+        auto cause = Failure(3);
+        for (int depth = 2; depth < 15; ++depth)
+            cause = WrapError(Descriptors[3], std::move(cause));
+        return cause;
+    }
 }  // namespace HostErrorFixture

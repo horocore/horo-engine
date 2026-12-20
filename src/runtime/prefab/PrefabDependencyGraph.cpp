@@ -68,6 +68,31 @@ namespace Horo::Prefab {
             return error;
         }
 
+        /** @brief Locates the first serialized member requiring this registry identity to be a prefab. */
+        Error TypeMismatch(const Assets::AssetRecord &record, const PrefabDocumentData &owner) {
+            std::string path = "/assetId";
+            if (owner.assetId != record.id) {
+                if (owner.composition->variantParent) {
+                    path = "/composition/variantParent";
+                } else {
+                    const auto &placements = owner.composition->nestedPlacements;
+                    const auto placement = std::ranges::find_if(placements, [&](const NestedPrefabPlacement &item) {
+                        return item.sourcePrefab.Asset() == record.id;
+                    });
+                    path = std::format("/composition/nestedPlacements/{}/sourceAsset", placement - placements.begin());
+                }
+            }
+            auto error = MakeError(PrefabErrors::DependencyTypeMismatch,
+                                   std::format("Prefab {} requires {} to be {} at {}, but the registry reports {}.",
+                                               owner.assetId.ToString(), record.id.ToString(), PrefabAssetType, path, record.type.Value()));
+            error.diagnostics.push_back({.code = DiagnosticCode{error.code.Value()},
+                                         .severity = DiagnosticSeverity::Note,
+                                         .message = std::string{PrefabErrors::DependencyTypeMismatch.remediationHint},
+                                         .location = {.source = owner.assetId.ToString()},
+                                         .path = std::move(path)});
+            return error;
+        }
+
         /** @brief Charges work before inserting a graph-owned item. */
         [[nodiscard]] Result<void> Charge(PrefabExpansionBudget &budget) {
             return budget.Consume(1);
@@ -119,7 +144,7 @@ namespace Horo::Prefab {
                 if (record == nullptr)
                     return Result<void>::Failure(UnavailableDependency(id, PrefabErrors::DependencyUnavailable));
                 if (record->type.Value() != PrefabAssetType)
-                    return Result<void>::Failure(MakeError(PrefabErrors::DependencyTypeMismatch));
+                    return Result<void>::Failure(TypeMismatch(*record, document));
                 if (const auto captured = CaptureNode(nodes, *record, source->sourceRevision, budget); captured.HasError())
                     return captured;
             }
@@ -194,7 +219,7 @@ namespace Horo::Prefab {
                 return Result<PrefabDependencyEdge>::Failure(UnavailableDependency(target, PrefabErrors::MissingPrefabSource, &document));
             const auto kind = DependencyKind(document, target);
             if (kind != PrefabDependencyKind::Resource && record->type.Value() != PrefabAssetType)
-                return Result<PrefabDependencyEdge>::Failure(MakeError(PrefabErrors::DependencyTypeMismatch));
+                return Result<PrefabDependencyEdge>::Failure(TypeMismatch(*record, document));
             if (kind != PrefabDependencyKind::Resource)
                 if (auto revisions = CaptureEdgeRevisions(capture, document, target, kind, source->second->sourceRevision);
                     revisions.HasError())
@@ -236,13 +261,13 @@ namespace Horo::Prefab {
     }  // namespace
 
     /** @brief Publishes only fully admitted canonical graph storage and its explicit authoring-capture evidence. */
-    PrefabDependencyGraphSnapshot::PrefabDependencyGraphSnapshot(const Assets::AssetRegistryRevision registryRevision,
+    PrefabDependencyGraphSnapshot::PrefabDependencyGraphSnapshot(const Assets::AssetRegistrySnapshot &registry,
                                                                  std::vector<PrefabDependencyNode> nodes,
                                                                  std::vector<PrefabDependencyEdge> edges,
                                                                  std::vector<PrefabDependencyEdge> reverseEdges,
                                                                  PrefabSourceRevisionPolicy policy,
                                                                  std::vector<PrefabDependencyRevisionSkew> skews) noexcept
-        : registryRevision_(registryRevision), nodes_(std::move(nodes)), edges_(std::move(edges)), reverseEdges_(std::move(reverseEdges)),
+        : registry_(registry), nodes_(std::move(nodes)), edges_(std::move(edges)), reverseEdges_(std::move(reverseEdges)),
           revisionPolicy_(policy), revisionSkews_(std::move(skews)) {}
 
     /** @copydoc PrefabDependencyGraphSnapshot::RevisionPolicy */
@@ -257,7 +282,12 @@ namespace Horo::Prefab {
 
     /** @copydoc PrefabDependencyGraphSnapshot::RegistryRevision */
     Assets::AssetRegistryRevision PrefabDependencyGraphSnapshot::RegistryRevision() const noexcept {
-        return registryRevision_;
+        return registry_.Revision();
+    }
+
+    /** @copydoc PrefabDependencyGraphSnapshot::SharesPublication */
+    bool PrefabDependencyGraphSnapshot::SharesPublication(const Assets::AssetRegistrySnapshot &registry) const noexcept {
+        return registry_.SharesPublication(registry);
     }
 
     /** @copydoc PrefabDependencyGraphSnapshot::Nodes */
@@ -383,9 +413,9 @@ namespace Horo::Prefab {
                 static_cast<void>(id);
                 canonicalNodes.push_back(std::move(node));
             }
-            return Result<PrefabDependencyGraphSnapshot>::Success(
-                PrefabDependencyGraphSnapshot{registry.Revision(), std::move(canonicalNodes), std::move(edges), std::move(reverseEdges),
-                                              revisionPolicy, std::move(skews)});
+            return Result<PrefabDependencyGraphSnapshot>::Success(PrefabDependencyGraphSnapshot{registry, std::move(canonicalNodes),
+                                                                                                std::move(edges), std::move(reverseEdges),
+                                                                                                revisionPolicy, std::move(skews)});
         }();
         if (result.HasError())
             observation.Fail(result.ErrorValue());

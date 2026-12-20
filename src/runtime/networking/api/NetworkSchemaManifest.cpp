@@ -84,24 +84,39 @@ namespace Horo::Network {
             return Result<Sha256Digest>::Success(DigestText(out.dump()));
         }
 
-        /** @brief Compare sorted declaration sets and report the first missing or differing identity on either side. */
-        template <typename T> std::uint64_t FirstChange(std::span<const T> a, std::span<const T> b) noexcept {
+        /** @brief Compare complete rows before projecting the first mismatch to its public numeric identity. */
+        template <typename T, class Identity>
+        std::uint64_t FirstChange(std::span<const T> a, std::span<const T> b, Identity identity) noexcept {
             const auto [left, right] = std::ranges::mismatch(a, b);
             if (left == a.end())
-                return right == b.end() ? 0 : right->id.Value();
+                return right == b.end() ? 0 : identity(*right);
             if (right == b.end())
-                return left->id.Value();
-            return std::min(left->id.Value(), right->id.Value());
+                return identity(*left);
+            return std::min(identity(*left), identity(*right));
         }
 
-        /** @brief A missing declaration has no single differing member. */
-        template <class T, class Members>
+        /** @brief An absent registry differs from a present registry, even if the latter has no active members. */
+        template <class Registry> bool DifferentRegistry(const Registry &left, const Registry &right) noexcept {
+            if (!left || !right)
+                return bool(left) != bool(right);
+            return left->Fingerprint() != right->Fingerprint();
+        }
+
+        /** @brief Prefer active member changes, then compare the canonical retired identities of the same declaration. */
+        template <class T, class Members, class Retired>
         NetworkSchemaDifference Difference(std::span<const T> left, std::span<const T> right, NetworkSchemaMismatch group,
-                                           NetworkSchemaMismatch member, Members members) noexcept {
+                                           NetworkSchemaMismatch member, Members members, Retired retired) noexcept {
+            const auto identity = [](const auto &row) {
+                return row.id.Value();
+            };
             const auto [a, b] = std::ranges::mismatch(left, right);
             if (a == left.end() || b == right.end() || a->id != b->id)
-                return {group, FirstChange(left, right)};
-            const auto id = FirstChange(std::span{(*a).*members}, std::span{(*b).*members});
+                return {group, FirstChange(left, right, identity)};
+            auto id = FirstChange(std::span{(*a).*members}, std::span{(*b).*members}, identity);
+            if (!id)
+                id = FirstChange(std::span{(*a).*retired}, std::span{(*b).*retired}, [](const auto value) {
+                    return value.Value();
+                });
             return {id ? member : group, a->id.Value(), id};
         }
 
@@ -141,6 +156,17 @@ namespace Horo::Network {
                     return rpc.id;
             }
             return {};
+        }
+
+        /** @brief Distinguish unavailable RPC delivery from stale or invalid candidate evidence. */
+        Result<void> RevalidateManifest(const NetworkWireSchema &schema, const NetworkSchemaCandidate &candidate,
+                                        std::string_view manifest) {
+            const auto expected = schema.Manifest(candidate);
+            if (expected.HasError())
+                return Result<void>::Failure(expected.ErrorValue());
+            if (expected.Value() != manifest)
+                return Invalid<void>();
+            return Result<void>::Success();
         }
 
         /** @brief Pin role constraints and authored requirements independently from the packaged capabilities. */
@@ -222,14 +248,14 @@ namespace Horo::Network {
             return {Version};
         const auto &a = replication_->Registered();
         const auto &b = peer.replication_->Registered();
-        if (bool(a) != bool(b) || (a && a->Fingerprint() != b->Fingerprint()))
+        if (DifferentRegistry(a, b))
             return Difference(a ? a->Schemas() : std::span<const ReplicationSchemaDescriptor>{},
                               b ? b->Schemas() : std::span<const ReplicationSchemaDescriptor>{}, Replication, Field,
-                              &ReplicationSchemaDescriptor::fields);
-        if (bool(rpcs_) != bool(peer.rpcs_) || (rpcs_ && rpcs_->Fingerprint() != peer.rpcs_->Fingerprint()))
+                              &ReplicationSchemaDescriptor::fields, &ReplicationSchemaDescriptor::tombstonedFields);
+        if (DifferentRegistry(rpcs_, peer.rpcs_))
             return Difference(rpcs_ ? rpcs_->Descriptors() : std::span<const RpcDescriptor>{},
                               peer.rpcs_ ? peer.rpcs_->Descriptors() : std::span<const RpcDescriptor>{}, Rpc, Parameter,
-                              &RpcDescriptor::parameters);
+                              &RpcDescriptor::parameters, &RpcDescriptor::tombstonedParameters);
         if (serializerDigest_ != peer.serializerDigest_)
             return {Serializer};
         return {};
@@ -277,12 +303,10 @@ namespace Horo::Network {
                                                                   const NetworkSchemaCandidate &serverTarget,
                                                                   std::string_view serverManifest) {
         using Outcome = Result<NetworkSchemaDifference>;
-        const auto a = client.Manifest(clientTarget);
-        if (a.HasError() || a.Value() != clientManifest)
-            return Invalid<NetworkSchemaDifference>();
-        const auto b = server.Manifest(serverTarget);
-        if (b.HasError() || b.Value() != serverManifest)
-            return Invalid<NetworkSchemaDifference>();
+        if (const auto a = RevalidateManifest(client, clientTarget, clientManifest); a.HasError())
+            return Outcome::Failure(a.ErrorValue());
+        if (const auto b = RevalidateManifest(server, serverTarget, serverManifest); b.HasError())
+            return Outcome::Failure(b.ErrorValue());
         using enum NetworkProjectRole;
         const auto &left = clientTarget.selection;
         const auto &right = serverTarget.selection;

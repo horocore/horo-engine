@@ -1,3 +1,4 @@
+#include "../../../support/AllocationProbe.h"
 #include "Horo/PCG/PCGErrors.h"
 #include "Horo/PCG/PCGGraphAsset.h"
 
@@ -177,6 +178,89 @@ namespace Horo::PCG {
         RequireError(SerializePCGGraphAsset(ValidAsset(), bytes.Value().size() - 1), PCGErrors::GraphSourceCapacityExceeded);
     }
 
+    TEST_CASE("PCG graph source checks remaining wire bytes before reserving declared records", "[unit][pcg][graph][decode]") {
+        auto context = Context();
+        context.tier = PCGOperationalTier::High;
+        auto data = ValidData();
+        data.tier = context.tier;
+        const auto asset = PCGGraphAsset::Create(std::move(data), context).Value();
+        const auto source = SerializePCGGraphAsset(asset).Value();
+        auto truncated = source;
+        // Schema 1.1 stores three big-endian section counts after the 34-byte prefix.
+        constexpr std::size_t header = 46;
+        std::fill(truncated.begin() + 34, truncated.begin() + header, 0);
+        const auto limits = GraphSourceLimitsForTier(context.tier).Value();
+        auto declareCount = [&](std::size_t offset, std::size_t count) {
+            truncated[offset] = static_cast<std::uint8_t>(count >> 8U);
+            truncated[offset + 1] = static_cast<std::uint8_t>(count);
+        };
+        SECTION("missing nodes") {
+            truncated.resize(header);
+            declareCount(36, limits.maximumNodes);
+        }
+        SECTION("missing edges") {
+            truncated.resize(header);
+            declareCount(40, limits.maximumEdges);
+        }
+        SECTION("missing exposed inputs") {
+            truncated.resize(header);
+            declareCount(44, limits.maximumExposedInputs);
+        }
+        SECTION("pin headers leave no bytes for the declared payload") {
+            declareCount(36, 1);
+            declareCount(header + 20, limits.maximumPinsPerNode);
+            truncated.resize(header + 26 + limits.maximumPinsPerNode * 12);
+        }
+        Horo::Tests::AllocationProbe::Measurement allocations;
+        const auto rejected = [&] {
+            Horo::Tests::AllocationProbe::ScopedMeasurement probe;
+            auto result = DeserializePCGGraphAsset(truncated, context);
+            allocations = probe.Snapshot();
+            return result;
+        }();
+        RequireError(rejected, PCGErrors::GraphSourceMalformed);
+        CHECK(allocations.largestRequest < limits.maximumPinsPerNode * sizeof(PCGGraphPin));
+        REQUIRE(DeserializePCGGraphAsset(source, context).HasValue());
+    }
+
+    TEST_CASE("PCG graph decode allocation failures preserve source bytes for retry", "[unit][pcg][graph][migration][allocation]") {
+        struct Migrator final : IPCGGraphSourceMigrator {
+            Result<std::vector<std::uint8_t>> Migrate(std::span<const std::uint8_t> source, PCGGraphSchemaVersion,
+                                                      PCGGraphSchemaVersion target, std::size_t) const override {
+                std::vector<std::uint8_t> bytes(source.begin(), source.end());
+                bytes[7] = static_cast<std::uint8_t>(target.minor);
+                return Result<std::vector<std::uint8_t>>::Success(std::move(bytes));
+            }
+        };
+
+        const Migrator migrator;
+        const auto context = Context();
+        const auto asset = ValidAsset();
+        auto source = SerializePCGGraphAsset(asset).Value();
+        SECTION("current schema") {
+            REQUIRE(source[7] == CurrentPCGGraphSchemaVersion.minor);
+        }
+        SECTION("migrated schema") {
+            source[7] = 0;
+        }
+        const auto original = source;
+        for (std::size_t failAt = 0; failAt < 128; ++failAt) {
+            CAPTURE(failAt);
+            const auto decoded = [&] {
+                Horo::Tests::AllocationProbe::ScopedFailure failure(failAt);
+                return DeserializePCGGraphAsset(source, context, &migrator);
+            }();
+            REQUIRE(source == original);
+            if (decoded.HasValue()) {
+                CHECK(failAt > 1);
+                CHECK(decoded.Value().Data() == asset.Data());
+                return;
+            }
+            RequireError(decoded, PCGErrors::GraphSourceCapacityExceeded);
+        }
+        FAIL("Graph decode did not recover within the bounded allocation sweep");
+    }
+
     TEST_CASE("PCG graph schema migration is explicit bounded and revalidated", "[unit][pcg][graph][migration]") {
         CHECK(ClassifyPCGGraphSchemaCompatibility(CurrentPCGGraphSchemaVersion) == PCGGraphSchemaCompatibility::Exact);
         CHECK(ClassifyPCGGraphSchemaCompatibility({1, 0}) == PCGGraphSchemaCompatibility::MigrationRequired);
@@ -244,6 +328,52 @@ namespace Horo::PCG {
         REQUIRE(roundTrip.HasValue());
         CHECK(roundTrip.Value().Data() == preserved.Value().Data());
         CHECK(roundTrip.Value().UnknownNodeCount() == 1);
+    }
+
+    TEST_CASE("PCG graph reload identifies the unavailable node provider and preserves inert authoring bytes",
+              "[unit][pcg][graph][compatibility]") {
+        const auto asset = ValidAsset(ValidData(7));
+        const auto bytes = SerializePCGGraphAsset(asset);
+        REQUIRE(bytes.HasValue());
+        auto context = Context();
+        const auto checkLocation = [](const Error &error) {
+            REQUIRE(error.diagnostics.size() == 1);
+            const auto &note = error.diagnostics.front();
+            CHECK(note.code.Value() == error.code.Value());
+            CHECK(note.location.source == "pcg://graph/10/revision/7/node/20");
+            CHECK(note.message == error.message);
+            CHECK(note.message.find("type 2") != std::string::npos);
+            CHECK(note.message.find("version 2.0") != std::string::npos);
+        };
+
+        SECTION("missing provider can be restored after an inert round trip") {
+            context.supportedNodeTypes = context.supportedNodeTypes.first(1);
+            const auto missing = DeserializePCGGraphAsset(bytes.Value(), context);
+            RequireError(missing, PCGErrors::GraphNodeTypeUnknown);
+            checkLocation(missing.ErrorValue());
+            context.unknownNodePolicy = PCGUnknownNodePolicy::PreserveInert;
+            const auto preserved = DeserializePCGGraphAsset(bytes.Value(), context);
+            REQUIRE(preserved.HasValue());
+            CHECK_FALSE(preserved.Value().IsCookEligible());
+            CHECK(preserved.Value().UnknownNodeCount() == 1);
+            REQUIRE(SerializePCGGraphAsset(preserved.Value()).Value() == bytes.Value());
+        }
+        SECTION("known incompatible versions remain rejected under inert policy") {
+            auto catalog = SupportedTypes();
+            catalog.back().minimumVersion = {2, 1};
+            catalog.back().maximumVersion = {2, 4};
+            context.supportedNodeTypes = catalog;
+            context.unknownNodePolicy = PCGUnknownNodePolicy::PreserveInert;
+            const auto skew = DeserializePCGGraphAsset(bytes.Value(), context);
+            RequireError(skew, PCGErrors::GraphSourceVersionUnsupported);
+            checkLocation(skew.ErrorValue());
+            CHECK(skew.ErrorValue().message.find("2.1 to 2.4") != std::string::npos);
+        }
+
+        const auto restored = DeserializePCGGraphAsset(bytes.Value(), Context());
+        REQUIRE(restored.HasValue());
+        CHECK(restored.Value().IsCookEligible());
+        CHECK(restored.Value().Data() == asset.Data());
     }
 
     TEST_CASE("PCG graph validation rejects duplicate semantic identities and exposed bindings", "[unit][pcg][graph][duplicates]") {

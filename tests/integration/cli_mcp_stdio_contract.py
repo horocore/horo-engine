@@ -246,6 +246,26 @@ def run_windows_interrupts(executable):
             checks.assertEqual((process.returncode, output), (7, b""), diagnostics)
 
 
+def check_blocked_mcp_output(cli, checks):
+    """The invocation deadline must interrupt a reply even when the pipe stays full."""
+    if os.name == "nt":
+        return
+    read_end, write_end = os.pipe()
+    with os.fdopen(read_end, "rb", buffering=0), os.fdopen(write_end, "wb", buffering=0) as writer:
+        os.set_blocking(write_end, False)
+        while writer.write(bytes(4096)):
+            pass
+        os.set_blocking(write_end, True)
+        with cli.start(["mcp", "serve", "--timeout-ms", "500", "--output", "json"], stdout=writer) as process:
+            process.stdin.write(b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n')
+            process.stdin.flush()
+            # Keep both pipes open. The independent per-write timeout is five seconds.
+            process.wait(timeout=3)
+            _, diagnostics = process.communicate(timeout=5)
+            checks.assertEqual(process.returncode, 8, diagnostics)
+            checks.assertIn(b"cli.execution_timed_out", diagnostics)
+
+
 def check_timeout(cli, checks):
     """Observe a native deadline with stdin held open and no protocol frames."""
     with cli.start(["mcp", "serve", "--timeout-ms", "150", "--output", "json"]) as process:
@@ -271,6 +291,7 @@ def run(executable):
     check_closed_progress_output(cli, checks)
     check_authority(cli, checks)
     check_interrupts(cli, checks)
+    check_blocked_mcp_output(cli, checks)
     check_timeout(cli, checks)
 
 

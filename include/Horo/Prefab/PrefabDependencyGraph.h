@@ -5,7 +5,7 @@
  * @brief Immutable revision-pinned prefab dependency graph and closure queries.
  */
 
-#include "Horo/Assets/AssetRegistryRevision.h"
+#include "Horo/Assets/AssetRegistryReadSnapshot.h"
 #include "Horo/Prefab/PrefabDocument.h"
 
 #include <compare>
@@ -13,10 +13,6 @@
 #include <optional>
 #include <span>
 #include <vector>
-
-namespace Horo::Assets {
-    class AssetRegistrySnapshot;
-}
 
 namespace Horo::Prefab {
     /** @brief Semantic role of one direct dependency owned by a prefab source. */
@@ -72,6 +68,10 @@ namespace Horo::Prefab {
     public:
         /** @brief Returns the Asset Registry revision captured during construction. @return Pinned registry revision. */
         [[nodiscard]] Assets::AssetRegistryRevision RegistryRevision() const noexcept;
+        /** @brief Checks whether the graph was built from this exact live registry publication.
+         * @param registry Snapshot supplied by the consuming operation.
+         * @return True for copies of the original publication, independent of registry-local revision numbers. */
+        [[nodiscard]] bool SharesPublication(const Assets::AssetRegistrySnapshot &registry) const noexcept;
         /** @brief Returns all graph nodes in ascending AssetId order. @return Borrowed immutable nodes. */
         [[nodiscard]] std::span<const PrefabDependencyNode> Nodes() const noexcept;
         /** @brief Returns all graph edges in source, target and kind order. @return Borrowed immutable edges. */
@@ -107,11 +107,11 @@ namespace Horo::Prefab {
                                                                                 const PrefabLimitProfile &, const PrefabMetricHandles &,
                                                                                 PrefabSourceRevisionPolicy);
 
-        PrefabDependencyGraphSnapshot(Assets::AssetRegistryRevision registryRevision, std::vector<PrefabDependencyNode> nodes,
+        PrefabDependencyGraphSnapshot(const Assets::AssetRegistrySnapshot &registry, std::vector<PrefabDependencyNode> nodes,
                                       std::vector<PrefabDependencyEdge> edges, std::vector<PrefabDependencyEdge> reverseEdges,
                                       PrefabSourceRevisionPolicy policy, std::vector<PrefabDependencyRevisionSkew> skews) noexcept;
 
-        Assets::AssetRegistryRevision registryRevision_{};
+        Assets::AssetRegistrySnapshot registry_;
         std::vector<PrefabDependencyNode> nodes_;
         std::vector<PrefabDependencyEdge> edges_;
         std::vector<PrefabDependencyEdge> reverseEdges_;

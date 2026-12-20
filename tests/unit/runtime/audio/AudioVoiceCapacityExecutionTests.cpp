@@ -42,7 +42,8 @@ namespace Horo::Audio {
                                                          .maximumPhysicalVoices = capacity,
                                                          .mode = mode,
                                                          .time = {1, 100},
-                                                         .voices = candidates};
+                                                         .voices = candidates,
+                                                         .maximumVirtualVoices = 1};
                 const auto before = Tests::AllocationProbe::Count();
                 const auto result = EvaluateAudioVoiceAdmission(request);
                 const auto after = Tests::AllocationProbe::Count();
@@ -53,15 +54,18 @@ namespace Horo::Audio {
         };
 
         /** @brief Recycle a detached owner and reject controls issued against the retired generation. */
-        void ReuseSlot(CapacityRig &rig, std::optional<AudioVoicePlayback> &selected, const AudioVoiceHandle victim) {
+        void ReuseSlot(CapacityRig &rig, std::optional<AudioVoicePlayback> &selected, const AudioVoiceHandle victim,
+                       const AudioVoiceControl start = AudioVoiceControl::Start) {
             selected.reset();  // This exclusive test host has no queued callback/mixer borrows.
             selected.emplace(Playback(rig.registry, rig.samples));
             CHECK(selected->Voice().slot == victim.slot);
             CHECK(selected->Voice().generation != victim.generation);
             CHECK(rig.registry.State(victim).HasError());
             CHECK(selected->Apply({victim, AudioVoiceControl::Cancel}) == &AudioErrors::HandleStale);
-            Control(*selected, AudioVoiceControl::Start);
-            CHECK(selected->Render(rig.samples.Destination(16)).produced == 16);
+            Control(*selected, start);
+            const auto rendered = selected->Render(rig.samples.Destination(16));
+            REQUIRE(rendered.error == nullptr);
+            CHECK(rendered.produced == (start == AudioVoiceControl::Start ? 16U : 0U));
         }
 
         /** @brief The retirement callback reports exactly one terminal edge without reclaiming its PCM owner. */
@@ -97,17 +101,48 @@ namespace Horo::Audio {
             ReuseSlot(rig, selected, victim);
         }
 
-        /** @brief Virtual admission consumes its own logical slot while leaving every physical owner running. */
+        /** @brief A paused virtual voice still holds its logical slot and the single virtual reservation. */
+        void CheckVirtualCapacity(CapacityRig &rig, const AudioVoiceState expected) {
+            auto &candidate = rig.candidates.back();
+            candidate.snapshot = rig.registry.Snapshot(candidate.snapshot.voice).Value();
+            REQUIRE(candidate.snapshot.state == expected);
+            CHECK(rig.registry.CreateVoice().HasError());
+            const auto decision = rig.Decide(AudioConcurrencyMode::Virtualize);
+            CHECK(decision.action == AudioVoiceAdmissionAction::Reject);
+            CHECK(decision.reason == AudioVoiceAdmissionReason::VirtualCapacity);
+            CHECK_FALSE(decision.victim.has_value());
+        }
+
+        /** @brief Keep the fractional cursor immediately before the loop boundary while the virtual budget is full. */
         void AdmitVirtual(CapacityRig &rig) {
-            auto extra = Playback(rig.registry, rig.samples, 0.5, {true, 3, 7});
-            Control(extra, AudioVoiceControl::StartVirtual);
-            const auto rendered = extra.Render(rig.samples.Destination(40));
+            using enum AudioVoiceControl;
+            std::optional extra{Playback(rig.registry, rig.samples, 0.5, {true, 3, 7})};
+            const auto original = extra->Voice();
+            Control(*extra, StartVirtual);
+            rig.candidates.push_back(
+                {.snapshot = rig.registry.Snapshot(original).Value(), .admissionOrder = rig.capacity + 1U, .physical = false});
+            const auto rendered = extra->Render(rig.samples.Destination(45));
             REQUIRE(rendered.error == nullptr);
             CHECK(rendered.produced == 0);
-            CHECK(extra.Cursor().frame == 4);
-            CHECK(extra.Cursor().fraction == 0.0);
-            CHECK(rig.registry.State(extra.Voice()).Value() == AudioVoiceState::Virtual);
-            CHECK(rig.registry.CreateVoice().HasError());
+            CHECK(extra->Cursor().frame == 6);
+            CHECK(extra->Cursor().fraction == 0.5);
+            CheckVirtualCapacity(rig, AudioVoiceState::Virtual);
+            Control(*extra, Pause);
+            REQUIRE(extra->Render(rig.samples.Destination(16)).error == nullptr);
+            CHECK(extra->Cursor().frame == 6);
+            CHECK(extra->Cursor().fraction == 0.5);
+            CheckVirtualCapacity(rig, AudioVoiceState::Paused);
+            Control(*extra, Resume);
+            REQUIRE(extra->Render(rig.samples.Destination(1)).error == nullptr);
+            CHECK(extra->Cursor().frame == 3);
+            CHECK(extra->Cursor().fraction == 0.0);
+            CheckVirtualCapacity(rig, AudioVoiceState::Virtual);
+
+            CheckRetirement(*extra, rig.samples, Cancel);
+            extra.reset();
+            rig.candidates.pop_back();
+            REQUIRE(rig.Decide(AudioConcurrencyMode::Virtualize).action == AudioVoiceAdmissionAction::AdmitVirtual);
+            ReuseSlot(rig, extra, original, StartVirtual);
         }
 
         /** @brief Every logical slot can be admitted again after the exclusive processing owners retire. */

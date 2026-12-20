@@ -170,10 +170,23 @@ namespace Horo::Network {
                                  NetworkPhysicsLimits limits, NetworkPredictionPosition activation);
         [[nodiscard]] Result<NetworkPredictionPosition> Position(const NetworkPhysicsScope &current,
                                                                  const NetworkInputAcknowledgement *receipt = nullptr) const;
-        [[nodiscard]] Result<Physics::PhysicsStateSnapshotLease> Decode(const NetworkPhysicsScope &current, Physics::PhysicsWorld &world,
+        /** @brief Match the live activation and receipt before charging one replay attempt. */
+        [[nodiscard]] Result<NetworkPredictionPosition> AdmitCorrection(const NetworkPhysicsScope &current, Physics::PhysicsWorld &world,
                                                                         const NetworkPhysicsCorrection &correction,
-                                                                        const CancellationToken &cancellation,
-                                                                        std::optional<std::uint64_t> frame = {});
+                                                                        std::optional<std::uint64_t> frame);
+        /** @brief Check the retained correction anchor and latest world publication without decoding the payload. */
+        [[nodiscard]] Result<void> ValidateAnchor(Physics::PhysicsWorld &world, std::uint64_t tick, std::uint64_t produced) const;
+        /** @brief Validate the receipt, live branch, cancellation and payload hash before replay planning. */
+        [[nodiscard]] Result<void> ValidateCorrection(const NetworkPhysicsScope &current, Physics::PhysicsWorld &world,
+                                                      const NetworkPhysicsCorrection &correction, const CancellationToken &cancellation,
+                                                      std::optional<std::uint64_t> frame = {});
+        /** @brief Decode the validated envelope only when the requested work fits the operation budget. */
+        [[nodiscard]] Result<Physics::PhysicsStateSnapshotLease> Decode(Physics::PhysicsWorld &world,
+                                                                        const NetworkPhysicsCorrection &correction) const;
+        /** @brief Gather the entire pending suffix or return its terminal recovery reason without acquiring a snapshot. */
+        [[nodiscard]] std::optional<NetworkPhysicsRecovery> PrepareReplayFrames(Input::SimulationTick first,
+                                                                                std::span<Physics::PhysicsResimulationFrame> frames,
+                                                                                std::size_t &commands) const noexcept;
         [[nodiscard]] std::span<Physics::PhysicsStructuralCommand> Commands(Input::SimulationTick tick) const noexcept;
         void Clear() noexcept;
         void Retire() const noexcept;

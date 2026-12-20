@@ -90,6 +90,48 @@ namespace Horo::Prefab {
         CHECK(!lease.Artifact().Bytes().empty());
     }
 
+    TEST_CASE("Concurrent exact prefab requests share one template slot and retain independent cancellation",
+              "[prefab][provider][shared]") {
+        Fixture fixture({.maximumOutstanding = 2, .maximumConcurrentLoads = 2, .maximumTemplates = 1});
+        fixture.bytes.Block();
+        auto first = fixture.Load();
+        auto second = fixture.Load();
+        fixture.PumpUntil([&] {
+            return fixture.bytes.Entered();
+        });
+        SECTION("both consumers receive one verified allocation") {
+            fixture.bytes.Release();
+            fixture.PumpUntil([&] {
+                return first.State() != PrefabTemplateLoadState::Loading && second.State() != PrefabTemplateLoadState::Loading;
+            });
+            const auto a = fixture.provider.TakeResult(first);
+            const auto b = fixture.provider.TakeResult(second);
+            REQUIRE(a.HasValue());
+            REQUIRE(b.HasValue());
+            CHECK(a.Value().Template() == b.Value().Template());
+            CHECK_FALSE(fixture.bytes.Entered(3));
+        }
+        SECTION("cancelling the producer leaves the other request retryable") {
+            first.RequestCancel();
+            fixture.bytes.Release();
+            fixture.PumpUntil([&] {
+                return second.State() != PrefabTemplateLoadState::Loading;
+            });
+            CHECK(fixture.provider.TakeResult(first).HasError());
+            CHECK(fixture.provider.TakeResult(second).HasValue());
+        }
+        SECTION("cancelling the waiter leaves the producer admitted") {
+            second.RequestCancel();
+            fixture.bytes.Release();
+            fixture.PumpUntil([&] {
+                return first.State() != PrefabTemplateLoadState::Loading;
+            });
+            CHECK(fixture.provider.TakeResult(first).HasValue());
+            CHECK(fixture.provider.TakeResult(second).HasError());
+            CHECK_FALSE(fixture.bytes.Entered(3));
+        }
+    }
+
     TEST_CASE("Foreign and stale template requests cannot acquire scene admission", "[prefab][provider]") {
         Fixture fixture;
         auto lease = fixture.Ready();

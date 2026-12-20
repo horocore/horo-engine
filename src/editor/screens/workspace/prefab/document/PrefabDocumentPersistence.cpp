@@ -149,7 +149,7 @@ namespace Horo::Editor {
                                       accepted_,
                                       state_,
                                       {}};
-        return Return::Success(PrefabRecoveryCheckpoint{std::move(record), source_, limits_, acceptedRecovery_});
+        return Return::Success(PrefabRecoveryCheckpoint{std::move(record), source_, limits_, acceptedRecovery_, recoveryObservation_});
     }
 
     /** @copydoc WritePrefabRecovery */
@@ -159,6 +159,8 @@ namespace Horo::Editor {
         using Return = Result<std::shared_ptr<const DocumentRecoveryRecord>>;
         if (cancellation.IsCancellationRequested())
             return Return::Failure(JobCancelled().ErrorValue());
+        if (!checkpoint.source || checkpoint.source->Data().assetId != checkpoint.record.asset)
+            return Return::Failure(MakeError(Prefab::PrefabErrors::IdentityInvalid));
         if (auto validated = checkpoint.source->ValidateLimits(checkpoint.limits); validated.HasError())
             return Return::Failure(validated.ErrorValue());
         auto encoded = checkpoint.source->SerializeCanonical();
@@ -168,18 +170,25 @@ namespace Horo::Editor {
             return Return::Failure(JobCancelled().ErrorValue());
         auto record = std::make_shared<DocumentRecoveryRecord>(checkpoint.record);
         const auto bytes = std::as_bytes(std::span(encoded.Value()));
+        if (ComputeSha256(bytes) != record->state)
+            return Return::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
         record->payload.assign(bytes.begin(), bytes.end());
         const auto published = checkpoint.acceptedRecovery ? recovery.ReplaceAccepted(*record, *checkpoint.acceptedRecovery, cancellation)
                                                            : recovery.WriteWithReceipt(*record, cancellation);
         return published.HasError() ? Return::Failure(published.ErrorValue()) : Return::Success(std::move(record));
     }
 
+    /** @copydoc PrefabDocumentSession::OwnsRecovery */
+    bool PrefabDocumentSession::OwnsRecovery(const DocumentRecoveryRecord &record) const noexcept {
+        return record.sessionOwner == owner_ && record.sessionGeneration == identity_.instance.Value() &&
+               record.document == identity_.key && record.asset == source_->Data().assetId;
+    }
+
     /** @copydoc PrefabDocumentSession::AcknowledgeRecovery */
     bool PrefabDocumentSession::AcknowledgeRecovery(const PrefabRecoveryCheckpoint &checkpoint) noexcept {
         const auto &record = checkpoint.record;
-        if (closed_ || thread_ != std::this_thread::get_id() || record.sessionOwner != owner_ ||
-            record.sessionGeneration != identity_.instance.Value() || record.document != identity_.key ||
-            record.acceptedSource != accepted_ || record.revision < recoveryRevision_ || record.revision > revision_ ||
+        if (closed_ || thread_ != std::this_thread::get_id() || !OwnsRecovery(record) || record.acceptedSource != accepted_ ||
+            record.revision < recoveryRevision_ || record.revision > revision_ || checkpoint.observation != recoveryObservation_ ||
             checkpoint.acceptedRecovery != acceptedRecovery_)
             return false;
         recoveryRevision_ = record.revision;
@@ -215,13 +224,13 @@ namespace Horo::Editor {
             return Result<void>::Failure(record.ErrorValue());
         if (!record.Value())
             return Result<void>::Success();
-        const bool owned = record.Value()->sessionOwner == owner_ && record.Value()->sessionGeneration == identity_.instance.Value();
+        const bool owned = OwnsRecovery(*record.Value());
         if (const bool accepted = acceptedRecovery_ && *record.Value() == *acceptedRecovery_; !owned && !accepted)
             return Result<void>::Success();
         auto discarded = recovery.Discard(*record.Value());
         if (discarded.HasValue()) {
             acceptedRecovery_.reset();
-            recoveryRevision_ = 0;
+            RetireRecovery();
         }
         return discarded;
     }
@@ -237,10 +246,9 @@ namespace Horo::Editor {
         DocumentRecoveryService recovery(root_, mutations, files);
         if (auto discarded = recovery.Discard(record); discarded.HasError())
             return discarded;
-        if ((record.sessionOwner == owner_ && record.sessionGeneration == identity_.instance.Value()) ||
-            (acceptedRecovery_ && *acceptedRecovery_ == record)) {
+        if (OwnsRecovery(record) || (acceptedRecovery_ && *acceptedRecovery_ == record)) {
             acceptedRecovery_.reset();
-            recoveryRevision_ = 0;
+            RetireRecovery();
         }
         return Result<void>::Success();
     }

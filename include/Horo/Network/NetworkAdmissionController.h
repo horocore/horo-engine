@@ -27,6 +27,13 @@ namespace Horo::Network {
         Count
     };
 
+    /** @brief Bounded server load at an owner safe point, including pending handshakes and no peer identities. */
+    struct NetworkServerAdmission final {
+        std::size_t peers{};
+        bool available{};
+        bool accepting{};
+    };
+
     /** @brief Peer-local event outcome; rejection is not an infrastructure/frame failure. */
     enum class AdmissionEventDisposition : std::uint8_t {
         Ignored,
@@ -183,6 +190,12 @@ namespace Horo::Network {
         ~NetworkAdmissionController();
         NetworkAdmissionController(const NetworkAdmissionController &) = delete;
         NetworkAdmissionController &operator=(const NetworkAdmissionController &) = delete;
+        /** @brief Check server policy, remaining shared slots and drain state.
+         * @return Empty evidence for a stopped, client-only or foreign-thread controller.
+         */
+        [[nodiscard]] NetworkServerAdmission ServerAdmission() const noexcept;
+        /** @brief Stop inbound admission on the owner thread. Existing active peers may finish. */
+        void StopAccepting() noexcept;
         /** @brief Start a bounded owner-clock poll, expire pending/active peers and publish parse budgets. @return Typed lifecycle result.
          */
         [[nodiscard]] Result<void> BeginPoll(std::uint64_t nowTick);

@@ -231,6 +231,22 @@ namespace Horo::Runtime::Ui {
             REQUIRE(Extract(extractor, tree, Descriptor(tree), projection).HasError());
         }
 
+        TEST_CASE("UI render extraction rejects undrawable alpha masks without spending the revision", "[runtime_ui][render_snapshot]") {
+            auto tree = Tree();
+            auto extractor = Extractor(1);
+            auto projection = CompleteProjection(tree);
+            const auto descriptor = Descriptor(tree);
+            auto &mask = projection.resources[projection.masks.front().resource];
+            for (const auto residency : {UiImageResidencyState::Unresolved, UiImageResidencyState::Loading, UiImageResidencyState::Failed,
+                                         UiImageResidencyState::MissingFallback}) {
+                mask.residency = residency;
+                RequireError(Extract(extractor, tree, descriptor, projection), UiErrors::RenderResourceReferenceInvalid);
+            }
+            mask.residency = UiImageResidencyState::MissingFallback;
+            mask.fallback = UiImageFallbackPolicy::Transparent;
+            REQUIRE(Extract(extractor, tree, descriptor, projection).HasValue());
+        }
+
         TEST_CASE("UI render extraction validates clips masks and finite transforms", "[runtime_ui][render_snapshot]") {
             auto tree = Tree();
             auto extractor = Extractor();

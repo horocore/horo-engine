@@ -1,3 +1,4 @@
+#include "AllocationProbe.h"
 #include "Horo/Assets/AssetProvider.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/WorldStreaming/StreamingCellAssetRequest.h"
@@ -13,6 +14,7 @@
 #include <string>
 #include <thread>
 #include <type_traits>
+#include <utility>
 
 namespace Horo::WorldStreaming {
     namespace {
@@ -164,6 +166,111 @@ namespace Horo::WorldStreaming {
         RequireError(request.TakeResult(), WorldStreamingErrors::CellAssetRequestConsumed);
         static_assert(!std::is_copy_constructible_v<StreamingCellAssetRequest>);
         static_assert(std::is_move_constructible_v<StreamingCellAssetRequest>);
+    }
+
+    TEST_CASE("Cell publication allocation stays bounded as ready payloads grow under queue pressure",
+              "[unit][world_streaming][asset_request][budget]") {
+        const RequestFixture fixture;
+        const auto measure = [&](std::size_t payloadBytes) {
+            Assets::MemoryAssetProvider provider;
+            for (std::size_t i = 0; i < fixture.ids.size(); ++i)
+                provider.Insert(fixture.ids[i], std::vector<std::uint8_t>(payloadBytes, static_cast<std::uint8_t>(i + 1)));
+            JobSystem jobs{{.workerCount = 0, .maxQueuedJobs = fixture.ids.size()}};
+            Assets::AssetLoadService service{jobs, provider, fixture.ids.size()};
+            const auto context = AssetRequestContext();
+            auto request = RequestStreamingCellAssets(service, fixture.registry, fixture.manifest, fixture.candidate, context).Value();
+            const auto overflow = service.LoadAsync(fixture.registry, fixture.ids.front());
+            REQUIRE(overflow.HasError());
+            CHECK(overflow.ErrorValue().code.Value() == "asset.load.queue_full");
+            constexpr auto normal = static_cast<std::size_t>(JobPriority::Normal);
+            REQUIRE(jobs.AdmissionSnapshot().queued[normal] == fixture.ids.size());
+            jobs.Shutdown(ShutdownPolicy::Drain);
+            REQUIRE(request.State() == StreamingCellAssetRequestState::Ready);
+
+            // Count owner-thread allocation requests during publication only, excluding provider reads and scheduler work.
+            const auto operation = PreparingLoad(context.operation);
+            Tests::AllocationProbe::Measurement allocations;
+            const auto result = [&] {
+                Tests::AllocationProbe::ScopedMeasurement probe;
+                auto batch = request.TakeCurrentResult(context.request, operation, fixture.registry);
+                allocations = probe.Snapshot();
+                return batch;
+            }();
+            REQUIRE(result.HasValue());
+            REQUIRE(result.Value().assets.size() == fixture.ids.size());
+            for (std::size_t i = 0; i < fixture.ids.size(); ++i) {
+                const auto &asset = result.Value().assets[i];
+                CHECK(asset.asset == fixture.ids[i]);
+                REQUIRE(asset.bytes.size() == payloadBytes);
+                CHECK(asset.bytes.front() == i + 1);
+                CHECK(asset.bytes.back() == i + 1);
+            }
+            RequireError(request.TakeResult(), WorldStreamingErrors::CellAssetRequestConsumed);
+            return allocations;
+        };
+
+        constexpr std::size_t smallPayload = 4096;
+        const auto small = measure(smallPayload);
+        const auto large = measure(256 * 1024);
+        CHECK(small.requestedBytes < smallPayload);
+        CHECK(large.requests == small.requests);
+        CHECK(large.requestedBytes == small.requestedBytes);
+    }
+
+    TEST_CASE("Cell asset batch allocation failure preserves every ready child for retry or cancellation",
+              "[unit][world_streaming][asset_request][failure]") {
+        RequestFixture fixture;
+        Assets::MemoryAssetProvider provider;
+        provider.Insert(Asset(4), {4});
+        provider.Insert(Asset(5), {5});
+        provider.Insert(Asset(6), {6});
+        LoadHarness loads{provider, 2};
+        auto request = Submit(loads, fixture).Value();
+        WaitTerminal(request);
+        REQUIRE(request.State() == StreamingCellAssetRequestState::Ready);
+        const auto id = AssetRequestContext().request;
+        const auto operation = PreparingLoad(Operation());
+        const auto failed = [&] {
+            Tests::AllocationProbe::ScopedFailure failBatch;
+            return request.TakeCurrentResult(id, operation, fixture.registry);
+        }();
+        RequireError(failed, WorldStreamingErrors::CellAssetRequestCapacityExceeded);
+        REQUIRE(request.State() == StreamingCellAssetRequestState::Ready);
+
+        const auto verifyRetry = [&](StreamingCellAssetRequest &owner) {
+            const auto retry = owner.TakeCurrentResult(id, operation, fixture.registry);
+            REQUIRE(retry.HasValue());
+            CHECK(retry.Value().registryRevision == fixture.registry.Revision());
+            REQUIRE(retry.Value().assets.size() == fixture.ids.size());
+            for (std::size_t i = 0; i < fixture.ids.size(); ++i) {
+                CHECK(retry.Value().assets[i].asset == fixture.ids[i]);
+                CHECK(retry.Value().assets[i].bytes == std::vector<std::uint8_t>{static_cast<std::uint8_t>(4 + i)});
+            }
+        };
+        SECTION("retry with the same authority") {
+            verifyRetry(request);
+        }
+        SECTION("a second allocation failure still allows ownership transfer and publication") {
+            const auto failedAgain = [&] {
+                Tests::AllocationProbe::ScopedFailure failBatch;
+                return request.TakeResult();
+            }();
+            RequireError(failedAgain, WorldStreamingErrors::CellAssetRequestCapacityExceeded);
+            auto successor = std::move(request);
+            RequireError(request.TakeResult(), WorldStreamingErrors::CellAssetRequestLifecycleUnavailable);
+            REQUIRE(successor.State() == StreamingCellAssetRequestState::Ready);
+            verifyRetry(successor);
+            RequireError(successor.TakeResult(), WorldStreamingErrors::CellAssetRequestConsumed);
+            return;
+        }
+        SECTION("registry replaced before retry") {
+            RequireError(request.TakeCurrentResult(id, operation, Registry(fixture.ids)), WorldStreamingErrors::CellAssetRequestStale);
+        }
+        SECTION("cancel before retry") {
+            REQUIRE(request.RequestCancel().HasValue());
+            RequireError(request.TakeResult(), WorldStreamingErrors::CellAssetRequestCancelled);
+        }
+        RequireError(request.TakeResult(), WorldStreamingErrors::CellAssetRequestConsumed);
     }
 
     TEST_CASE("Cell asset request rejects stale bounded and unavailable input transactionally",
@@ -500,6 +607,99 @@ namespace Horo::WorldStreaming {
         REQUIRE(scheduler.ReservedCapacityUnits() == 0);
         REQUIRE(owner.RequiresFreshAttempt());
         REQUIRE_FALSE(published);
+    }
+
+    namespace {
+        /** @brief Two independently prepared destinations refer to the same third cell in one partition. */
+        CookedWorldIndexManifest OverlappingManifest() {
+            const auto original = Manifest();
+            const auto &world = original.Descriptor();
+            auto descriptor = WorldPartitionDescriptor::Create(world.Version(), world.Partition(), world.Bounds(), world.Grid(),
+                                                               world.Layers(), world.Cells(), {2, 4, 16})
+                                  .Value();
+            const std::array shared{Cell(2)};
+            const std::array cells{CookedWorldCellManifestCandidate{Cell(), 48, 128, 99, Hash(), shared},
+                                   CookedWorldCellManifestCandidate{Cell(1), 48, 128, 99, Hash(8), shared},
+                                   CookedWorldCellManifestCandidate{Cell(2), 1, 1, 2, Hash(9), {}}};
+            auto manifest = CookedWorldIndexManifest::Create(std::move(descriptor), cells, {3, 1, 2, 257, 97});
+            REQUIRE(manifest.HasValue());
+            return std::move(manifest).Value();
+        }
+
+        /** @brief Delay only the departing cell. Its late success must be suppressed when service shutdown cancels it. */
+        struct HandoffProvider final : KnownAssetProvider {
+            mutable std::atomic<bool> entered{};
+            mutable std::atomic<bool> cancelled{};
+            mutable std::atomic<unsigned> sharedReads{};
+
+            Result<std::vector<std::uint8_t>> Load(Assets::AssetId id, const CancellationToken &stop) const override {
+                if (id == Asset(4)) {
+                    entered.store(true);
+                    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+                    while (!stop.IsCancellationRequested() && std::chrono::steady_clock::now() < deadline)
+                        std::this_thread::yield();
+                    cancelled.store(stop.IsCancellationRequested());
+                }
+                if (id == Asset(6))
+                    ++sharedReads;
+                return Result<std::vector<std::uint8_t>>::Success({id.Bytes().back()});
+            }
+        };
+    }  // namespace
+
+    TEST_CASE("A destination retains its shared asset while shutdown drains a late departing cell",
+              "[unit][world_streaming][asset_request][shutdown][handoff]") {
+        const auto manifest = OverlappingManifest();
+        const auto registry = Registry(std::array{Asset(4), Asset(5), Asset(6)});
+        auto context = Context();
+        context.operation.fence.cell = Cell(1);
+        const auto payloads = Payloads();
+        auto header = Header(payloads);
+        header.cell = Cell(1);
+        header.artifactHash = Hash(8);
+        const auto destination = PrepareStreamingCellCandidate(manifest, context, header);
+        REQUIRE(destination.HasValue());
+        auto next = AssetRequestContext();
+        next.request = IdentityFrom<StreamingCellAssetRequestId>(4);
+        next.operation = context.operation;
+        const auto retained = [&] {
+            HandoffProvider provider;
+            LoadHarness loads{provider, 2, 4};
+            auto origin = RequestStreamingCellAssets(loads.Service(), registry, manifest, Candidate(manifest), AssetRequestContext());
+            REQUIRE(origin.HasValue());
+            auto departing = std::move(origin).Value();
+            WaitForReadSignal(provider.entered);
+            auto submitted = RequestStreamingCellAssets(loads.Service(), registry, manifest, destination.Value(), next);
+            REQUIRE(submitted.HasValue());
+            auto arriving = std::move(submitted).Value();
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+            while ((arriving.State() == StreamingCellAssetRequestState::Loading || provider.sharedReads.load() < 2) &&
+                   std::chrono::steady_clock::now() < deadline)
+                std::this_thread::yield();
+            REQUIRE(provider.sharedReads.load() == 2);
+            REQUIRE(departing.State() == StreamingCellAssetRequestState::Loading);
+            auto batch = arriving.TakeCurrentResult(next.request, PreparingLoad(next.operation), registry);
+            REQUIRE(batch.HasValue());
+            loads.Service().Shutdown();
+            loads.Service().Shutdown();
+            REQUIRE(provider.cancelled.load());
+            CHECK(departing.State() == StreamingCellAssetRequestState::Cancelled);
+            const auto late = departing.TakeResult();
+            REQUIRE(late.HasError());
+            CHECK(late.ErrorValue().code.Value() == "asset.load.cancelled");
+            RequireError(departing.TakeResult(), WorldStreamingErrors::CellAssetRequestConsumed);
+            const auto retry = RequestStreamingCellAssets(loads.Service(), registry, manifest, destination.Value(), next);
+            REQUIRE(retry.HasError());
+            CHECK(retry.ErrorValue().code.Value() == "asset.load.shutdown");
+            return std::move(batch).Value();
+        }();
+        CHECK(retained.request == next.request);
+        CHECK(retained.operation == next.operation);
+        REQUIRE(retained.assets.size() == 2);
+        CHECK(retained.assets[0].asset == Asset(5));
+        CHECK(retained.assets[0].bytes == std::vector<std::uint8_t>{5});
+        CHECK(retained.assets[1].asset == Asset(6));
+        CHECK(retained.assets[1].bytes == std::vector<std::uint8_t>{6});
     }
 
     TEST_CASE("Scheduler shutdown rejects a late asset worker completion and drains the exact load once",

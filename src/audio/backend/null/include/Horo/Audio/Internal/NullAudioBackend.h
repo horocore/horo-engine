@@ -74,13 +74,19 @@ namespace Horo::Audio::Backend {
         [[nodiscard]] Result<void> AdvanceControl();
 
         /**
+         * @brief Pump a headless output once, leaving device loss for the control event consumer.
+         * @return Success when idle, awaiting loss reconciliation or advanced. Propagates render failures.
+         */
+        [[nodiscard]] Result<void> PumpCallback();
+
+        /**
          * @brief Execute one exact negotiated callback block and advance deterministic sample time.
          * @return New clock correlation, or a typed lifecycle/render failure without a false acknowledgement.
          */
         [[nodiscard]] Result<AudioClockCorrelationSnapshot> AdvanceCallback() noexcept;
 
         /**
-         * @brief Queue device loss and fence start and rendering admission for the current epoch.
+         * @brief Queue device loss and fence start, priming and rendering for the current epoch. Quiescence remains available.
          * @param cause Explicit backend-neutral loss cause.
          * @return Success or a lifecycle/capacity error; no runtime transition is committed.
          */
@@ -142,7 +148,8 @@ namespace Horo::Audio::Backend {
         RenderPort render_;
         AudioCallbackWatchdog watchdog_;
         bool ready_{};
-        bool lost_{}; /**< Control retains loss after event delivery until a successful Open admits a fresh epoch. */
+        bool faulted_{}; /**< A failed callback epoch may only enter the render port for quiescence. */
+        bool lost_{};    /**< Control retains loss after event delivery until a successful Open admits a fresh epoch. */
         ClockCursor clock_;
         std::vector<AudioSample> samples_;
         std::vector<AudioSample *> planes_;

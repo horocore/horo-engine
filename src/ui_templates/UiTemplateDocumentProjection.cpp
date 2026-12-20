@@ -3,6 +3,7 @@
 #include "UiTemplateCodec.h"
 #include "UiTemplateOwnerState.h"
 
+#include <algorithm>
 #include <map>
 #include <new>
 
@@ -123,6 +124,27 @@ namespace Horo::UiTemplates {
     namespace {
         using namespace Detail::Codec;
 
+        /** @brief Require live authority from each expansion that actually accepted this revision. */
+        Result<const UiTemplateCatalog *> AcceptedCatalog(const State &state, const UiTemplateReference &reference) {
+            using Output = Result<const UiTemplateCatalog *>;
+            const UiTemplateCatalog *selected = nullptr;
+            for (std::size_t index = 0; index < state.expansions.size(); ++index) {
+                const auto &dependencies = state.expansions[index].acceptedDependencies;
+                if (std::ranges::none_of(dependencies, [&](const UiTemplateReference &accepted) {
+                    return accepted.asset == reference.asset && accepted.revision == reference.revision;
+                }))
+                    continue;
+                const auto &catalog = state.catalogs[index];
+                if (!catalog->IsActive())
+                    return Output::Failure(MakeError(UiErrors::TemplateGraphShutdown));
+                if (!selected)
+                    selected = catalog.get();
+            }
+            if (!selected)
+                return Output::Failure(MakeError(UiErrors::TemplateMissing));
+            return Output::Success(selected);
+        }
+
         /** @brief Hashes owned canonical bytes without retaining source authority in a runtime artifact. */
         Sha256Digest Digest(const std::string_view bytes) {
             return ComputeSha256(std::as_bytes(std::span{bytes.data(), bytes.size()}));
@@ -221,20 +243,18 @@ namespace Horo::UiTemplates {
 
     /** @copydoc UiTemplateDocumentSnapshot::AcceptedTemplateSource */
     Result<std::string> UiTemplateDocumentSnapshot::AcceptedTemplateSource(const UiTemplateReference &reference) const {
-        for (const auto &catalog : state_->catalogs)
-            if (catalog->Resolve(reference).HasValue())
-                return SerializeTemplateSource(*catalog, reference);
-        return Result<std::string>::Failure(MakeError(UiErrors::TemplateMissing));
+        const auto catalog = AcceptedCatalog(*state_, reference);
+        if (catalog.HasError())
+            return Result<std::string>::Failure(catalog.ErrorValue());
+        return SerializeTemplateSource(*catalog.Value(), reference);
     }
 
     /** @copydoc UiTemplateDocumentSnapshot::AcceptedTemplate */
     Result<const UiTemplateDocument *> UiTemplateDocumentSnapshot::AcceptedTemplate(const UiTemplateReference &reference) const {
-        for (const auto &catalog : state_->catalogs) {
-            const auto source = catalog->Resolve(reference);
-            if (source.HasValue())
-                return source;
-        }
-        return Result<const UiTemplateDocument *>::Failure(MakeError(UiErrors::TemplateMissing));
+        const auto catalog = AcceptedCatalog(*state_, reference);
+        if (catalog.HasError())
+            return Result<const UiTemplateDocument *>::Failure(catalog.ErrorValue());
+        return catalog.Value()->Resolve(reference);
     }
 
     /** @copydoc UiTemplateDocumentSnapshot::Flatten */

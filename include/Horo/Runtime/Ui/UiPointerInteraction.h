@@ -210,13 +210,14 @@ namespace Horo::Runtime::Ui {
         /** @brief Routes drop/tap and releases capture before the terminal gesture. */
         Result<void> ReleaseContact(Contact &contact, UiGestureEvent &gesture, const SampleContext &context);
 
-        /** @brief One admitted tap. World rays retain their exact controller and button across releases. */
+        /** @brief One admitted tap retains its modality and button. World rays also retain their controller. */
         struct TapHistory final {
             UiElementHandle target;
             UiLogicalPoint position;
             std::uint64_t time{};
             UiPointerId worldPointer;
             UiPointerButton button{};
+            UiPointerModality modality{UiPointerModality::Count};
 
             /** @brief Withdraws a pending world gesture only for the retiring source. */
             void CancelWorldPointer(UiPointerId pointer) noexcept {

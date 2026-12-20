@@ -17,16 +17,19 @@ namespace Horo::Animation {
         }
 
         /** @brief Keeps dependency identity available when the registry capture lacks its source. */
-        Error MissingDependency(Assets::AssetId id) {
+        Error MissingDependency(Assets::AssetId id, std::string_view type) {
             const auto &reason = AnimationAssetErrors::Unavailable;
-            return MakeError(reason, std::format("{} Include asset {} in the cook inputs.", reason.summary, id.ToString()));
+            auto error = MakeError(reason, std::format("{} Include {} {} in the cook inputs.", reason.summary, type, id.ToString()));
+            error.diagnostics.push_back(
+                {.code = DiagnosticCode{reason.code.Value()}, .message = error.message, .path = "/dependencies/" + id.ToString()});
+            return error;
         }
 
         /** @brief Attaches one project-relative navigation note without replacing the originating code or graph findings. */
         Result<void> SourceFailure(const Assets::AssetRecord &record, const AssetCookTargetId &target, Error error) {
             const auto &path = record.sourcePath.String();
             for (auto &finding : error.diagnostics)
-                if (finding.location.source == "animation.graph")
+                if (finding.location.source.empty() || finding.location.source == "animation.graph")
                     finding.location.source = path;
             const auto missing = error.code.Value() == AnimationAssetErrors::Unavailable.code.Value();
             const auto action = missing ? "Check the declared dependencies." : "Check the pinned source and cook settings.";
@@ -103,7 +106,8 @@ namespace Horo::Animation {
                 return SourceFailure(source.record, target, std::move(portable).ErrorValue());
             const auto *skeleton = FindSkeleton(portable.Value().skeleton);
             if (!skeleton)
-                return SourceFailure(source.record, target, MissingDependency(portable.Value().skeleton.Asset()));
+                return SourceFailure(source.record, target,
+                                     MissingDependency(portable.Value().skeleton.Asset(), "core.animation.skeleton"));
             const auto generation = nextGeneration++;
             auto clip = CookedInternal::BindClipPayload(std::move(portable).Value(), *skeleton->owner, skeleton->generation,
                                                         AnimationClipGeneration::Create(generation).Value(),
@@ -121,16 +125,16 @@ namespace Horo::Animation {
         return Result<void>::Success();
     }
 
-    Result<std::vector<AnimationClipAsset>> PreparedAnimationCook::State::SelectClips(const AnimationGraphData &graph) const {
+    Result<std::vector<AnimationClipAsset>> PreparedAnimationCook::State::SelectClips(const std::set<AnimationClipId> &references) const {
         using Return = Result<std::vector<AnimationClipAsset>>;
-        const auto references = GraphSourceDetail::ProjectDependencies(graph);
         std::vector<AnimationClipAsset> selected;
-        for (const auto id : references.clips) {
+        selected.reserve(references.size());
+        for (const auto id : references) {
             const auto found = std::ranges::find_if(clips, [&](const auto &clip) {
                 return clip.Data().descriptor.id == id;
             });
             if (found == clips.end())
-                return Return::Failure(MissingDependency(id.Asset()));
+                return Return::Failure(MissingDependency(id.Asset(), "core.animation.clip"));
             selected.push_back(*found);
         }
         return Return::Success(std::move(selected));
@@ -147,9 +151,9 @@ namespace Horo::Animation {
                 return SourceFailure(source.record, target, std::move(graph).ErrorValue());
             const auto *skeleton = FindSkeleton(graph.Value().skeleton);
             if (!skeleton)
-                return SourceFailure(source.record, target, MissingDependency(graph.Value().skeleton.Asset()));
+                return SourceFailure(source.record, target, MissingDependency(graph.Value().skeleton.Asset(), "core.animation.skeleton"));
             const auto references = GraphSourceDetail::ProjectDependencies(graph.Value());
-            auto selected = SelectClips(graph.Value());
+            auto selected = SelectClips(references.clips);
             if (selected.HasError())
                 return SourceFailure(source.record, target, std::move(selected).ErrorValue());
             compile.skeleton = skeleton->owner.get();

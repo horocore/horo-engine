@@ -480,6 +480,35 @@ TEST_CASE("Host prefab cook preserves portable semantics across targets and prof
     CHECK(retained.Value().manifestDigest == changedProfile.Value().generation.manifestDigest);
 }
 
+TEST_CASE("A host retarget during publication admission applies to the next prefab cook only",
+          "[native][prefab-cook][host][template][target]") {
+    HostFixture fixture;
+    fixture.request.runtimePrefabRoots = {fixture.prefabId};
+    auto host = fixture.MakeHost();
+    const auto warm = host.Cook(fixture.request);
+    REQUIRE(warm.HasValue());
+
+    auto &assets = fixture.request.assets;
+    const auto nextPublication = assets.newPublicationOperationId;
+    const auto nextTarget = Target("desktop-vulkan");
+    assets.newPublicationOperationId = [&] {
+        assets.target = nextTarget;
+        fixture.request.runtimePrefabRoots.clear();
+        return nextPublication();
+    };
+    const auto selected = host.Cook(fixture.request);
+    REQUIRE(selected.HasValue());
+    CHECK(selected.Value().generation.target == warm.Value().generation.target);
+    CHECK(selected.Value().generation.manifestDigest == warm.Value().generation.manifestDigest);
+    CHECK(selected.Value().cacheHits == warm.Value().generation.artifactCount);
+    CHECK(assets.target == nextTarget);
+    CHECK(fixture.request.runtimePrefabRoots.empty());
+
+    assets.newPublicationOperationId = nextPublication;
+    CHECK(host.Cook(fixture.request).HasError());
+    fixture.AssertRetained(selected.Value().generation);
+}
+
 TEST_CASE("An empty prefab cook target cannot start a publication attempt or displace a warm generation",
           "[native][prefab-cook][host][template][target]") {
     HostFixture fixture;

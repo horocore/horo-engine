@@ -162,6 +162,9 @@ namespace Horo::Editor::Ui {
         Step,
     };
 
+    /** @brief Keyboard-accessible button for caller-drawn content. The resolved label is independent of the ImGui ID. */
+    [[nodiscard]] bool CustomButton(const char *id, ImVec2 size, const char *label);
+
     /** @brief A transparent toolbar action with an optional visible label after the icon. */
     struct InlineActionProps {
         const char *id;
@@ -475,7 +478,7 @@ namespace Horo::Editor::Ui {
         ComponentSize componentSize{ComponentSize::Small};
         ComboControlSurface surface{ComboControlSurface::Default};
         UiIcon leadingIcon{UiIcon::None}; /**< Optional semantic icon before the selected value. */
-        bool borderless{}; /**< Omit the idle frame on floating toolbars. */
+        bool borderless{};                /**< Omit the idle frame on floating toolbars. */
     };
 
     /** @brief Renders the shared keyboard- and mouse-operable dropdown over borrowed labels.

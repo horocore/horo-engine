@@ -1638,6 +1638,21 @@ cover this [opt-in adapter](../runtime/network-input-history.md#canonical-predic
 Hosts supply immutable global coordinates at a committed cut. The opt-in provider
 has no renderer dependencies. The mode header consumer and runtime tests cover it.
 
+## NET-010.4 Network trace boundary
+
+`HoroEngine::NetworkApi` owns `Horo/Network/NetworkTrace.h`. Its optional
+I/O integration uses only Foundation timing and operation identities.
+Rebuild consumers of the service limits and callback interface together.
+Tracing is disabled by default. The API tests and standalone header
+consumer exercise this boundary.
+
+## NET-010.5 Network capture boundary
+
+`HoroEngine::NetworkApi` owns `Horo/Network/NetworkDiagnosticCapture.h`.
+The encoder consumes the existing debugger snapshot and caller storage.
+No persistence or platform dependency is required. Existing consumers
+need no changes. The API tests and standalone header consumer cover it.
+
 ## NET-005.8 Prediction diagnostics boundary
 
 `HoroEngine::NetworkInputHistory` owns `Horo/Network/NetworkPredictionDiagnostics.h`.
@@ -1904,6 +1919,9 @@ Only the fingerprint helper has an explicit forwarding header for focused tests.
 `Horo/Application/NetworkServerRelease.h`. It links NetworkApi and
 ReleaseVerification. Neither dependency imports the other. The staged
 `HoroNetworkSchemaReleasePublicHeaderConsumer` covers the new contract.
+The additive NET-009.11 pair check in `NetworkSchemaRelease.h` shares this
+boundary. Its progress and terminal reports carry no filesystem paths.
+The release host retains the borrowed manifests and verification receipts.
 
 ## NET-006.5 Full update scheduling
 
@@ -1922,3 +1940,28 @@ and NetworkTransportPolicy. NetworkApi, gameplay and packet interfaces acquire
 no package dependency. The staged NetworkTransportPackage and NetworkTransportPolicy
 consumers cover the public boundaries. Recompile composition owners for the
 private activation guard in `TransportBackendComposition`.
+
+## NET-007.3 Player roster
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/NetworkPlayerRoster.h`.
+Hosts supply admission policy and activated peer lifetimes. The generated
+NetworkRuntime public header consumer covers this additive API.
+
+## NET-007.6 Authoritative game lifecycle
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/NetworkGameSession.h` and
+its generated standalone header check. This opt-in owner composes the player
+roster and replication leases without introducing a transport dependency.
+
+`HoroEngine::NetworkHistoricalQuery` owns `Horo/Network/ServerHistoricalQuery.h`.
+Only opt-in consumers link the bridge between NetworkInputHistory and
+NetworkRuntime. The standalone public header consumer builds with the
+replication capture tests. Neither owner depends back on the bridge.
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/NetworkPlayerHandoff.h`.
+Its standalone header consumer checks the opt-in handoff without introducing
+a dependency on a scene loader or a platform service.
+
+`HoroEngine::NetworkApi` owns `Horo/Network/NetworkServiceDiscovery.h`.
+Its standalone consumer and the network-only build exercise the value
+contract without linking any platform SDK or discovery provider.

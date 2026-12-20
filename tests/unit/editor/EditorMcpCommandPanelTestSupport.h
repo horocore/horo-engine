@@ -17,6 +17,7 @@ namespace Horo::Editor::Tests {
         HeadlessEditorGuiFixture gui;
         LocalizationService localization{LocaleTag{"en-US"}};
         Input::InputRouter input;
+        bool pumpWorkspace{true};
         EditorMcpWorkspaceHost host{std::make_shared<Mcp::Test::Entropy>()};
         std::shared_ptr<EditorMcpCommandPanel> panel{MakeEditorMcpCommandPanel(host)};
 
@@ -36,7 +37,8 @@ namespace Horo::Editor::Tests {
         }
 
         void Tick() {
-            REQUIRE(host.PumpWorkspaceCommands().HasValue());
+            if (pumpWorkspace)
+                REQUIRE(host.PumpWorkspaceCommands().HasValue());
             panel->Pump();
         }
 

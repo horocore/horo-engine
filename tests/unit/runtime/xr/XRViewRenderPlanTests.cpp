@@ -286,6 +286,20 @@ namespace Horo::XR {
             }
         }
 
+        TEST_CASE("XR projection views require a view source even for valid presentation poses", "[unit][xr][views]") {
+            PlanFixture fixture;
+            auto &pose = fixture.views[1].pose;
+            for (const auto kind : {XRSpaceKind::Action, XRSpaceKind::Stage, XRSpaceKind::World, XRSpaceKind::Local}) {
+                pose.source = Space(fixture.session, kind, 22);
+                REQUIRE(XRPoseSample::Create(pose, fixture.session, fixture.origin).HasValue());
+                RequireFailureIdentity(fixture.TryCreate(), XRErrors::CoordinateSpaceIncompatible);
+            }
+            pose.source = Space(fixture.session, XRSpaceKind::View, 22);
+            for (auto &view : std::span{fixture.views}.first(fixture.viewCount))
+                view.pose.target = Space(fixture.session, XRSpaceKind::Stage, 23);
+            REQUIRE(fixture.TryCreate().HasValue());
+        }
+
         TEST_CASE("XR external targets preserve typed format usage extent and color depth roles", "[unit][xr][targets]") {
             PlanFixture fixture;
             fixture.targets[2] = {.view = fixture.views[0].id,
@@ -814,6 +828,49 @@ namespace Horo::XR {
             const std::array origins{OriginSample(fixture, 0), OriginSample(fixture, 1)};
             const XRMultiviewSceneInput input{.plan = plan, .referenceToWorld = origins, .publication = active.renderer};
             RequireFailureIdentity(XRMultiviewScene::Create(input, active), XRErrors::CoordinateSpaceIncompatible);
+        }
+
+        TEST_CASE("XR World canvas eyes agree on the same timed reference transform", "[unit][xr][multiview][world-canvas]") {
+            PlanFixture fixture;
+            bool compatible = false;
+            float offset = 3.0F;
+            auto orientation = Math::Quaternion::Identity();
+            SECTION("One reference cannot translate differently for the second eye") {
+                offset = 3.064F;
+            }
+            SECTION("One reference cannot rotate differently for the second eye") {
+                orientation = Math::Quaternion::FromEulerRadians({0, 0.1F, 0});
+            }
+            SECTION("A quaternion sign change preserves placement") {
+                orientation = {0, 0, 0, -1};
+                compatible = true;
+            }
+            SECTION("Independent reference identities may have different placements") {
+                ++fixture.views[1].pose.target.id.slot.index;
+                offset = 3.064F;
+                compatible = true;
+            }
+            SECTION("Distinct runtime samples may update the same reference") {
+                fixture.views[1].pose.time.runtimeSample = Horo::Tests::IdentityValue<XRRuntimeTime>(91);
+                offset = 3.064F;
+                compatible = true;
+            }
+            const auto plan = fixture.Create();
+            const auto active = MultiviewOwner(fixture);
+            auto right = fixture.views[1].pose;
+            right.source = right.target;
+            right.target = Space(fixture.session, XRSpaceKind::World, 99);
+            right.components.positionMeters.value = Math::Vec3{offset, 0, 0};
+            right.components.orientation.value = orientation;
+            const auto sample = XRPoseSample::Create(right, fixture.session, fixture.origin);
+            REQUIRE(sample.HasValue());
+            const std::array origins{OriginSample(fixture, 0), sample.Value()};
+            const XRMultiviewSceneInput input{.plan = plan, .referenceToWorld = origins, .publication = active.renderer};
+            const auto scene = XRMultiviewScene::Create(input, active);
+            if (compatible)
+                REQUIRE(scene.HasValue());
+            else
+                RequireFailureIdentity(scene, XRErrors::ViewPlanInvalid);
         }
 
         TEST_CASE("XR World canvas eyes must share one exact calibrated World space", "[unit][xr][multiview][world-canvas]") {

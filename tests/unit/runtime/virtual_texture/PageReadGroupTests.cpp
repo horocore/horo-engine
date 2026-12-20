@@ -24,6 +24,33 @@ namespace Horo::VirtualTexture {
         };
     }  // namespace
 
+    TEST_CASE("Page snapshots advance only on admitted consumers and one terminal outcome", "[vtx][demand][snapshot]") {
+        DemandFixture f;
+        auto group = f.Begin();
+        const auto initial = group->Snapshot();
+        REQUIRE(initial == PageReadSnapshot{f.scope, PageReadPhase::Reading, 1, 1});
+        REQUIRE(group->Join(*f.provider, f.scope, {1, f.first.Token()}).HasValue());
+        REQUIRE_FALSE(group->Poll(*f.provider, f.scope).Value());
+        CHECK(group->Snapshot() == initial);
+        REQUIRE(group->Join(*f.provider, f.scope, {2, f.second.Token()}).HasValue());
+        REQUIRE(group->Join(*f.provider, f.scope, {3, {}}).HasError());
+        CHECK(group->Snapshot() == PageReadSnapshot{f.scope, PageReadPhase::Reading, 2, 2});
+
+        f.first.RequestCancellation();
+        f.jobs.Shutdown(ShutdownPolicy::Drain);
+        CHECK(group->Snapshot().phase == PageReadPhase::Reading);
+        auto delivered = group->Poll(*f.provider, f.scope);
+        REQUIRE(delivered.HasValue());
+        REQUIRE(delivered.Value());
+        CHECK(delivered.Value()->Snapshot().ConsumerCount() == 1);
+        const auto terminal = group->Snapshot();
+        CHECK(terminal == PageReadSnapshot{f.scope, PageReadPhase::Decoded, 3, 2});
+        group->Shutdown();
+        CHECK(group->Poll(*f.provider, f.scope).HasError());
+        CHECK(group->Snapshot() == terminal);
+        CHECK(initial.phase == PageReadPhase::Reading);
+    }
+
     TEST_CASE("One virtual page queue slot serves bounded duplicate demand exactly once", "[vtx][demand]") {
         DemandFixture f;
         auto group = f.Begin();
@@ -55,6 +82,61 @@ namespace Horo::VirtualTexture {
         CHECK_FALSE(output.ConsumerId(2));
         CHECK(group->Poll(*f.provider, f.scope).HasError());
         CHECK(group->Join(*f.provider, f.scope, {3, {}}).HasError());
+        CHECK(f.provider->BeginRead(f.scope.request).HasValue());
+    }
+
+    TEST_CASE("A full consumer reservation stays stable until the original owner polls cancellation", "[vtx][demand]") {
+        DemandFixture f;
+        auto group = f.Begin();
+        const PageConsumer second{2, f.second.Token()};
+        REQUIRE(group->Join(*f.provider, f.scope, second).HasValue());
+        const auto before = group->Snapshot();
+        const auto retirement = group->Retirement().value();
+        f.jobs.Shutdown(ShutdownPolicy::Cancel);
+
+        CHECK(group->Join(*f.provider, f.scope, second).HasValue());
+        const auto rebound = group->Join(*f.provider, f.scope, {2, f.first.Token()});
+        REQUIRE(rebound.HasError());
+        CHECK(rebound.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        const auto excess = group->Join(*f.provider, f.scope, {3, {}});
+        REQUIRE(excess.HasError());
+        CHECK(excess.ErrorValue().code.Value() == ImportErrors::Capacity.code.Value());
+        CHECK(group->Snapshot() == before);
+        CHECK_FALSE(retirement.IsRetired());
+        CHECK(f.provider->ReadPressure()->outstanding == 1);
+
+        const auto original = group->Poll(*f.provider, f.scope);
+        REQUIRE(original.HasError());
+        CHECK(original.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+        CHECK(retirement.IsRetired());
+        CHECK(f.provider->ReadPressure()->outstanding == 0);
+    }
+
+    TEST_CASE("Late page consumers join only deliverable work without consuming the original result", "[vtx][demand]") {
+        DemandFixture f;
+        auto group = f.Begin();
+        const PageConsumer second{2, f.second.Token()};
+        SECTION("scheduler cancelled the queued decode") {
+            f.jobs.Shutdown(ShutdownPolicy::Cancel);
+            const auto joined = group->Join(*f.provider, f.scope, second);
+            REQUIRE(joined.HasError());
+            CHECK(joined.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+            CHECK(f.provider->BeginRead(f.scope.request).HasError());
+            const auto original = group->Poll(*f.provider, f.scope);
+            REQUIRE(original.HasError());
+            CHECK(original.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+        }
+        SECTION("successful decode awaits owner delivery") {
+            f.jobs.Shutdown(ShutdownPolicy::Drain);
+            REQUIRE(group->Join(*f.provider, f.scope, second).HasValue());
+            f.first.RequestCancellation();
+            const auto delivered = group->Poll(*f.provider, f.scope);
+            REQUIRE(delivered.HasValue());
+            REQUIRE(delivered.Value());
+            CHECK(delivered.Value()->Snapshot().ConsumerCount() == 1);
+            CHECK(delivered.Value()->Borrow(*f.provider, f.scope, second).HasValue());
+        }
+        CHECK(group->Poll(*f.provider, f.scope).HasError());
         CHECK(f.provider->BeginRead(f.scope.request).HasValue());
     }
 
@@ -162,7 +244,10 @@ namespace Horo::VirtualTexture {
         const auto delivered = group->Poll(*provider, scope).Value();
         REQUIRE(delivered);
         const auto snapshot = delivered->Snapshot();
+        const auto terminal = group->Snapshot();
+        group.reset();
         slot.Shutdown();
+        CHECK(terminal == PageReadSnapshot{scope, PageReadPhase::Decoded, 2, 1});
         CHECK(slot.Drained());
         CHECK(delivered->Borrow(*provider, scope, consumer).HasError());
         CHECK(snapshot.Scope() == scope);
@@ -172,12 +257,17 @@ namespace Horo::VirtualTexture {
     TEST_CASE("Demand cannot cross provider or host generations", "[vtx][demand]") {
         DemandFixture f;
         auto group = f.Begin();
+        const auto retirement = group->Retirement().value();
+        CHECK_FALSE(retirement.IsRetired());
         f.jobs.Shutdown(ShutdownPolicy::Drain);
         auto current = f.scope;
         auto active = f.provider;
         SECTION("reopened identical provider") {
             active = f.texture.Create();
             current.request.generation = active->Identity();
+        }
+        SECTION("reopened provider with the old owner scope") {
+            active = f.texture.Create();
         }
         SECTION("new descriptor") {
             ++current.descriptorGeneration;
@@ -202,13 +292,18 @@ namespace Horo::VirtualTexture {
         const auto stale = group->Poll(*active, current);
         REQUIRE(stale.HasError());
         CHECK(stale.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        group->Shutdown();
+        CHECK(group->Snapshot() == PageReadSnapshot{f.scope, PageReadPhase::Stale, 3, 2});
         CHECK(group->Poll(*f.provider, f.scope).HasError());
+        CHECK(retirement.IsRetired());
         CHECK(f.provider->BeginRead(f.scope.request).HasValue());
     }
 
     TEST_CASE("Final cancellation and retirement release group admission without waiting", "[vtx][demand]") {
         DemandFixture f;
         auto group = f.Begin();
+        const auto retirement = group->Retirement().value();
+        CHECK_FALSE(retirement.IsRetired());
         SECTION("cancel all demand") {
             REQUIRE(group->Join(*f.provider, f.scope, {2, f.second.Token()}).HasValue());
             f.first.RequestCancellation();
@@ -228,8 +323,14 @@ namespace Horo::VirtualTexture {
         SECTION("abandon") {
             group.reset();
         }
-        if (group)
+        if (group) {
+            const auto terminal = group->Snapshot();
+            CHECK(terminal.phase == PageReadPhase::Cancelled);
+            CHECK(terminal.revision == terminal.registeredConsumers + 1);
             CHECK(group->Poll(*f.provider, f.scope).HasError());
+            CHECK(group->Snapshot() == terminal);
+        }
+        CHECK(retirement.IsRetired());
         CHECK(f.provider->BeginRead(f.scope.request).HasValue());
     }
 

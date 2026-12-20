@@ -12,7 +12,8 @@ namespace Horo::Audio {
                                              const std::uint64_t timestamp, std::uint64_t &observedFrame) noexcept {
             using enum AudioClockMappingStatus;
             const auto mapped = MapAudioProducerTimeToSampleFrame(correlation, expected, timestamp);
-            if (mapped.status == Mapped || mapped.status == Paused) {
+            // An expired or overflowing producer timestamp still carries a validated clock observation.
+            if (mapped.status != InvalidSnapshot && mapped.status != StaleClock) {
                 if (correlation.clock.sampleFrame < observedFrame)
                     return {StaleClock};
                 observedFrame = correlation.clock.sampleFrame;

@@ -11,6 +11,7 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -93,6 +94,17 @@ namespace Horo::Network {
         std::size_t providerCount{};
     };
 
+    /** @brief Opt-in qualification for a client-only reliable ordered stream on a restricted host.
+     * The selected provider must support nonblocking progress on the owner event loop. This is
+     * independent of the process-wide protocol range and does not imply any particular browser API.
+     * The host must refresh its capability revision whenever these facts change.
+     */
+    struct NetworkCooperativeStream final {
+        ProtocolId protocol{};           /**< Wire family qualified on this specific provider. */
+        ProtocolVersionRange versions{}; /**< Exact supported interval within one protocol major. */
+        bool ownerPumpAvailable{};       /**< Host provides the required nonblocking owner-thread pump. */
+    };
+
     /** @brief One exact host registration, platform and configuration fact; no factory is invoked. */
     struct NetworkHostTransportFact final {
         NetworkTransportProviderId id{};
@@ -100,6 +112,7 @@ namespace Horo::Network {
         bool hostSupported{};
         bool configured{};
         TransportCapabilities capabilities{};
+        std::optional<NetworkCooperativeStream> cooperativeStream{}; /**< Absent preserves ordinary provider admission. */
     };
 
     /** @brief Host-owned snapshot of actual installed and supported capabilities. */

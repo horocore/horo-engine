@@ -106,6 +106,26 @@ namespace Horo::Editor {
             return hasSample && report.tracking == XR::XRTrackingState::Active ? Current : WaitingForSample;
         }
 
+        /** @brief A displayed prefix retains the tracking snapshot's strict binding/device order and one generation per slot. */
+        bool ValidActionSources(const std::span<const EditorXrInspectionAction> actions, const std::uint16_t deviceCount) noexcept {
+            const auto key = [](const EditorXrInspectionAction &action) {
+                return std::pair{action.bindingIndex, action.deviceSlot};
+            };
+            std::size_t devices{};
+            for (std::size_t index = 0; index < actions.size(); ++index) {
+                const auto &action = actions[index];
+                if (action.deviceSlot == Handle<XR::XRDeviceSlotTag>::InvalidIndex || (index > 0 && key(actions[index - 1]) >= key(action)))
+                    return false;
+                const auto prior = actions.first(index);
+                const auto device = std::ranges::find(prior, action.deviceSlot, &EditorXrInspectionAction::deviceSlot);
+                if (device == prior.end())
+                    ++devices;
+                else if (device->deviceGeneration != action.deviceGeneration || device->role != action.role)
+                    return false;
+            }
+            return devices <= deviceCount;
+        }
+
         /** @brief Validates the bounded action summary without discarding independent pose evidence. */
         std::optional<std::span<const EditorXrInspectionAction>> InspectionActions(const EditorXrInspectionSnapshot &report) noexcept {
             using Limits = XR::XRTrackingSnapshotHardLimits;
@@ -115,6 +135,8 @@ namespace Horo::Editor {
             if (report.omittedActionCount != report.actionCount - count)
                 return std::nullopt;
             const auto actions = std::span{report.actions}.first(count);
+            if (!ValidActionSources(actions, report.deviceCount))
+                return std::nullopt;
             std::size_t active{};
             for (const auto &action : actions) {
                 if (!action.deviceGeneration || action.bindingIndex >= Limits::MaximumActions ||

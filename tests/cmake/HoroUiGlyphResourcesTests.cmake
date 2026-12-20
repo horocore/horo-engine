@@ -1,3 +1,4 @@
-add_executable(HoroRuntimeUiGlyphAtlasTests unit/runtime/ui/UiGlyphAtlasTests.cpp)
+add_executable(HoroRuntimeUiGlyphAtlasTests unit/runtime/ui/UiGlyphAtlasTests.cpp support/AllocationProbe.cpp)
+target_include_directories(HoroRuntimeUiGlyphAtlasTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(HoroRuntimeUiGlyphAtlasTests PRIVATE HoroEngine::UiGlyphResources)
 horo_register_catch_test(HoroRuntimeUiGlyphAtlasTests LABELS "native")

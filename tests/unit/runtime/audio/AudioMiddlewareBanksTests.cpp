@@ -45,11 +45,13 @@ namespace Horo::Audio::Internal {
 
         struct Adapter final : MiddlewareBankAdapter {
             bool ready{true};
+            mutable std::uint32_t readinessChecks{};
             bool quiet{true};
             std::uint32_t calls{};
             std::uint32_t token{};
 
             bool Ready(const MiddlewareBridgeConfig &) const noexcept override {
+                ++readinessChecks;
                 return ready;
             }
 
@@ -115,6 +117,34 @@ namespace Horo::Audio::Internal {
             REQUIRE(rig.Post() == Event::Queued);
             CHECK(rig.adapter.token == 17);
             CHECK(rig.budget.Usage().reservedPhysical == 2);
+        }
+
+        TEST_CASE("Invalid event voice limits cannot activate or pin a bank generation", "[audio][middleware][bank]") {
+            Rig rig;
+            Package package{1};
+            auto limits = rig.budget.Limits();
+            SECTION("no instance slots") {
+                limits.instances = 0;
+            }
+            SECTION("too many physical voices") {
+                limits.physical = MaximumAudioVoiceSlots + 1;
+            }
+            SECTION("too many virtual voices") {
+                limits.virtualVoices = MaximumAudioVoiceSlots + 1;
+            }
+            AudioMiddlewareVoiceBudget invalid{limits};
+            AudioMiddlewareBanks rejected{invalid, rig.adapter, Profile, 512};
+            CHECK(rejected.Load(package.load) == Status::InvalidRegistry);
+            CHECK(rig.adapter.readinessChecks == 0);
+            CHECK(rejected.ResidentBytes() == 0);
+            for (const auto &lease : package.leases)
+                CHECK(lease.resident.use_count() == 1);
+            CHECK(rejected.Unload(1) == Status::Stale);
+
+            // Limits are immutable. Retry the same package and adapter with a valid budget.
+            REQUIRE(rig.banks.Load(package.load) == Status::Loaded);
+            CHECK(rig.adapter.readinessChecks == 1);
+            CHECK(rig.Post() == Event::Queued);
         }
 
         TEST_CASE("Bad content and registry candidates retain the prior generation and cannot replace its mapping",

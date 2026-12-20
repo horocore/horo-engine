@@ -21,12 +21,9 @@ namespace Horo::Audio {
         };
 
         /** @brief A send is a gain control. The graph owner supplies the exact DSP filter range. */
-        bool ValidLane(const AudioAutomationParameter &binding, const std::uint64_t generation) noexcept {
-            const auto &address = binding.address;
-            if (address.bindingGeneration != generation)
-                return false;
+        bool ValidLane(const AudioParameterAddress &address, const float minimum, const float maximum) noexcept {
             if (address.kind == AudioParameterTargetKind::Send)
-                return address.parameter.Value() == 1 && binding.minimum >= 0.0F && binding.maximum <= 16.0F;
+                return address.parameter.Value() == 1 && minimum >= 0.0F && maximum <= 16.0F;
             return address.kind == AudioParameterTargetKind::DSP;
         }
 
@@ -35,7 +32,8 @@ namespace Horo::Audio {
                              const std::span<Lane> lanes) noexcept {
             for (std::size_t i = 0; i < lanes.size(); ++i) {
                 const auto &binding = transition.bindings[i];
-                if (!ValidLane(binding, transition.graphGeneration) || validation.Bind(binding) != AudioAutomationStatus::Ok)
+                if (binding.address.bindingGeneration != transition.graphGeneration ||
+                    !ValidLane(binding.address, binding.minimum, binding.maximum) || validation.Bind(binding) != AudioAutomationStatus::Ok)
                     return AudioZoneStatus::InvalidBinding;
                 lanes[i] = {&binding, binding.initialValue};
             }
@@ -74,6 +72,25 @@ namespace Horo::Audio {
             return 1.0 - distance / sample.region.blendMetres;
         }
 
+        /** @brief A shape can serve multiple zones, but only one generation of its runtime slot is live. */
+        AudioZoneStatus CheckRegionReferences(const std::span<const AudioZoneSample> zones, const std::size_t index,
+                                              std::size_t &parent) noexcept {
+            using enum AudioZoneStatus;
+            const auto &region = zones[index].region;
+            parent = zones.size();
+            for (std::size_t j = 0; j < zones.size(); ++j) {
+                const auto &other = zones[j].region;
+                if (j != index && region.id == other.id)
+                    return InvalidRegion;
+                // Earlier samples have already passed the same runtime owner check.
+                if (j < index && region.shape.slot == other.shape.slot && region.shape.generation != other.shape.generation)
+                    return StaleObservation;
+                if (region.parent.IsValid() && region.parent == other.id && region.subject == other.subject)
+                    parent = j;
+            }
+            return region.parent.IsValid() && parent == zones.size() ? InvalidHierarchy : Ok;
+        }
+
         /** @brief Resolve each reference once. An index equal to the layer count denotes a root. */
         AudioZoneStatus IndexRegions(const AudioZoneTransition &transition, const std::span<Layer> layers,
                                      const std::span<std::size_t> parents) noexcept {
@@ -84,16 +101,8 @@ namespace Horo::Audio {
                     return status;
                 const auto &region = sample.region;
                 layers[i] = {&region, 0, Coverage(sample)};
-                parents[i] = layers.size();
-                for (std::size_t j = 0; j < layers.size(); ++j) {
-                    const auto &other = transition.zones[j].region;
-                    if (i != j && region.id == other.id)
-                        return InvalidRegion;
-                    if (region.parent.IsValid() && region.parent == other.id && region.subject == other.subject)
-                        parents[i] = j;
-                }
-                if (region.parent.IsValid() && parents[i] == layers.size())
-                    return InvalidHierarchy;
+                if (const auto status = CheckRegionReferences(transition.zones, i, parents[i]); status != Ok)
+                    return status;
             }
             return Ok;
         }
@@ -168,6 +177,11 @@ namespace Horo::Audio {
                        : AudioZoneStatus::InvalidTransition;
         }
     }  // namespace
+
+    /** @copydoc AudioZoneTarget::IsValid */
+    bool AudioZoneTarget::IsValid() const noexcept {
+        return IsValidAudioParameterAddress(address) && std::isfinite(value) && ValidLane(address, value, value);
+    }
 
     /** @copydoc PrepareAudioZoneTransition */
     AudioZoneStatus PrepareAudioZoneTransition(const AudioZoneTransition &transition, ScheduledAudioCommandBatch &batch,

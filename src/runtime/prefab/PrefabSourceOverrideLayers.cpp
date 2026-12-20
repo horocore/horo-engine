@@ -90,6 +90,19 @@ namespace Horo::Prefab {
                         return charged;
                 return Result<void>::Success();
             }
+
+            /** @brief Admit and resolve a detached, source-relative slice before updating expansion state. */
+            Result<PrefabValueOverrideResolution> ResolveLayer(SourceExpansionState &state, const PrefabValueOverrideSet &layer,
+                                                               const PrefabDependencySource &source, std::size_t begin) {
+                using Output = Result<PrefabValueOverrideResolution>;
+                if (auto charged = ChargeLayer(state, layer, begin); charged.HasError())
+                    return Output::Failure(std::move(charged).ErrorValue());
+                auto objects = CaptureSlice(state, begin);
+                if (objects.HasError())
+                    return Output::Failure(std::move(objects).ErrorValue());
+                auto candidate = PrefabSourceLayerResolver::Slice(source, std::move(objects).Value(), state.schemas);
+                return ResolvePrefabValueOverrides(candidate, layer, state.schemas, state.limits, state.cancellation);
+            }
         }  // namespace
 
         /** @copydoc ApplySourceOverrideLayer */
@@ -98,24 +111,23 @@ namespace Horo::Prefab {
                                               std::optional<LocalObjectId> placement, std::size_t begin) {
             if (!layer || state.unresolved)
                 return Result<void>::Success();
-            if (auto charged = ChargeLayer(state, *layer, begin); charged.HasError())
-                return charged;
-            auto objects = CaptureSlice(state, begin);
-            if (objects.HasError())
-                return Result<void>::Failure(objects.ErrorValue());
-            auto candidate = PrefabSourceLayerResolver::Slice(source, std::move(objects).Value(), state.schemas);
-            auto resolved = ResolvePrefabValueOverrides(candidate, *layer, state.schemas, state.limits, state.cancellation);
+            const auto fail = [&](Error error) {
+                return FailSourceExpansion(state, std::move(error), source.document.Data().assetId);
+            };
+            auto resolved = ResolveLayer(state, *layer, source, begin);
             if (resolved.HasError())
-                return Result<void>::Failure(resolved.ErrorValue());
+                return fail(std::move(resolved).ErrorValue());
             auto value = std::move(resolved).Value();
             // A base change can turn valid records into larger conflict and orphan evidence.
             if (!value.effective) {
                 if (auto valid = ValidatePrefabValueOverrideSet(value.rebased, state.limits); valid.HasError())
-                    return FailSourceExpansion(state, std::move(valid).ErrorValue(), source.document.Data().assetId);
+                    return fail(std::move(valid).ErrorValue());
                 state.unresolved = true;
+            } else if (auto restored = RestoreSlice(state, begin, *value.effective); restored.HasError()) {
+                return fail(std::move(restored).ErrorValue());
             }
             state.layers.emplace_back(owner, placement, state.originChain, std::move(value.rebased));
-            return state.unresolved ? Result<void>::Success() : RestoreSlice(state, begin, *value.effective);
+            return Result<void>::Success();
         }
     }  // namespace Detail
 }  // namespace Horo::Prefab

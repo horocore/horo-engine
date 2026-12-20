@@ -18,16 +18,33 @@ namespace Horo::VirtualTexture {
             }
             return !stop.IsCancellationRequested();
         }
+
+        /** @brief Require a distinct producer operation and source revision on the exact captured dependency set. */
+        bool CompatibleRevision(const TextureCookRevision &current, const TextureCookRevision &base,
+                                const TextureCookRevision &next) noexcept {
+            return base == current && next.asset == base.asset && next.operation != 0 && next.operation != base.operation &&
+                   next.sourceRevision != 0 && next.sourceRevision != base.sourceRevision &&
+                   next.dependencyFingerprint == base.dependencyFingerprint;
+        }
+
+        /** @brief Bound the region by the captured image before computing its packed byte extent. */
+        bool FitsRegion(const ImportPlan &image, const TextureRegionUpdate &region, const std::size_t channels) noexcept {
+            return region.width != 0 && region.height != 0 && region.x < image.width && region.y < image.height &&
+                   region.width <= image.width - region.x && region.height <= image.height - region.y &&
+                   region.pixels.size() == channels * region.width * region.height;
+        }
     }  // namespace
 
     /** @copydoc TextureCookInput::Capture */
     Result<TextureCookInput::Lease> TextureCookInput::Capture(const ImportRequest &source, const TextureReference &reference,
                                                               const TextureTier admitted, const TargetProfile &profile,
-                                                              const TextureCookRevision &revision,
-                                                              const CancellationToken &cancellation) try {
+                                                              const TextureCookRevision &revision, const CancellationToken &cancellation,
+                                                              const EditPolicy edits) try {
         using Return = Result<Lease>;
         if (cancellation.IsCancellationRequested())
             return Return::Failure(MakeError(ExtractionCancelled));
+        if (edits != EditPolicy::RegionUpdates && edits != EditPolicy::RecaptureOnly)
+            return Return::Failure(MakeError(ImportErrors::Unsupported));
         if (!revision.operation || revision.dependencyFingerprint == Sha256Digest{})
             return Return::Failure(MakeError(ImportErrors::InvalidSource, "Specify producer operation and dependencies."));
         if (revision.asset != source.asset)
@@ -35,7 +52,7 @@ namespace Horo::VirtualTexture {
         auto plan = ResolveTextureReference(reference, &source, revision.sourceRevision, profile, admitted);
         if (plan.HasError())
             return Return::Failure(plan.ErrorValue());
-        std::unique_ptr<TextureCookInput> input(new TextureCookInput(std::move(plan).Value(), revision));
+        std::unique_ptr<TextureCookInput> input(new TextureCookInput(std::move(plan).Value(), revision, edits));
         if (!CopyPixels(input->pixels_, source.pixels, cancellation))
             return Return::Failure(MakeError(ExtractionCancelled));
         return Return::Success(Lease(std::move(input)));
@@ -53,16 +70,15 @@ namespace Horo::VirtualTexture {
         using Return = Result<Lease>;
         if (cancellation.IsCancellationRequested())
             return Return::Failure(MakeError(ExtractionCancelled));
-        if (base != revision_ || next.asset != base.asset || !next.operation || next.operation == base.operation || !next.sourceRevision ||
-            next.sourceRevision == base.sourceRevision || next.dependencyFingerprint != base.dependencyFingerprint)
+        if (!CompatibleRevision(revision_, base, next))
             return Return::Failure(MakeError(ImportErrors::Stale, "Refresh the producer base or recapture changed dependencies."));
+        if (edits_ != EditPolicy::RegionUpdates)
+            return Return::Failure(MakeError(ImportErrors::Unsupported, "Recapture derived pixels through the original producer."));
         const std::size_t channels = image_.format == PixelFormat::R8 ? 1 : 4;
-        if (!region.width || !region.height || region.x >= image_.width || region.y >= image_.height ||
-            region.width > image_.width - region.x || region.height > image_.height - region.y ||
-            region.pixels.size() != channels * region.width * region.height)
+        if (!FitsRegion(image_, region, channels))
             return Return::Failure(MakeError(ImportErrors::InvalidSource, "Check the edited rectangle and packed byte extent."));
 
-        std::unique_ptr<TextureCookInput> input(new TextureCookInput(image_, next));
+        std::unique_ptr<TextureCookInput> input(new TextureCookInput(image_, next, edits_));
         input->image_.sourceRevision = next.sourceRevision;
         if (!CopyPixels(input->pixels_, pixels_, cancellation))
             return Return::Failure(MakeError(ExtractionCancelled));

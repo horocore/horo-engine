@@ -5,6 +5,7 @@
 #include "NetworkTestUtils.h"
 #include "PredictionTransportTestSupport.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <optional>
@@ -41,8 +42,19 @@ namespace Horo::Network {
             return ComputeSha256(edge);
         }
 
-        /** @brief Record delivery times in addition to validating the decisions and published evidence. */
-        std::array<std::uint64_t, 4> RunLossTrace() {
+        /** @brief Own the exact packet before the next transport advance reuses the event storage. */
+        struct Delivery {
+            std::uint64_t tick{};
+            ChannelId channel;
+            std::uint64_t sequence{};
+            std::size_t size{};
+            std::array<std::byte, MaximumNetworkInputPacketBytes> payload{};
+
+            bool operator==(const Delivery &) const = default;
+        };
+
+        /** @brief Record both copies of the retried commands and both receipts in delivery order. */
+        std::array<Delivery, 4> RunLossTrace(const float movement) {
             const auto local = PlayerGrant(true);
             const auto remote = PlayerGrant(false);
             auto client = NetworkInputHistory::Create(local, Limits).Value();
@@ -72,13 +84,13 @@ namespace Horo::Network {
             scenario.lossPerTenThousand = 0;
             scenario.duplicatePerTenThousand = 10000;
             REQUIRE(link.ReplaceScenario(1, scenario).HasValue());
-            const Input::GameplayInputFrame next{42, 0.5F};
+            const Input::GameplayInputFrame next{42, movement};
             REQUIRE(client.Record(local, next).Value() == NetworkInputRecordStatus::Queued);
             REQUIRE(send(commands, client.EncodeBatch(local, 41, bytes).Value()) == DeterministicSendOutcome::ScheduledWithDuplicate);
             REQUIRE(send(receipts, server.EncodeAcknowledgement(remote, bytes).Value()) ==
                     DeterministicSendOutcome::ScheduledWithDuplicate);
 
-            std::array<std::uint64_t, 4> arrivals{};
+            std::array<Delivery, 4> arrivals{};
             std::size_t delivered = 0;
             std::size_t batches = 0;
             std::optional<NetworkInputAcknowledgement> ack;
@@ -89,7 +101,11 @@ namespace Horo::Network {
                     REQUIRE(event.connection == local.connection);
                     REQUIRE(tick >= 3);
                     REQUIRE(delivered < arrivals.size());
-                    arrivals[delivered++] = tick;
+                    REQUIRE(event.fragmentCount == 1);
+                    auto &arrival = arrivals[delivered++];
+                    REQUIRE(event.payload.size() <= arrival.payload.size());
+                    arrival = {tick, event.channel, event.sequence, event.payload.size()};
+                    std::ranges::copy(event.payload, arrival.payload.begin());
                     if (event.channel == commands) {
                         const auto accepted = server.ReceiveBatch(remote, event.payload).Value();
                         REQUIRE(accepted == (batches == 0 ? 1 : 0));
@@ -109,6 +125,9 @@ namespace Horo::Network {
             REQUIRE(ack.has_value());
             REQUIRE(ack->throughTick == decision.frame.tick);
             REQUIRE(ack->correctionRequired);
+            REQUIRE(ack->AcceptedFor(local, 0));
+            // An unbound input ledger can diagnose a loss but cannot authorize prediction.
+            RequireError(client.PredictionPosition(local, &*ack), NetworkErrors::ReplicationAuthorityDenied);
             REQUIRE(server.Consume(remote, 42).Value().frame == next);
 
             NetworkDebugger debugger;
@@ -132,6 +151,8 @@ namespace Horo::Network {
             REQUIRE(send(receipts, size) == DeterministicSendOutcome::ScheduledWithDuplicate);
             REQUIRE(client.Record(local, {43}).Value() == NetworkInputRecordStatus::Queued);
             REQUIRE(client.Record(local, {44}).Value() == NetworkInputRecordStatus::ResyncRequired);
+            REQUIRE_FALSE(ack->AcceptedFor(local, 0));
+            REQUIRE_FALSE(diagnostics.Observe(local, 0, *ack, edge));
             REQUIRE(link.Close(local.connection).Value() == 2);
             REQUIRE(link.Advance(6, events).Value() == 1);
             REQUIRE(events.front().kind == DeterministicTransportEventKind::Disconnected);
@@ -152,9 +173,20 @@ namespace Horo::Network {
     }  // namespace
 
     TEST_CASE("Impaired input retries, ACK evidence and reconnect reproduce across runs", "[network][prediction][qualification]") {
-        const auto first = RunLossTrace();
-        REQUIRE(first.front() < first.back());
-        REQUIRE(RunLossTrace() == first);
+        const auto first = RunLossTrace(0.5F);
+        REQUIRE(first.front().tick < first.back().tick);
+        REQUIRE(RunLossTrace(0.5F) == first);
+        const auto changed = RunLossTrace(-0.5F);
+        REQUIRE(changed != first);
+        const auto commands = ChannelId::Create(0, 2).Value();
+        for (std::size_t i = 0; i < first.size(); ++i) {
+            CAPTURE(i);
+            CHECK(changed[i].tick == first[i].tick);
+            CHECK(changed[i].channel == first[i].channel);
+            CHECK(changed[i].sequence == first[i].sequence);
+            CHECK(changed[i].size == first[i].size);
+            CHECK((changed[i].payload != first[i].payload) == (first[i].channel == commands));
+        }
     }
 
     TEST_CASE("Client receipt evidence adds fixed setup cost and never pins retired frames", "[network][prediction][qualification]") {

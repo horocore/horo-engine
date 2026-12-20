@@ -107,6 +107,29 @@ namespace Horo::Audio {
             REQUIRE(f.Ramp(0).targetValue == 0.25F);
         }
 
+        TEST_CASE("Overlapping zones may share a shape but cannot mix generations of its slot", "[audio][zones]") {
+            ZoneFixture f;
+            AudioZoneReport report;
+            auto &shared = f.samples[1];
+            shared.shape = shared.region.shape = f.samples[0].shape;
+            REQUIRE(PrepareAudioZoneTransition(f.transition, f.batch, &report) == AudioZoneStatus::Ok);
+            REQUIRE(f.Ramp(0).targetValue == 0.25F);
+
+            ++shared.shape.generation;
+            shared.region.shape = shared.shape;
+            shared.region.priority = 1;
+            f.transition.firstRequestId = 50;
+            const auto reject = [&] {
+                CHECK(PrepareAudioZoneTransition(f.transition, f.batch, &report) == AudioZoneStatus::StaleObservation);
+                CHECK(f.Ramp(0).requestId == 40);
+                CHECK(f.Ramp(0).targetValue == 0.25F);
+                CHECK(report.targets[0].value == 0.25F);
+            };
+            reject();
+            std::ranges::reverse(f.samples);
+            reject();
+        }
+
         TEST_CASE("Zone overlay reports admitted layers and send targets without retaining observations", "[audio][zones]") {
             ZoneFixture f;
             AudioZoneReport report;

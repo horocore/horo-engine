@@ -94,6 +94,11 @@ namespace Horo::UiTemplates {
             return Result<void>::Failure(MakeError(Runtime::Ui::UiErrors::RevisionStale));
         if (candidate.cancellation_.IsCancellationRequested())
             return Result<void>::Failure(MakeError(UiErrors::TemplateDocumentCancelled));
+        if (!candidate.next_->authoringSchemas->IsActive())
+            return Result<void>::Failure(MakeError(UiErrors::TemplateGraphShutdown));
+        for (const auto &catalog : candidate.next_->catalogs)
+            if (!catalog->IsActive())
+                return Result<void>::Failure(MakeError(UiErrors::TemplateGraphShutdown));
         return Result<void>::Success();
     }
 

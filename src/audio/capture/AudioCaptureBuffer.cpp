@@ -135,7 +135,9 @@ namespace Horo::Audio::Backend {
         if (const auto required =
                 sizeof(State) + channels.size() * sizeof(channels.front()) + descriptor.slots * (sizeof(AudioCapturedBlock) + sampleBytes);
             required > descriptor.budgetBytes)
-            return Output::Failure(MakeError(AudioErrors::MemoryBudgetExceeded));
+            return Output::Failure(AudioErrors::BudgetFailure(AudioErrors::MemoryBudgetExceeded,
+                                                              DiagnosticCode{"audio.budget.capture_bytes"}, required,
+                                                              descriptor.budgetBytes));
         try {
             return Output::Success(AudioCaptureBuffer{std::make_unique<State>(descriptor)});
         } catch (const std::bad_alloc &) {

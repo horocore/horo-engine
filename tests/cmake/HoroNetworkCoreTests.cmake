@@ -5,10 +5,12 @@ add_executable(HoroNetworkApiTests
         unit/runtime/networking/NetworkHandleTests.cpp
         unit/runtime/networking/NetworkFailureTests.cpp
         unit/runtime/networking/NetworkIoServiceTests.cpp
+        unit/runtime/networking/NetworkDiagnosticCaptureTests.cpp
         unit/runtime/networking/NetworkLifecycleTests.cpp
         unit/runtime/networking/NetworkMetricsTests.cpp
         unit/runtime/networking/NetworkProjectSettingsTests.cpp
         unit/runtime/networking/NetworkSchemaSerializerTests.cpp
+        unit/runtime/networking/NetworkServiceDiscoveryTests.cpp
         unit/runtime/networking/NetworkTargetCapabilitiesTests.cpp
         unit/runtime/networking/PacketQueueTests.cpp
         unit/runtime/networking/ProtocolIdentityTests.cpp
@@ -38,6 +40,8 @@ add_test(NAME HoroReplicationDeclarationPublicHeaderConsumer COMMAND HoroReplica
 set_tests_properties(HoroReplicationDeclarationPublicHeaderConsumer PROPERTIES LABELS "unit;network;headless;public_headers")
 add_executable(HoroNetworkTransportNullTests
         support/AllocationProbe.cpp
+        unit/runtime/networking/NetworkTraceTests.cpp
+        unit/runtime/networking/NetworkLifetimeStressTests.cpp
         unit/runtime/networking/DeterministicTransportTests.cpp
         unit/runtime/networking/DeterministicTransportQualificationTests.cpp
 )

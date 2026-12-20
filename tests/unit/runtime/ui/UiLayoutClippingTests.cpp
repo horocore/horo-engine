@@ -26,6 +26,7 @@ namespace Horo::Runtime::Ui {
             UiLogicalRect target;
             UiLogicalExtent inner;
             UiLogicalExtent outer;
+            UiLayoutHorizontalPlacement targetPlacement{UiLayoutHorizontalPlacement::FollowDirection};
 
             Result<void> ResolveChildConstraints(const UiLayoutChildConstraintRequest &request,
                                                  const std::span<UiLayoutConstraints> output) const override {
@@ -56,7 +57,7 @@ namespace Horo::Runtime::Ui {
                             childContent[index] = place({{80, 80}, inner});
                             break;
                         case 3:
-                            childContent[index] = place(target);
+                            childContent[index] = targetPlacement == UiLayoutHorizontalPlacement::Physical ? target : place(target);
                             break;
                         default:
                             return Result<UiLayoutArrangement>::Failure(MakeError(UiErrors::LayoutInvalid));
@@ -68,8 +69,10 @@ namespace Horo::Runtime::Ui {
                     overflow = place({{10, 10}, {400, 400}});
                 else if (request.element.slot == 3)
                     overflow = place({{80, 80}, {300, 300}});
+                const auto placement = request.element.slot == 4 ? targetPlacement : UiLayoutHorizontalPlacement::FollowDirection;
                 return Result<UiLayoutArrangement>::Success({request.assignedContent, request.assignedContent, request.assignedContent,
-                                                             request.assignedContent, overflow, request.assignedContent, NoUiBaseline});
+                                                             request.assignedContent, overflow, request.assignedContent, NoUiBaseline,
+                                                             placement});
             }
         };
 
@@ -81,7 +84,8 @@ namespace Horo::Runtime::Ui {
 
             static Fixture Create(const UiLogicalRect target = {{300, 300}, {20, 20}}, const UiLogicalExtent inner = {80, 80},
                                   const UiLogicalExtent outer = {100, 100},
-                                  const UiLayoutInlineDirection direction = UiLayoutInlineDirection::LeftToRight) {
+                                  const UiLayoutInlineDirection direction = UiLayoutInlineDirection::LeftToRight,
+                                  const UiLayoutHorizontalPlacement placement = UiLayoutHorizontalPlacement::FollowDirection) {
                 auto allocatorResult = UiElementSlotAllocator::Create(Owner());
                 REQUIRE(allocatorResult.HasValue());
                 auto allocator = std::move(allocatorResult).Value();
@@ -125,6 +129,7 @@ namespace Horo::Runtime::Ui {
                 auto clipping = std::move(clippingResult).Value();
                 LayoutEvaluator evaluator;
                 evaluator.target = target;
+                evaluator.targetPlacement = placement;
                 evaluator.inner = inner;
                 evaluator.outer = outer;
                 auto request = LayoutRequest(evaluator);
@@ -322,6 +327,41 @@ namespace Horo::Runtime::Ui {
                 CHECK(scrolls[0].maximumOffset == UiLogicalPoint{220, 220});
                 descriptors[2].scrollOffset = scrolls[0].offset;
             }
+        }
+
+        TEST_CASE("Focus reveal follows the target's inline direction without changing vertical alignment",
+                  "[runtime_ui][layout][scroll][direction]") {
+            using enum UiFocusBringIntoViewPolicy;
+            auto direction = UiLayoutInlineDirection::RightToLeft;
+            auto placement = UiLayoutHorizontalPlacement::FollowDirection;
+            UiLogicalRect target{{180, 180}, {20, 20}};
+            UiLogicalPoint start{-100, 100};
+            UiLogicalPoint end{-40, 40};
+            SECTION("logical edges follow the mirrored target") {}
+            SECTION("a physical target keeps its edges inside a mirrored scroll container") {
+                placement = UiLayoutHorizontalPlacement::Physical;
+                target.origin.x = 0;
+                start.x = -40;
+                end.x = -100;
+            }
+            SECTION("left to right retains the original alignment") {
+                direction = UiLayoutInlineDirection::LeftToRight;
+                start.x = 100;
+                end.x = 40;
+            }
+            auto fixture = Fixture::Create(target, {80, 80}, {100, 100}, direction, placement);
+            auto descriptors = fixture.Descriptors(UiLayoutOverflowPolicy::Visible);
+            descriptors[1].overflow = UiLayoutOverflowPolicy::Visible;
+            descriptors[1].scrollOffset = {};
+            const auto check = [&](const UiFocusBringIntoViewPolicy policy, const UiLogicalPoint expected) {
+                const auto projection = fixture.clipping.Update(fixture.tree, fixture.snapshot, {descriptors, fixture.Bring(policy)});
+                REQUIRE(projection.HasValue());
+                REQUIRE(projection.Value().Scrolls().size() == 1);
+                CHECK(projection.Value().Scrolls()[0].offset == expected);
+            };
+            check(Start, start);
+            check(End, end);
+            check(Center, {(start.x + end.x) / 2, 70});
         }
 
         TEST_CASE("Nested focus reveal accounts for the remaining travel of a clipped outer scroll viewport",

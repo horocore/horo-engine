@@ -29,6 +29,17 @@ namespace Horo::Audio {
                 return CompiledSoundGenerator::Compile({asset, 1, schema, nodes, links, outputs}, profile);
             }
         };
+
+        /** @brief Descending IDs force topology to override source identity order. Both pins depend on the same cell. */
+        void AppendProduct(GraphFixture &graph) {
+            const auto previous = graph.nodes.back().id.Value();
+            const auto next = previous - 1;
+            const auto link = 2 * graph.nodes.size();
+            graph.nodes.push_back({NodeId(next), GeneratorProduct{}});
+            graph.links.push_back(Edge(link - 1, previous, next, 0));
+            graph.links.push_back(Edge(link, previous, next, 1));
+            graph.outputs.front() = NodeId(next);
+        }
     }  // namespace
 
     TEST_CASE("Generator cook is invariant to source order and uses smallest ready identity", "[audio][generator-compiler]") {
@@ -50,6 +61,48 @@ namespace Horo::Audio {
         graph.nodes.front().payload = GeneratorConstant{220};
         REQUIRE_FALSE(std::ranges::equal(first.Bytes(), graph.Compile().Value().Bytes()));
         REQUIRE(std::get<GeneratorConstant>(first.Instructions()[0].node.payload).value == 440);
+    }
+
+    TEST_CASE("Generator compiler resolves both pins at maximum graph depth", "[audio][generator-compiler]") {
+        GraphFixture graph;
+        graph.nodes = {{NodeId(std::numeric_limits<std::uint64_t>::max()), GeneratorWhiteNoise{}}};
+        graph.links.clear();
+        while (graph.nodes.size() < MaximumGeneratorNodes)
+            AppendProduct(graph);
+
+        SECTION("A full chain is canonical even when every input is listed after its consumer") {
+            const auto compiled = graph.Compile();
+            REQUIRE(compiled.HasValue());
+            const auto &plan = compiled.Value();
+            REQUIRE(plan.Instructions().size() == MaximumGeneratorNodes);
+            REQUIRE(plan.Outputs().size() == 1);
+            REQUIRE(plan.Outputs().front() == MaximumGeneratorNodes - 1);
+            for (std::size_t i = 1; i < MaximumGeneratorNodes; ++i) {
+                const auto &step = plan.Instructions()[i];
+                REQUIRE(step.node.id == graph.nodes[i].id);
+                REQUIRE(step.inputs[0] == i - 1);
+                REQUIRE(step.inputs[1] == i - 1);
+            }
+            std::ranges::reverse(graph.nodes);
+            std::ranges::reverse(graph.links);
+            const auto reordered = graph.Compile();
+            REQUIRE(reordered.HasValue());
+            CHECK(std::ranges::equal(plan.Bytes(), reordered.Value().Bytes()));
+        }
+        SECTION("A back edge through every product blocks activation") {
+            graph.links.front().source = graph.outputs.front();
+            CHECK(graph.Compile().HasError());
+        }
+        SECTION("One extra product exceeds only the node ceiling") {
+            AppendProduct(graph);
+            REQUIRE(graph.links.size() == graph.profile.maximumLinks);
+            GeneratorBudgetRejection denial;
+            const SoundGeneratorSource source{graph.asset, 1, 1, graph.nodes, graph.links, graph.outputs};
+            REQUIRE(CompiledSoundGenerator::Compile(source, graph.profile, &denial).HasError());
+            CHECK(denial.dimension == GeneratorBudget::Nodes);
+            CHECK(denial.required == MaximumGeneratorNodes + 1);
+            CHECK(denial.available == MaximumGeneratorNodes);
+        }
     }
 
     TEST_CASE("Generator rejects cycles invalid pins and impossible source identities", "[audio][generator-compiler]") {

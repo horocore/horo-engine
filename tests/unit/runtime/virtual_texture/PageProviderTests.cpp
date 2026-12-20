@@ -9,6 +9,7 @@
 #include <new>
 #include <stdexcept>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 namespace Horo::VirtualTexture {
@@ -49,6 +50,20 @@ namespace Horo::VirtualTexture {
         SECTION("missing page budget") {
             request.profile.maxPages = 0;
         }
+        SECTION("undefined target format policy") {
+            request.profile.formats = static_cast<PageFormats>(255);
+        }
+        SECTION("the only admitted layout cannot fit one source texel") {
+            request.profile.formats = PageFormats::Rgba8Only;
+            request.profile.maxSourceBytes = 3;
+            limits.maximumPageBytes = 64 * 64 * 4;
+            expected = &ImportErrors::Capacity;
+        }
+        SECTION("the only admitted layout cannot fit its smallest decoded page") {
+            request.profile.formats = PageFormats::Rgba8Only;
+            limits.maximumPageBytes = 64 * 64 * 4 - 1;
+            expected = &ImportErrors::Capacity;
+        }
         SECTION("no pack capacity") {
             request.limits.maximumAssets = 1;
             expected = &ImportErrors::Capacity;
@@ -59,6 +74,14 @@ namespace Horo::VirtualTexture {
         }
         SECTION("no generation capacity") {
             request.maximumGenerationBytes = 0;
+            expected = &ImportErrors::Capacity;
+        }
+        SECTION("positive envelope budget cannot fit the manifest header") {
+            request.limits.maximumArtifactBytes = 1;
+            expected = &ImportErrors::Capacity;
+        }
+        SECTION("positive generation budget cannot fit the mandatory inventory") {
+            request.maximumGenerationBytes = 1;
             expected = &ImportErrors::Capacity;
         }
         const auto opened = PageProvider::Open(empty, request, limits);
@@ -75,15 +98,93 @@ namespace Horo::VirtualTexture {
         CHECK(slot.Drained());
     }
 
+    TEST_CASE("Provider overlap rejects an impossible replacement before reserving a worker", "[vtx][qualification][admission]") {
+        ProviderFixture fixture;
+        Assets::MemoryAssetProvider source;
+        fixture.Publish(source);
+        const auto request = fixture.Selection();
+        PageProviderSlot slot{request.asset, fixture.limits, request.maximumGenerationBytes + 1};
+        auto first = slot.Begin(request).Value();
+        REQUIRE(first.Prepare(source).HasValue());
+        const auto installed = slot.Commit(std::move(first), request);
+        REQUIRE(installed.HasValue());
+        const auto rejected = slot.Begin(request);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Capacity.code.Value());
+        CHECK(slot.Current()->Identity() == installed.Value());
+        CHECK(slot.Current()->Load(request.asset, {}).HasValue());
+        slot.Shutdown();
+        CHECK(slot.Drained());
+    }
+
+    TEST_CASE("Texture budget preflight distinguishes an impossible selection from an occupied update slot",
+              "[vtx][qualification][admission]") {
+        ProviderFixture fixture;
+        Assets::MemoryAssetProvider source;
+        fixture.Publish(source);
+        const auto request = fixture.Selection();
+        PageProviderSlot slot{request.asset, fixture.limits, request.maximumGenerationBytes};
+        auto pending = slot.Begin(request).Value();
+        REQUIRE(pending.Prepare(source).HasValue());
+
+        auto impossible = request;
+        SECTION("decoded page exceeds the granted bytes") {
+            impossible.profile.formats = PageFormats::Rgba8Only;
+        }
+        SECTION("inventory has room for only the root") {
+            impossible.limits.maximumAssets = 1;
+        }
+        const auto rejected = slot.Begin(impossible);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Capacity.code.Value());
+        const auto retry = slot.Begin(request);
+        REQUIRE(retry.HasError());
+        CHECK(retry.ErrorValue().code.Value() == PageReadErrors::Busy.code.Value());
+
+        const auto installed = slot.Commit(std::move(pending), request);
+        REQUIRE(installed.HasValue());
+        fixture.request.generation = installed.Value();
+        const auto page = slot.Current()->BeginRead(fixture.request).Value().Complete();
+        REQUIRE(page.HasValue());
+        CHECK(page.Value().bytes.front() == std::byte{127});
+        slot.Shutdown();
+        CHECK(slot.Drained());
+    }
+
+    TEST_CASE("Read pressure counts shared provider denials once per opening", "[vtx][provider][pressure]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        const auto initial = provider->ReadPressure().value();
+        CHECK(initial.retainedEnvelopeBytes == fixture.Selection().maximumGenerationBytes);
+        CHECK(initial.maximumOutstanding == 1);
+        CHECK(initial.outstanding == 0);
+        {
+            auto held = provider->BeginRead(fixture.request).Value();
+            CHECK(provider->ValidateRead(fixture.request).HasValue());
+            CHECK(provider->BeginRead(fixture.request).HasError());
+            CHECK(provider->Load(fixture.source.asset, {}).HasError());
+            const auto full = provider->ReadPressure().value();
+            CHECK(full.outstanding == 1);
+            CHECK(full.busyRejections == 2);
+            CHECK(initial.busyRejections == 0);
+        }
+        CHECK(provider->ReadPressure().value().outstanding == 0);
+        CHECK(provider->Load(fixture.source.asset, {}).HasValue());
+        CHECK(provider->ReadPressure().value().busyRejections == 2);
+        provider->Shutdown();
+        CHECK_FALSE(provider->ReadPressure());
+        CHECK(fixture.Create()->ReadPressure().value().busyRejections == 0);
+    }
+
     TEST_CASE("An owned page read decodes the exact range and echoes the worker identity", "[vtx][provider]") {
         ProviderFixture fixture;
         auto provider = fixture.Create();
         auto handle = provider->BeginRead(fixture.request).Value();
         const auto page = handle.Complete();
         REQUIRE(page.HasValue());
-        CHECK(page.Value().request.generation.Manifest() == fixture.generation->manifest.digest);
-        CHECK(page.Value().request.operation == 17);
-        CHECK(page.Value().request.page == fixture.request.page);
+        CHECK(page.Value().Request().generation.Manifest() == fixture.generation->manifest.digest);
+        CHECK(page.Value().Request().operation == 17);
+        CHECK(page.Value().Request().page == fixture.request.page);
         CHECK(handle.Complete().HasError());
         provider->Shutdown();
         provider->Shutdown();
@@ -303,7 +404,7 @@ namespace Horo::VirtualTexture {
         auto third = provider->BeginRead(fixture.request);
         REQUIRE(third.HasValue());
         CHECK(provider->BeginRead(fixture.request).HasError());
-        CHECK(first.Complete().Value().request.operation == fixture.request.operation);
+        CHECK(first.Complete().Value().Request().operation == fixture.request.operation);
         CHECK(provider->BeginRead(fixture.request).HasValue());
     }
 
@@ -379,6 +480,44 @@ namespace Horo::VirtualTexture {
         REQUIRE(provider->BeginRead(read).Value().Complete().HasValue());
     }
 
+    TEST_CASE("Cold open retains the verified texture identity when the host reselects during root load", "[vtx][provider][open]") {
+        struct Publication final : Assets::IAssetProvider {
+            Assets::MemoryAssetProvider source;
+            mutable PageOpenRequest selection;
+            Sha256Digest replacement;
+
+            Result<bool> Exists(Assets::AssetId id, const CancellationToken &stop) const override {
+                return source.Exists(id, stop);
+            }
+
+            Result<std::vector<std::uint8_t>> Load(Assets::AssetId id, const CancellationToken &stop) const override {
+                auto bytes = source.Load(id, stop);
+                if (id == selection.asset)
+                    selection.generation = replacement;
+                return bytes;
+            }
+        } publication;
+
+        ProviderFixture fixture;
+        fixture.Publish(publication.source);
+        publication.selection = fixture.Selection();
+        ++fixture.source.sourceRevision;
+        const auto next =
+            CookPageGeneration(fixture.source, fixture.source.sourceRevision, fixture.profile, fixture.options, fixture.cache);
+        REQUIRE(next.HasValue());
+        publication.replacement = next.Value()->manifest.digest;
+        REQUIRE(publication.replacement != fixture.generation->manifest.digest);
+
+        const auto opened = PageProvider::Open(publication, publication.selection, fixture.limits);
+        REQUIRE(opened.HasValue());
+        CHECK(publication.selection.generation == publication.replacement);
+        CHECK(opened.Value()->Identity().Manifest() == fixture.generation->manifest.digest);
+        CHECK(opened.Value()->Load(fixture.source.asset, {}).Value() == fixture.generation->manifest.envelope);
+        const auto retry = PageProvider::Open(publication.source, publication.selection, fixture.limits);
+        REQUIRE(retry.HasError());
+        CHECK(retry.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+    }
+
     TEST_CASE("Opening a texture requires a current selection and exact capacity", "[vtx][provider][open]") {
         ProviderFixture fixture;
         Assets::MemoryAssetProvider published;
@@ -406,6 +545,12 @@ namespace Horo::VirtualTexture {
         }
         SECTION("profile replacement") {
             ++request.profile.revision;
+        }
+        SECTION("target no longer accepts masks") {
+            request.profile.formats = PageFormats::Rgba8Only;
+        }
+        SECTION("same revision with a narrower but compatible layout policy") {
+            request.profile.formats = PageFormats::R8Only;
         }
         SECTION("same revision with changed limits") {
             ++request.profile.maxPages;
@@ -515,6 +660,62 @@ namespace Horo::VirtualTexture {
         CHECK(PageProvider::Open(published, request, fixture.limits).HasError());
     }
 
+    TEST_CASE("Cold open rejects invalid final pack declarations before any pack I/O", "[vtx][provider][inventory]") {
+        struct Counted final : Assets::IAssetProvider {
+            Assets::MemoryAssetProvider published;
+            mutable std::size_t reads{};
+
+            Result<bool> Exists(Assets::AssetId id, const CancellationToken &token) const override {
+                return published.Exists(id, token);
+            }
+
+            Result<std::vector<std::uint8_t>> Load(Assets::AssetId id, const CancellationToken &token) const override {
+                ++reads;
+                return published.Load(id, token);
+            }
+        } counted;
+
+        ProviderFixture fixture;
+        fixture.Publish(counted.published);
+        auto request = fixture.Selection();
+        auto root = Assets::DecodeCookedArtifact(fixture.generation->manifest.envelope).Value();
+        const auto &packs = fixture.generation->packs;
+        REQUIRE(packs.size() > 1);
+        constexpr std::size_t headerBytes = 152;
+        constexpr std::size_t packBytes = 88;
+        constexpr std::size_t rangeBytes = 100;
+        const auto lastPack = headerBytes + packBytes * (packs.size() - 1);
+        const auto lastPage = root.payload.size() - rangeBytes;
+        const ErrorCodeDescriptor *expected = &PageIntegrityFailed;
+        SECTION("last pack key") {
+            root.payload[lastPack + 16] ^= 1;
+        }
+        SECTION("last coordinate") {
+            root.payload[lastPage + 4] ^= 1;
+        }
+        SECTION("last range escapes the pack") {
+            root.payload[lastPage + 35] = 255;
+        }
+        SECTION("aggregate payload cannot fit even without envelope overhead") {
+            request.maximumGenerationBytes = fixture.generation->manifest.envelope.size() - 1;
+            for (const auto &pack : packs)
+                request.maximumGenerationBytes += pack.payloadBytes;
+            expected = &ImportErrors::Capacity;
+        }
+        root.payloadDigest = ComputeSha256(std::as_bytes(std::span{root.payload}));
+        auto envelope = Assets::EncodeCookedArtifact(root).Value();
+        request.generation = ComputeSha256(std::as_bytes(std::span{envelope}));
+        counted.published.Insert(request.asset, std::move(envelope));
+        const auto rejected = PageProvider::Open(counted, request, fixture.limits);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == expected->code.Value());
+        CHECK(counted.reads == 1);
+
+        fixture.Publish(counted.published);
+        REQUIRE(PageProvider::Open(counted, fixture.Selection(), fixture.limits).HasValue());
+        CHECK(counted.reads == packs.size() + 2);
+    }
+
     TEST_CASE("Cancellation after a successful pack read discards the entire cold candidate", "[vtx][provider][open]") {
         struct Delayed final : Assets::IAssetProvider {
             Assets::MemoryAssetProvider published;
@@ -597,6 +798,30 @@ namespace Horo::VirtualTexture {
         CHECK(descriptor.limits.maximumPageBytes == descriptor.pageBytes);
     }
 
+    TEST_CASE("CPU descriptor support matrix requires an exact admitted tier and leaves pressure unchanged",
+              "[vtx][provider][tier-matrix]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        for (const auto required : {TextureTier::Atlas, TextureTier::Sparse}) {
+            const TextureReference slot{fixture.source.asset, Semantic::Mask, AddressMode::Clamp, MipPolicy::FullChain, required};
+            for (const auto admitted : {TextureTier::Unavailable, TextureTier::Atlas, TextureTier::Sparse}) {
+                CAPTURE(static_cast<unsigned>(required), static_cast<unsigned>(admitted));
+                const auto descriptor = provider->Describe(slot, admitted);
+                if (admitted == required) {
+                    REQUIRE(descriptor.HasValue());
+                    CHECK(descriptor.Value().tier == required);
+                    CHECK(provider->ValidateDescriptor(descriptor.Value(), slot, admitted).HasValue());
+                } else {
+                    REQUIRE(descriptor.HasError());
+                    CHECK(descriptor.ErrorValue().code.Value() == ImportErrors::Unsupported.code.Value());
+                }
+                const auto pressure = provider->ReadPressure();
+                REQUIRE(pressure);
+                CHECK(pressure->outstanding == 0);
+            }
+        }
+    }
+
     TEST_CASE("Incompatible slots cannot authorize a provider descriptor", "[vtx][provider][descriptor]") {
         ProviderFixture fixture;
         const auto provider = fixture.Create();
@@ -625,6 +850,113 @@ namespace Horo::VirtualTexture {
         }
         REQUIRE(provider->Describe(slot, tier).HasError());
         CHECK(provider->BeginRead(fixture.request).HasValue());
+    }
+
+    TEST_CASE("A detached page keeps its admitted request across recook and move assignment", "[vtx][provider][identity]") {
+        static_assert(!std::is_constructible_v<PageReadResult, PageReadRequest, std::vector<std::byte>>);
+        static_assert(!std::is_assignable_v<decltype(std::declval<PageReadResult &>().Request()), PageReadRequest>);
+        static_assert(std::is_move_assignable_v<PageReadResult>);
+
+        ProviderFixture fixture;
+        const auto initial = fixture.Create();
+        const auto original = fixture.request;
+        auto late = initial->BeginRead(original).Value().Complete().Value();
+
+        fixture.pixels.back() = std::byte{23};
+        ++fixture.source.sourceRevision;
+        fixture.generation =
+            CookPageGeneration(fixture.source, fixture.source.sourceRevision, fixture.profile, fixture.options, fixture.cache).Value();
+        const auto replacement = fixture.Create();
+        auto current = replacement->BeginRead(fixture.request).Value().Complete().Value();
+        REQUIRE(replacement->Matches(fixture.request, current));
+        REQUIRE(current.bytes.size() == late.bytes.size());
+        REQUIRE(current.bytes != late.bytes);
+
+        current = std::move(late);
+        CHECK(current.Request() == original);
+        CHECK(current.bytes.front() == std::byte{127});
+        CHECK(initial->Matches(original, current));
+        CHECK_FALSE(replacement->Matches(fixture.request, current));
+        CHECK_FALSE(replacement->Matches(original, current));
+    }
+
+    TEST_CASE("Deferred texture bindings require the exact live descriptor and current slot", "[vtx][provider][descriptor]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        const TextureReference slot{fixture.source.asset, Semantic::Mask, AddressMode::Clamp, MipPolicy::FullChain, TextureTier::Atlas};
+        const auto prepared = provider->Describe(slot, slot.required);
+        REQUIRE(prepared.HasValue());
+        const auto &descriptor = prepared.Value();
+        REQUIRE(provider->ValidateDescriptor(descriptor, slot, slot.required).HasValue());
+
+        SECTION("the slot and admitted tier both changed") {
+            auto current = slot;
+            current.required = TextureTier::Sparse;
+            REQUIRE(provider->Describe(current, current.required).HasValue());
+            const auto rejected = provider->ValidateDescriptor(descriptor, current, current.required);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        }
+        SECTION("the current slot requires different sampling") {
+            auto current = slot;
+            current.address = AddressMode::Repeat;
+            const auto rejected = provider->ValidateDescriptor(descriptor, current, current.required);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Unsupported.code.Value());
+        }
+        SECTION("opening identity and current sampling take precedence over detached metadata") {
+            auto changed = descriptor;
+            ++changed.pageBytes;
+            auto current = slot;
+            current.address = AddressMode::Repeat;
+            const auto unsupported = provider->ValidateDescriptor(changed, current, current.required);
+            REQUIRE(unsupported.HasError());
+            CHECK(unsupported.ErrorValue().code.Value() == ImportErrors::Unsupported.code.Value());
+
+            const auto replacement = fixture.Create();
+            const auto stale = replacement->ValidateDescriptor(changed, current, current.required);
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+            replacement->Shutdown();
+            const auto closed = replacement->ValidateDescriptor(changed, current, current.required);
+            REQUIRE(closed.HasError());
+            CHECK(closed.ErrorValue().code.Value() == PageReadErrors::Closed.code.Value());
+        }
+        SECTION("identical bytes were reopened") {
+            const auto replacement = fixture.Create();
+            const auto rejected = replacement->ValidateDescriptor(descriptor, slot, slot.required);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        }
+        SECTION("detached metadata was changed without changing generation") {
+            auto changed = descriptor;
+            SECTION("border") {
+                ++changed.image.settings.border;
+            }
+            SECTION("target budget") {
+                ++changed.image.profile.maxPages;
+            }
+            SECTION("page geometry") {
+                ++changed.image.pageCount;
+            }
+            SECTION("decoded size") {
+                ++changed.pageBytes;
+            }
+            SECTION("codec") {
+                changed.codec = PageCodec::Raw;
+            }
+            SECTION("provider limits") {
+                ++changed.limits.maximumOutstanding;
+            }
+            const auto rejected = provider->ValidateDescriptor(changed, slot, slot.required);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        }
+        CHECK(provider->ValidateDescriptor(descriptor, slot, slot.required).HasValue());
+        provider->Shutdown();
+        const auto closed = provider->ValidateDescriptor(descriptor, slot, slot.required);
+        REQUIRE(closed.HasError());
+        CHECK(closed.ErrorValue().code.Value() == PageReadErrors::Closed.code.Value());
     }
 
     TEST_CASE("An identical publication reopened twice never accepts the earlier read identity", "[vtx][provider][identity]") {
@@ -799,6 +1131,42 @@ namespace Horo::VirtualTexture {
         CHECK(current.Complete().HasError());
         CHECK_FALSE(slot.Drained());
         CHECK(pending.Complete().HasError());
+        CHECK(slot.Drained());
+    }
+
+    TEST_CASE("Rejected slot requests preserve the original pending update", "[vtx][qualification][slot]") {
+        ProviderFixture fixture;
+        Assets::MemoryAssetProvider source;
+        fixture.Publish(source);
+        const auto request = fixture.Selection();
+        PageProviderSlot slot{request.asset, fixture.limits, 65536};
+        auto pending = slot.Begin(request).Value();
+        auto foreign = request;
+        foreign.asset = Assets::AssetId::FromBytes({99});
+        foreign.profile.revision = 0;
+        CancellationSource stop;
+        stop.RequestCancellation();
+        const auto cancelled = slot.Begin(foreign, stop.Token());
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+        const auto rejected = slot.Begin(foreign);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == ImportErrors::InvalidSource.code.Value());
+        const auto busy = slot.Begin(request);
+        REQUIRE(busy.HasError());
+        CHECK(busy.ErrorValue().code.Value() == PageReadErrors::Busy.code.Value());
+
+        REQUIRE(pending.Prepare(source).HasValue());
+        const auto installed = slot.Commit(std::move(pending), request);
+        REQUIRE(installed.HasValue());
+        REQUIRE(slot.Current());
+        CHECK(slot.Current()->Identity() == installed.Value());
+        CHECK(slot.Current()->Load(request.asset, {}).HasValue());
+        CHECK(slot.Begin(request).HasValue());
+        slot.Shutdown();
+        const auto closed = slot.Begin(foreign, stop.Token());
+        REQUIRE(closed.HasError());
+        CHECK(closed.ErrorValue().code.Value() == PageReadErrors::Closed.code.Value());
         CHECK(slot.Drained());
     }
 

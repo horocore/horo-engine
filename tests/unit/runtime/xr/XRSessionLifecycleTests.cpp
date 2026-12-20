@@ -10,6 +10,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <set>
 #include <string>
 #include <thread>
@@ -651,6 +652,19 @@ namespace Horo::XR {
             const auto recovered = Activate(lifecycle, next);
             CHECK(recovered.slot.generation > generation);
             RequireFailureIdentity(lifecycle.ApplyEvent(original, XRSessionEvent::Stopping), XRErrors::IdentityStale);
+        }
+
+        TEST_CASE("XR loss events reject destroyed and unknown session states", "[unit][xr][lifecycle]") {
+            const auto event = GENERATE(XRSessionEvent::SessionLost, XRSessionEvent::InstanceLost);
+            for (unsigned int value = 0; value <= std::numeric_limits<std::uint8_t>::max(); ++value) {
+                CAPTURE(event, value);
+                const auto state = static_cast<XRSessionState>(value);
+                const auto next = NextXRSessionState(state, event);
+                if (state <= XRSessionState::Lost)
+                    CHECK(next == XRSessionState::Lost);
+                else
+                    CHECK_FALSE(next.has_value());
+            }
         }
 
         TEST_CASE("XR session events gate frames and focused actions", "[unit][xr][lifecycle]") {

@@ -18,7 +18,7 @@ def test_scripts_tree_has_only_declared_clis_and_offline_renderer_producers():
     }
     declared = sorted(helpers | {
         "analyze.py", "capture_header_dependencies.py", "dev.py", "project.py", "qualify_ai_evaluation.py", "qualify_console_artifact.py",
-        "qualify_save_update.py", "qualify_xr_device.py", "qualify_xr_release.py",
+        "qualify_network_release.py", "qualify_save_update.py", "qualify_xr_device.py", "qualify_xr_release.py",
         "renderer/color_look_cook.py", "renderer/color_pipeline_cook.py",
         "stage_macos_editor.py",
     })

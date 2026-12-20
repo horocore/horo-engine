@@ -6,6 +6,18 @@
 
 namespace Horo::Network {
     namespace {
+        /** @brief Collapse transport failures into safe local outcomes without copying an error context. */
+        NetworkRpcOutcome SubmissionOutcome(const Result<void> &result) noexcept {
+            if (result.HasValue())
+                return NetworkRpcOutcome::Submitted;
+            const auto code = result.ErrorValue().code.Value();
+            if (code == NetworkErrors::TransportReliableBackpressure.code.Value() ||
+                code == NetworkErrors::TransportBudgetCapacityExceeded.code.Value() ||
+                code == NetworkErrors::TransportBackendCapacityExceeded.code.Value())
+                return NetworkRpcOutcome::Capacity;
+            return NetworkRpcOutcome::TransportFailed;
+        }
+
         class MeasuringConsumer final : public INetworkTransportEventConsumer {
         public:
             MeasuringConsumer(INetworkTransportEventConsumer &consumer, NetworkMetrics &metrics, NetworkDebugger *debugger,
@@ -70,6 +82,29 @@ namespace Horo::Network {
             (void)metrics_.RecordDrop(NetworkMetricDrop::Capacity);
         else
             (void)metrics_.RecordFailure(NetworkMetricFailure::Transport);
+        return result;
+    }
+
+    /** @copydoc NetworkMetricTransport::SendRpc */
+    Result<void> NetworkMetricTransport::SendRpc(ConnectionHandle connection, ChannelId channel, std::span<const std::byte> payload,
+                                                 DeliveryPolicy delivery, NetworkRpcSubmission submission) {
+        auto result = Send(connection, channel, payload, delivery);
+        if (debugger_) {
+            const NetworkRpcEvent event{connection,
+                                        submission.session.Value(),
+                                        submission.tick,
+                                        submission.sender,
+                                        submission.direction,
+                                        delivery,
+                                        submission.id,
+                                        submission.object,
+                                        submission.invocation,
+                                        NetworkRpcPhase::Send,
+                                        SubmissionOutcome(result),
+                                        submission.target,
+                                        submission.recipient};
+            (void)debugger_->Observe(source_, event);
+        }
         return result;
     }
 

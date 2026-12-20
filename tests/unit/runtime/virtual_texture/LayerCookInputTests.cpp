@@ -1,7 +1,13 @@
+#include "Horo/Assets/AssetArchive.h"
 #include "Horo/TerrainVirtualTexture/LayerCookInput.h"
+#include "Horo/VirtualTexture/PageProviderSlot.h"
 #include "RecordingImmutableFiles.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <span>
+#include <utility>
+#include <vector>
 
 namespace Horo::TerrainVirtualTexture {
     namespace {
@@ -77,6 +83,90 @@ namespace Horo::TerrainVirtualTexture {
             }
         };
     }  // namespace
+
+    TEST_CASE("Terrain masks respect the configured sample limit on either axis", "[terrain][vtx][layer-admission]") {
+        Fixture f;
+        SECTION("wide surface") {
+            f.terrain.source.width = 66;
+            f.terrain.source.height = 2;
+        }
+        SECTION("tall surface") {
+            f.terrain.source.width = 2;
+            f.terrain.source.height = 66;
+        }
+        auto input = f.Input();
+        auto config = input.configuration.Data();
+        config.limits.maximumTileInteriorQuads = 64;
+        config.limits.maximumSamplesPerAxis = 66;
+        input.configuration = TerrainConfigurationSnapshot::Create(config).Value();
+        REQUIRE(CaptureLayerMask(input).HasValue());
+
+        --config.limits.maximumSamplesPerAxis;
+        input.configuration = TerrainConfigurationSnapshot::Create(config).Value();
+        const auto rejected = CaptureLayerMask(input);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == Vtx::ImportErrors::Capacity.code.Value());
+    }
+
+    TEST_CASE("Terrain mask capture recovers from incompatible settings and stale evidence at the exact sample limit",
+              "[terrain][vtx][layer-admission]") {
+        Fixture f;
+        auto input = f.Input();
+        auto config = input.configuration.Data();
+        config.limits.maximumTileInteriorQuads = 64;
+        config.limits.maximumSamplesPerAxis = 65;
+        input.configuration = TerrainConfigurationSnapshot::Create(config).Value();
+        input.sourceRevision = TerrainSourceRevision::Create(4).Value();
+        input.settings.semantic = Vtx::Semantic::LinearColor;
+        const auto reject = [&](const ErrorCodeDescriptor &expected) {
+            const auto result = CaptureLayerMask(input);
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == expected.code.Value());
+            CHECK(f.files.stores == 0);
+            ++input.operation;
+        };
+        reject(Vtx::ImportErrors::Unsupported);
+        input.settings.semantic = Vtx::Semantic::Mask;
+        reject(Vtx::ImportErrors::Stale);
+        input.sourceRevision = f.terrain.source.revision;
+        reject(Vtx::ImportErrors::Capacity);
+
+        config.limits.maximumSamplesPerAxis = f.terrain.source.width;
+        input.configuration = TerrainConfigurationSnapshot::Create(config).Value();
+        const auto mask = CaptureLayerMask(input).Value();
+        const auto revision = mask->Revision();
+        CHECK(revision.sourceRevision == input.sourceRevision.Value());
+        CHECK(revision.operation == input.operation);
+        const Vtx::PageCookOptions options{4, 65536, 131072, {}, revision.dependencyFingerprint};
+        REQUIRE(mask->Cook(revision, input.profile, options, f.cache).HasValue());
+        CHECK(f.files.stores > 0);
+    }
+
+    TEST_CASE("Terrain masks reject a source bound to its own asset as the layer set", "[terrain][vtx][layer-admission]") {
+        Fixture f;
+        f.terrain.source.sourceAsset = f.layers.asset;
+        const auto rejected = CaptureLayerMask(f.Input());
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == Vtx::ImportErrors::InvalidSource.code.Value());
+    }
+
+    TEST_CASE("A projected terrain mask cannot accept edits bypassing its source evidence", "[terrain][vtx][recapture]") {
+        Fixture f;
+        const auto input = f.Input();
+        const auto mask = CaptureLayerMask(input).Value();
+        const auto base = mask->Revision();
+        auto next = base;
+        ++next.sourceRevision;
+        ++next.operation;
+        const std::array pixel{std::byte{127}};
+        const auto edited = mask->ReplaceRegion(base, next, {0, 0, 1, 1, pixel});
+        REQUIRE(edited.HasError());
+        CHECK(edited.ErrorValue().code.Value() == Vtx::ImportErrors::Unsupported.code.Value());
+        CHECK(mask->Revision() == base);
+        CHECK(f.files.stores == 0);
+        Vtx::PageCookOptions options{4, 65536, 131072, {}, base.dependencyFingerprint};
+        CHECK(mask->Cook(base, input.profile, options, f.cache).HasValue());
+    }
 
     TEST_CASE("Terrain mask retains exact layer bytes and recooks the edited border and mip", "[terrain][vtx]") {
         Fixture f;
@@ -162,5 +252,81 @@ namespace Horo::TerrainVirtualTexture {
             return;
         }
         CHECK(CaptureLayerMask(input, stop.Token()).HasError());
+    }
+
+    TEST_CASE("Terrain archive replacement retains the live mask until every pack fits and verifies", "[terrain][vtx][qualification]") {
+        Fixture f;
+        const auto cook = [&](const LayerCookInput &input, const Vtx::PageGenerationLease &previous) {
+            const auto mask = CaptureLayerMask(input).Value();
+            const auto revision = mask->Revision();
+            const Vtx::PageCookOptions options{4, 65536, 131072, {}, revision.dependencyFingerprint, previous};
+            const auto generation = mask->Cook(revision, input.profile, options, f.cache).Value();
+            auto bytes = generation->manifest.envelope.size();
+            for (const auto &pack : generation->packs)
+                bytes += pack.envelope.size();
+            const Vtx::PageOpenRequest request{revision.asset,
+                                               generation->manifest.digest,
+                                               revision.dependencyFingerprint,
+                                               input.profile,
+                                               options.limits,
+                                               bytes};
+            return std::pair{generation, request};
+        };
+        const auto [first, original] = cook(f.Input(), {});
+        f.terrain.source.revision = TerrainSourceRevision::Create(6).Value();
+        f.Paint(64, 65535);
+        auto edited = f.Input();
+        ++edited.operation;
+        const auto [second, replacement] = cook(edited, first);
+        REQUIRE(second->packs.size() == 2);
+        REQUIRE(original.dependencyFingerprint != replacement.dependencyFingerprint);
+
+        // A valid generic archive can still lack a pack named by the texture manifest.
+        const auto archive = [](const Vtx::PageGeneration &generation, std::size_t packCount) {
+            Assets::AssetChunkDefinition chunk{.id = Assets::AssetChunkId::Parse("base").Value(), .assets = {generation.manifest.id}};
+            std::vector<Assets::AssetArchiveInput> members{{generation.manifest.id, generation.manifest.envelope}};
+            for (const auto &pack : std::span{generation.packs}.first(packCount)) {
+                chunk.assets.push_back(pack.id);
+                members.push_back({pack.id, pack.envelope});
+            }
+            const auto plan = Assets::AssetChunkPlan::Create(std::span{&chunk, 1}).Value();
+            const auto &target = generation.image.profile.target;
+            const auto bytes = Assets::BuildAssetArchive(plan, target, members).Value();
+            return Assets::AssetArchiveProvider::Open(bytes, target).Value();
+        };
+        constexpr std::size_t edge = 66;  // 64 mask samples plus one border texel per side.
+        Vtx::PageProviderSlot slot{original.asset,
+                                   {1, edge * edge, 131072},
+                                   original.maximumGenerationBytes + replacement.maximumGenerationBytes};
+        auto initial = slot.Begin(original).Value();
+        REQUIRE(initial.Prepare(archive(*first, first->packs.size())).HasValue());
+        const auto previous = slot.Commit(std::move(initial), original).Value();
+        const Vtx::PageReadRequest request{previous, {}, 1, edge * edge};
+        auto incomplete = slot.Begin(replacement).Value();
+        const auto failure = incomplete.Prepare(archive(*second, second->packs.size() - 1));
+        REQUIRE(failure.HasError());
+        CHECK(failure.ErrorValue().code.Value() == Vtx::PageReadErrors::Unavailable.code.Value());
+        REQUIRE(slot.Current()->Identity() == previous);
+        const auto old = slot.Current()->BeginRead(request).Value().Complete().Value();
+        constexpr auto border = edge + edge - 1;
+        CHECK(old.bytes.at(border) == std::byte{1});
+        auto pending = slot.Current()->BeginRead({previous, {}, 2, edge * edge}).Value();
+
+        auto retry = slot.Begin(replacement).Value();
+        REQUIRE(retry.Prepare(archive(*second, second->packs.size())).HasValue());
+        const auto current = slot.Commit(std::move(retry), replacement).Value();
+        CHECK_FALSE(slot.Current()->Matches(request, old));
+        const auto denied = slot.Begin(replacement);
+        REQUIRE(denied.HasError());
+        CHECK(denied.ErrorValue().code.Value() == Vtx::PageReadErrors::Busy.code.Value());
+        const auto page = slot.Current()->BeginRead({current, {}, 3, edge * edge}).Value().Complete().Value();
+        CHECK(page.bytes.at(border) == std::byte{255});
+        CHECK(page.bytes.at(border - 1) == std::byte{1});
+        const auto retired = pending.Complete();
+        REQUIRE(retired.HasError());
+        CHECK(retired.ErrorValue().code.Value() == Vtx::PageReadErrors::Closed.code.Value());
+        CHECK(slot.Begin(replacement).HasValue());
+        slot.Shutdown();
+        CHECK(slot.Drained());
     }
 }  // namespace Horo::TerrainVirtualTexture

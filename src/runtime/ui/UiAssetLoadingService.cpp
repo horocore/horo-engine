@@ -98,18 +98,14 @@ namespace Horo::Runtime::Ui {
                         }
             }
             if (waitFor) {
-                if (const Result<void> waited = waitFor->Wait(); waited.HasError()) {
-                    std::scoped_lock lock{request_->mutex};
-                    if (!UiAssetLoadingDetail::IsTerminal(request_->state.load()))
-                        UiAssetLoadingDetail::CompleteFailure(*request_, UiAssetLoadingDetail::TranslateLoadError(waited.ErrorValue()));
+                // Rejection belongs to the joining thread. Only the provider can complete its read.
+                if (auto waited = waitFor->Wait(); waited.HasError())
                     return waited;
-                }
             } else {
                 std::this_thread::yield();
             }
         }
-        UiAssetLoadingDetail::DrainRequest(request_);
-        return Result<void>::Success();
+        return UiAssetLoadingDetail::DrainRequest(request_);
     }
 
     /** @copydoc UiRuntimeAssetLoadHandle::TakeResult */
@@ -237,7 +233,7 @@ namespace Horo::Runtime::Ui {
             }
         }
         for (const auto &request : state_->requests)
-            UiAssetLoadingDetail::DrainRequest(request);
+            static_cast<void>(UiAssetLoadingDetail::DrainRequest(request));
         state_->requests.clear();
     }
 }  // namespace Horo::Runtime::Ui

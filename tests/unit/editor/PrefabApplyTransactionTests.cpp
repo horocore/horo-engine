@@ -2,6 +2,7 @@
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Platform.h"
+#include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Scene/SceneSource.h"
 #include "NativePublicationFiles.h"
 #include "PrefabDocumentSessionTestSupport.h"
@@ -107,6 +108,10 @@ namespace Horo::Editor {
             }
 
             PrefabApplyOutcome Execute() {
+                return Execute(source.project.registry.Snapshot());
+            }
+
+            PrefabApplyOutcome Execute(const Assets::AssetRegistrySnapshot &registry) {
                 const auto snapshot = scene.Snapshot();
                 REQUIRE(snapshot.HasValue());
                 auto baseline = sources.resolver.Resolve(source.project.asset, source.project.instance, source.limits);
@@ -123,9 +128,36 @@ namespace Horo::Editor {
                                                         source.document->Snapshot().fence,
                                                         scenePath,
                                                         sceneBefore.identity},
-                                                       source.project.registry.Snapshot(), sources, {}, source.limits, mutations, files);
+                                                       registry, sources, {}, source.limits, mutations, files);
             }
         };
+
+        TEST_CASE("Prefab apply rejects a different registry publication before touching either document",
+                  "[editor][prefab][apply][native]") {
+            ApplyFixture fixture;
+            const auto admitted = fixture.source.project.registry.Snapshot();
+            const auto records = admitted.Records();
+            Assets::AssetRegistry other;
+            REQUIRE(other.Publish(std::vector<Assets::AssetRecord>(records.begin(), records.end())).status ==
+                    Assets::AssetRegistryBuildStatus::Complete);
+            const auto foreign = other.Snapshot();
+            REQUIRE(foreign.Revision() == admitted.Revision());
+            REQUIRE_FALSE(foreign.SharesPublication(admitted));
+
+            const auto sourceFence = fixture.source.document->Snapshot().fence;
+            const auto sceneRevision = fixture.document.Revision();
+            const auto rejected = fixture.Execute(foreign);
+            REQUIRE_FALSE(rejected.committed);
+            REQUIRE(rejected.error);
+            CHECK(rejected.error->code.Value() == Prefab::PrefabErrors::OverrideSourceStale.code.Value());
+            CHECK(fixture.files.journalReplacements == 0);
+            CHECK(fixture.files.replacements == 0);
+            CHECK(fixture.source.document->Snapshot().fence.revision == sourceFence.revision);
+            CHECK(fixture.document.Revision() == sceneRevision);
+            CHECK(fixture.Read(fixture.source.project.source).identity == fixture.sourceBefore.identity);
+            CHECK(fixture.Read(fixture.scenePath).identity == fixture.sceneBefore.identity);
+            REQUIRE(fixture.Execute(admitted).committed);
+        }
 
         TEST_CASE("Prefab apply publishes the concrete source and all affected active Scene overrides together",
                   "[editor][prefab][apply][native]") {

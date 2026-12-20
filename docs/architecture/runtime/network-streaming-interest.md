@@ -36,6 +36,12 @@ gameplay route. Loading alone grants no gameplay authority. Revocation,
 malformed cuts, changed mappings, cancellation and saturation reject the
 entire filter result.
 
+All Ready proofs in one snapshot must identify the same peer mount epoch.
+Each proof identifies its own cell and partition. Only a loaded or active
+cell can satisfy RequireLoaded and only an active cell satisfies RequireActive.
+A non-Ready record carries no local proof. The host still authenticates the
+current mount, since an internally consistent old snapshot cannot prove freshness.
+
 The filter validates the bounded peer snapshot in canonical cell order once,
 then performs indexed object and cell lookups for the bounded route set.
 Its caller supplies independent scratch storage. The stable subsequence keeps

@@ -139,21 +139,45 @@ namespace Horo::Prefab {
             return Result<void>::Success();
         }
 
-        /** @brief Checks finite entity state and unique path-free source evidence
-         * independently from hierarchy traversal. */
-        [[nodiscard]] Result<void> ValidateEntityProvenance(const CookedPrefabData &data, const std::size_t index,
-                                                            const PrefabProjectPolicy &policy) {
-            const auto &entity = data.entities[index];
+        /** @brief Checks transform and source evidence without scanning previously admitted entities. */
+        [[nodiscard]] Result<void> ValidateEntityProvenance(const CookedPrefabEntity &entity, const PrefabProjectPolicy &policy) {
             if (!Math::IsFinite(entity.localTransform.translation) || !Math::IsFinite(entity.localTransform.scale) ||
                 entity.localTransform.rotation.TryNormalized().HasError())
                 return Result<void>::Failure(MakeError(PrefabErrors::CookArtifactInvalid));
             if (!entity.provenance.sourceAsset.IsValid() || !HasDigest(entity.provenance.sourceDigest) ||
                 entity.provenance.sourceObject.NestedInstanceScope().size() > policy.maximumNestedPrefabDepth)
                 return Result<void>::Failure(MakeError(PrefabErrors::CookArtifactInvalid));
-            for (std::size_t prior = 0; prior < index; ++prior) {
-                if (entity.provenance.sourceObject == data.entities[prior].provenance.sourceObject)
-                    return Result<void>::Failure(MakeError(PrefabErrors::CookArtifactInvalid));
+            return Result<void>::Success();
+        }
+
+        /** @brief Checks uniqueness on a borrowed index without reordering parent or fixup slots. */
+        [[nodiscard]] Result<void> ValidateSourceIndex(std::span<const CookedPrefabProvenance *> sources) {
+            std::ranges::sort(sources, {}, &CookedPrefabProvenance::sourceObject);
+            if (std::ranges::adjacent_find(sources, {}, &CookedPrefabProvenance::sourceObject) != sources.end())
+                return Result<void>::Failure(MakeError(PrefabErrors::CookArtifactInvalid));
+            std::ranges::sort(sources, {}, &CookedPrefabProvenance::sourceAsset);
+            const auto conflict = [](const auto *a, const auto *b) {
+                return a->sourceAsset == b->sourceAsset && a->sourceDigest != b->sourceDigest;
+            };
+            if (std::ranges::adjacent_find(sources, conflict) != sources.end())
+                return Result<void>::Failure(MakeError(PrefabErrors::CookArtifactInvalid, "One source asset has conflicting revisions."));
+            return Result<void>::Success();
+        }
+
+        /** @brief Record one depth in slot order only after validating the parent against earlier entries. */
+        [[nodiscard]] Result<void> RecordEntityDepth(const CookedPrefabEntity &entity, const PrefabProjectPolicy &policy,
+                                                     std::vector<std::size_t> &depths) {
+            std::size_t depth = 1;
+            if (entity.parent) {
+                if (entity.parent->value >= depths.size())
+                    return Result<void>::Failure(MakeError(PrefabErrors::HierarchyInvalid));
+                depth += depths[entity.parent->value];
+            } else if (!depths.empty()) {
+                return Result<void>::Failure(MakeError(PrefabErrors::HierarchyInvalid));
             }
+            if (depth > policy.maximumHierarchyDepth)
+                return Result<void>::Failure(MakeError(PrefabErrors::HierarchyDepthExceeded));
+            depths.push_back(depth);
             return Result<void>::Success();
         }
 
@@ -162,24 +186,23 @@ namespace Horo::Prefab {
         [[nodiscard]] Result<void> ValidateEntities(const CookedPrefabData &data, const PrefabProjectPolicy &policy) {
             if (data.entities.empty() || data.entities.size() > policy.maximumObjectCount)
                 return Result<void>::Failure(MakeError(PrefabErrors::ObjectCountExceeded));
+            std::vector<const CookedPrefabProvenance *> sources;
+            sources.reserve(data.entities.size());
             std::vector<std::size_t> depths;
-            for (std::size_t index = 0; index < data.entities.size(); ++index) {
-                const auto &entity = data.entities[index];
-                if ((index == 0 && entity.parent) || (index != 0 && (!entity.parent || entity.parent->value >= index)))
-                    return Result<void>::Failure(MakeError(PrefabErrors::HierarchyInvalid));
-                const auto depth = entity.parent ? depths[entity.parent->value] + 1 : 1;
-                if (depth > policy.maximumHierarchyDepth)
-                    return Result<void>::Failure(MakeError(PrefabErrors::HierarchyDepthExceeded));
-                depths.push_back(depth);
-                if (const auto provenance = ValidateEntityProvenance(data, index, policy); provenance.HasError())
+            depths.reserve(data.entities.size());
+            for (const auto &entity : data.entities) {
+                if (auto hierarchy = RecordEntityDepth(entity, policy, depths); hierarchy.HasError())
+                    return hierarchy;
+                if (const auto provenance = ValidateEntityProvenance(entity, policy); provenance.HasError())
                     return provenance;
+                sources.push_back(&entity.provenance);
                 if (entity.members.size() > policy.maximumComponentsPerObject)
                     return Result<void>::Failure(MakeError(PrefabErrors::ComponentCountExceeded));
                 auto members = ValidateMembers(entity);
                 if (members.HasError())
                     return members;
             }
-            return Result<void>::Success();
+            return ValidateSourceIndex(sources);
         }
 
         /** @brief Validates canonical complete dependencies and explicit external

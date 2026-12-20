@@ -697,6 +697,24 @@ def test_single_device_timing_check_uses_the_release_contract(release, changes, 
         assert error in result.stderr
 
 
+@pytest.mark.parametrize("counter", ["missedDeadlines", "swapchainFailures"])
+@pytest.mark.parametrize("count", [90, 91, -1, True])
+def test_render_timing_counts_are_bounded_by_observed_frames_even_with_relaxed_limits(release, counter, count):
+    matrix, evidence = release
+    row = matrix["tuples"][1]
+    record = json.loads((evidence / row["recordSha256"]).read_bytes())
+    capture = timing_capture(record) | {counter: count}
+    row["renderTimingLimits"].update(maximumMissedDeadlines=100, maximumSwapchainFailures=100)
+    record["checks"]["renderTiming"]["evidenceSha256"] = store(evidence, json.dumps(capture).encode())
+    row["recordSha256"] = store(evidence, json.dumps(record).encode())
+    result = run_matrix(release)
+    if count == capture["frameCount"]:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode == 1
+        assert "Invalid render timing measurements" in result.stderr
+
+
 @pytest.mark.parametrize(("duration", "accepted"), [(100, False), (101, True), (200, True), (201, False)])
 def test_timing_window_is_the_sum_of_its_measured_frame_intervals(release, duration, accepted):
     matrix, evidence = release
@@ -757,6 +775,40 @@ def mr_claim(release):
                "capabilities": {"passthrough": checks.copy(),
                                 "spatialAnchorPersistence": dict(checks, restore=True, staleLocalization=True)}}
     return row, record, capture
+
+
+@pytest.mark.parametrize(("capability", "scenario"), [
+    ("scenePlanes", "consentDenial"),
+    ("environmentHitTesting", "revocation"),
+    ("spatialAnchors", "relocalization"),
+    ("lightEstimation", "shutdown"),
+])
+def test_mixed_reality_requires_every_scenario_on_each_admitted_route(release, mr_claim, capability, scenario):
+    _, evidence = release
+    row, record, capture = mr_claim
+    cases = capture["capabilities"]
+    common = cases["passthrough"]
+    cases.update(scenePlanes=common.copy(), environmentHitTesting=common.copy(),
+                 spatialAnchors=dict(common, relocalization=True), lightEstimation=common.copy())
+    row["declaration"]["mixedRealityCapabilities"] = list(cases)
+    extensions = sorted(record["tuple"]["admittedExtensions"] + [
+        "XR_EXT_future", "XR_EXT_spatial_entity", "XR_EXT_spatial_plane_tracking", "XR_ANDROID_light_estimation",
+    ])
+    for identity in (record["tuple"], capture["tuple"], row["declaration"]["tuple"]):
+        identity["admittedExtensions"] = extensions.copy()
+    store_display_capture(evidence, record)
+    store_timing_capture(evidence, record)
+    store_physical_check_captures(evidence, record)
+    for passed in (True, False):
+        cases[capability][scenario] = passed
+        record["checks"]["optionalMR"]["evidenceSha256"] = store(evidence, json.dumps(capture).encode())
+        row["recordSha256"] = store(evidence, json.dumps(record).encode())
+        result = run_matrix(release)
+        if passed:
+            assert result.returncode == 0, result.stderr
+        else:
+            assert result.returncode == 1
+            assert f"Required {capability} scenario did not pass" in result.stderr
 
 
 def test_release_rejects_a_mixed_reality_claim_without_its_required_extensions(release, mr_claim):
@@ -2173,3 +2225,28 @@ def test_interaction_scenario_checks_embedded_evidence(release, capture, error):
     else:
         assert result.returncode == 1
         assert error in result.stderr
+
+
+@pytest.mark.parametrize("data", [b" \r\n\t", b"\xef\xbb\xbf", b" " * 65537],
+                         ids=["whitespace", "bom-only", "oversize-whitespace"])
+def test_interaction_scenario_requires_nonblank_output(release, data):
+    matrix, evidence = release
+    report = store_interaction_report(matrix, evidence)
+    report["scenarios"]["worldSpaceUi"]["artifactSha256"] = store(evidence, data)
+    store_interaction_report(matrix, evidence, report)
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Observation has no content" in result.stderr
+
+
+@pytest.mark.parametrize("data", [b" \r\n\t", b"\xef\xbb\xbf", b" " * (1024 * 1024 + 1), b" " * (1024 * 1024) + b"renderer checked"],
+                         ids=["blank", "bom-only", "blank-over-boundary", "late-content"])
+def test_subsystem_review_needs_report_content_across_read_boundaries(release, data):
+    matrix, evidence = release
+    matrix["reviews"]["renderer"]["artifactSha256"] = store(evidence, data)
+    result = run_matrix(release)
+    if data.endswith(b"renderer checked"):
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode == 1
+        assert "Subsystem review report has no content" in result.stderr

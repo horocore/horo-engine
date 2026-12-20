@@ -11,6 +11,32 @@ namespace Horo::Tests::VoiceRenderFixture {
             return std::move(document).Value();
         }
 
+        TEST_CASE("Mixer panel auditions sends to a return without admitting direct return voices", "[audio][editor][mixer]") {
+            auto asset = Asset();
+            const auto dry = asset.buses[1].id;
+            const auto wet = asset.buses[2].id;
+            const auto other = asset.buses[3].id;
+            asset.buses[2].role = MixerBusRole::Return;
+            asset.routes.push_back({IdOf<AudioRouteId>(80), dry, wet, MixerRouteKind::Send, MixerSendTap::PostFader, -6.0206F});
+            auto document = MixerDocument(1, asset);
+            const auto source = document.Snapshot().Value();
+            Editor::MixerPanelSession panel(source);
+
+            REQUIRE(panel.Select(source, {wet, std::nullopt, true}));
+            CHECK_FALSE(panel.Audition(source, wet));
+            CHECK(panel.Audition(source, dry));
+            CHECK(panel.Audition(source, other));
+
+            REQUIRE(panel.Select(source, {wet, wet, true}));
+            REQUIRE(panel.Selection(source));
+            CHECK(panel.Selection(source)->metersVisible);
+            CHECK(panel.Selection(source)->selected == wet);
+            CHECK_FALSE(panel.Audition(source, wet));
+            CHECK(panel.Audition(source, dry));
+            CHECK_FALSE(panel.Audition(source, other));
+            CHECK_FALSE(document.IsDirty());
+        }
+
         TEST_CASE("Delayed mixer selections cannot roll back the audition revision", "[audio][editor][mixer]") {
             auto document = MixerDocument(1, Asset());
             const auto original = document.Snapshot().Value();
@@ -132,9 +158,26 @@ namespace Horo::Tests::VoiceRenderFixture {
                 CHECK(frontend.Snapshot().mixerGeneration == generation);
                 CHECK(std::abs(rig.output->left[8] - target) < 2e-6F);
             };
-            publish(2, 0.5F * full);
+            const auto rejected = panel.Publish(document, frontend, Identity(2), profile, 99, 4);
+            REQUIRE(rejected.HasValue());
+            CHECK(rejected.Value().status == AudioCommandStagingStatus::InvalidCommand);
+            REQUIRE(panel.Selection(original));
+            const auto edited = document.Snapshot().Value();
+            SECTION("An accepted revision expires older audition choices") {
+                publish(2, 0.5F * full);
+                CHECK_FALSE(panel.Selection(original));
+                CHECK_FALSE(panel.Audition(original, original.Asset().buses[2].id));
+                CHECK_FALSE(panel.Select(original, {music.id, music.id, true}));
+                CHECK_FALSE(panel.Selection(edited));
+            }
+            SECTION("Publishing an already selected revision keeps its choices") {
+                REQUIRE(panel.Select(edited, {music.id, music.id, true}));
+                publish(2, 0.5F * full);
+                CHECK(panel.Audition(edited, music.id));
+            }
             REQUIRE(document.Undo(document.Revision()).HasValue());
             publish(3, full);
+            CHECK_FALSE(panel.Select(edited, {music.id, music.id, true}));
             CHECK_FALSE(document.IsDirty());
         }
     }  // namespace

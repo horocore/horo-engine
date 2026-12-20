@@ -260,8 +260,7 @@ namespace Horo::Editor {
         }
 
         /** @brief Returns the chosen parent as UTF-8. Cancellation leaves the draft unchanged. */
-        [[nodiscard]] std::optional<std::string> OpenFolderSelectionDialog(const char *prompt,
-                                                                         [[maybe_unused]] const std::string &parent) {
+        [[nodiscard]] std::optional<std::string> OpenFolderSelectionDialog(const char *prompt, [[maybe_unused]] const std::string &parent) {
 #if defined(__APPLE__)
             std::string cmd = "osascript -e 'POSIX path of (choose folder with prompt \"";
             for (char c : std::string_view(prompt ? prompt : "Select Folder")) {
@@ -701,8 +700,9 @@ namespace Horo::Editor {
         void SynchronizeProjectName(ProjectCreationController &controller, const ProjectCreationViewState &state) {
             const auto &draft = controller.Draft();
             const auto parent = NativeFolder(state.projectParentDirectory);
-            const bool followsName = !parent.empty() && (draft.projectPath.empty() ||
-                FolderWithoutTrailingSeparators(NativeFolder(draft.projectPath)) == parent / NativeFolder(draft.projectName));
+            const bool followsName =
+                !parent.empty() && (draft.projectPath.empty() || FolderWithoutTrailingSeparators(NativeFolder(draft.projectPath)) ==
+                                                                     parent / NativeFolder(draft.projectName));
             controller.SetProjectName(state.projectName);
             if (followsName)
                 controller.SetProjectParentDirectory(parent);

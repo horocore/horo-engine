@@ -159,7 +159,7 @@ namespace Horo::Editor {
         const SceneObjectId resolvedPrimary = ResolvePrimaryId(m_baselines, primary);
         const bool samePrimary = sameSelection && m_draft.object == resolvedPrimary;
         InspectorEditAction action;
-        const bool rebuild = !sameSelection || !samePrimary || m_draft.revision != revision;
+        const bool rebuild = m_opening != opening || !samePrimary || m_draft.revision != revision;
         if (rebuild) {
             if (m_hasTransformPreview)
                 action = InspectorActions::CancelTransformPreview{};
@@ -167,8 +167,9 @@ namespace Horo::Editor {
                 action = InspectorActions::CancelLightPreview{};
             m_hasTransformPreview = false;
             m_hasLightPreview = false;
+            RebuildDraft(objects, selectedObjects, primary, revision);
+            m_opening = opening;
         }
-        SynchronizeDraft(objects, selectedObjects, primary, revision);
 
         // A partially resolved multi-selection can leave one transform baseline. Require an exact single selection.
         const bool single = selectedObjects.size() == 1 && selectedObjects.front().IsValid() && m_draft.object == selectedObjects.front() &&
@@ -203,6 +204,7 @@ namespace Horo::Editor {
         m_hasTransformPreview = false;
         m_hasLightPreview = false;
         m_baselines.clear();
+        m_opening = {};
         m_characterOpening.reset();
         m_editedAxes = {};
         m_relativeAxes = {};
@@ -466,17 +468,9 @@ namespace Horo::Editor {
         m_relativeAxes = {};
     }
 
-    void InspectorEditSession::SynchronizeDraft(const std::span<const SceneObject> objects,
-                                                const std::span<const SceneObjectId> selectedObjects,
-                                                const std::optional<SceneObjectId> primary, const DocumentRevision revision) {
-        const bool sameSelection =
-            m_baselines.size() == selectedObjects.size() &&
-            std::ranges::equal(m_baselines, selectedObjects, std::ranges::equal_to{}, &ObjectTransformBaseline::object, std::identity{});
-        if (const SceneObjectId resolvedPrimary = ResolvePrimaryId(m_baselines, primary);
-            sameSelection && m_draft.object == resolvedPrimary && m_draft.revision == revision) {
-            return;
-        }
-
+    void InspectorEditSession::RebuildDraft(const std::span<const SceneObject> objects,
+                                            const std::span<const SceneObjectId> selectedObjects,
+                                            const std::optional<SceneObjectId> primary, const DocumentRevision revision) {
         m_baselines.clear();
         m_baselines.reserve(selectedObjects.size());
         for (const SceneObjectId selected : selectedObjects) {

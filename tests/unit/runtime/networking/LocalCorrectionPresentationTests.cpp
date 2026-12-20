@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <limits>
+#include <numbers>
 
 namespace Horo::Network {
     namespace {
@@ -48,6 +49,42 @@ namespace Horo::Network {
         CHECK(view.Present(scope, 22, 0, pose) == visible);
         CHECK(view.Present(scope, 500, 0, pose) == pose);
         CHECK(view.Present(scope, 23, 0, pose) == pose);
+    }
+
+    TEST_CASE_METHOD(LocalFixture, "Local correction history cannot rewind an observed commit", "[network][smoothing]") {
+        SECTION("a committed tick regression within the decay window discards the offset") {
+            REQUIRE(view.Correct(scope, {5, 20, displayed, pose}) == LocalCorrectionResult::Blending);
+            CHECK(view.Present(scope, 22, 0.5F, pose).translation.x == 8.375F);
+            CHECK(view.Present(scope, 22, 0, pose).translation.x == 8.5F);
+            CHECK(view.Present(scope, 21, 0, pose) == pose);
+            CHECK(view.Present(scope, 22, 0, pose) == pose);
+        }
+        SECTION("a delayed newer sequence cannot replace live history or consume the current repair") {
+            REQUIRE(view.Correct(scope, {5, 20, displayed, pose}) == LocalCorrectionResult::Blending);
+            CHECK(view.Present(scope, 22, 0, pose).translation.x == 8.5F);
+            CHECK(view.Correct(scope, {6, 21, pose, pose}) == LocalCorrectionResult::Stale);
+            CHECK(view.Present(scope, 22, 0, pose).translation.x == 8.5F);
+            REQUIRE(view.Correct(scope, {6, 22, displayed, pose}) == LocalCorrectionResult::Blending);
+            CHECK(view.Present(scope, 22, 0, pose) == displayed);
+        }
+        SECTION("idle presentation still fences late repairs") {
+            CHECK(view.Present(scope, 22, 0, pose) == pose);
+            CHECK(view.Correct(scope, {1, 21, displayed, pose}) == LocalCorrectionResult::Stale);
+            CHECK(view.Present(scope, 22, 0, pose) == pose);
+        }
+        SECTION("a completed blend cannot restart from a delayed repair") {
+            REQUIRE(view.Correct(scope, {5, 20, displayed, pose}) == LocalCorrectionResult::Blending);
+            CHECK(view.Present(scope, 24, 0, pose) == pose);
+            CHECK(view.Correct(scope, {6, 23, displayed, pose}) == LocalCorrectionResult::Stale);
+            CHECK(view.Present(scope, 24, 0, pose) == pose);
+        }
+        SECTION("a snapped repair keeps its fence across an older presentation") {
+            REQUIRE(view.Correct(scope, {5, 20, displayed, pose}) == LocalCorrectionResult::Blending);
+            REQUIRE(view.Correct(scope, {6, 22, displayed, pose, true}) == LocalCorrectionResult::Snapped);
+            CHECK(view.Present(scope, 21, 0, pose) == pose);
+            CHECK(view.Correct(scope, {7, 21, displayed, pose}) == LocalCorrectionResult::Stale);
+            CHECK(view.Present(scope, 22, 0, pose) == pose);
+        }
     }
 
     TEST_CASE_METHOD(LocalFixture, "Discontinuities discard visual history including across reuse of the same slot",
@@ -103,6 +140,28 @@ namespace Horo::Network {
         pose.scale.x = displayed.scale.x;
         CHECK(view.Correct(scope, {2, 2, displayed, pose}) == LocalCorrectionResult::Snapped);
         CHECK(view.Present(scope, 3, 0, valid) == valid);
+    }
+
+    TEST_CASE_METHOD(LocalFixture, "Invalid committed scale cancels the blend until a fresh repair", "[network][smoothing]") {
+        REQUIRE(view.Correct(scope, {1, 20, displayed, pose}) == LocalCorrectionResult::Blending);
+        auto invalid = pose;
+        invalid.scale.x = std::numeric_limits<float>::infinity();
+        CHECK(view.Present(scope, 21, 0, invalid) == invalid);
+        CHECK(view.Present(scope, 22, 0, pose) == pose);
+        CHECK(view.Correct(scope, {1, 20, displayed, pose}) == LocalCorrectionResult::Stale);
+        REQUIRE(view.Correct(scope, {2, 22, displayed, pose}) == LocalCorrectionResult::Blending);
+        CHECK(view.Present(scope, 22, 0, pose) == displayed);
+    }
+
+    TEST_CASE_METHOD(LocalFixture, "Equivalent exact half turns follow the same visual arc", "[network][smoothing]") {
+        auto halfTurn = LocalCorrectionPresentation::Create(scope, {4, 2.0F, std::numbers::pi_v<float>}).Value();
+        displayed.rotation = {0, 1, 0, 0};
+        REQUIRE(halfTurn.Correct(scope, {1, 20, displayed, pose}) == LocalCorrectionResult::Blending);
+        const auto first = halfTurn.Present(scope, 22, 0, pose).rotation.Rotate({1, 0, 0});
+        displayed.rotation = {0, -1, 0, 0};
+        REQUIRE(halfTurn.Correct(scope, {2, 24, displayed, pose}) == LocalCorrectionResult::Blending);
+        const auto second = halfTurn.Present(scope, 26, 0, pose).rotation.Rotate({1, 0, 0});
+        CHECK(Math::NearlyEqual(first, second));
     }
 
     TEST_CASE_METHOD(LocalFixture, "A zero angular threshold still admits translation across equivalent rotations",

@@ -214,19 +214,18 @@ namespace Horo::Runtime::Ui::LayoutInternal {
             for (std::uint32_t offset = 0; offset < span; ++offset)
                 if (tracks[start + offset].kind == Auto || tracks[start + offset].kind == Fraction)
                     ++flexible;
-            if (flexible == 0)
-                flexible = span;
+            auto remainingTracks = flexible == 0 ? span : flexible;
             std::int64_t remaining = deficit;
             for (std::uint32_t offset = 0; offset < span; ++offset) {
-                if (flexible != span && tracks[start + offset].kind != Auto && tracks[start + offset].kind != Fraction)
+                if (flexible != 0 && tracks[start + offset].kind != Auto && tracks[start + offset].kind != Fraction)
                     continue;
-                const auto part = remaining / flexible + (remaining % flexible != 0 ? 1 : 0);
+                const auto part = remaining / remainingTracks + (remaining % remainingTracks != 0 ? 1 : 0);
                 const auto size = CheckedCast(static_cast<std::int64_t>(sizes[start + offset]) + part);
                 if (size.HasError())
                     return Result<void>::Failure(size.ErrorValue());
                 sizes[start + offset] = size.Value();
                 remaining -= part;
-                --flexible;
+                --remainingTracks;
             }
             return Result<void>::Success();
         }

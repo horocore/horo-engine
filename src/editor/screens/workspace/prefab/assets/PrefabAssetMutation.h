@@ -44,7 +44,8 @@ namespace Horo::Editor::PrefabAssetMutation {
             const auto *record = current.Find(id);
             if (!record)
                 record = displayed.Find(id);
-            return record && record->type.Value() == "core.prefab" && AffectsSource(entry, record->sourcePath.String());
+            // A type mismatch invalidates resolution, but does not erase the authored AssetId reference.
+            return record && AffectsSource(entry, record->sourcePath.String());
         };
         if (std::ranges::any_of(placements, [&](const auto &instance) {
             return refersToEntry(instance.sourcePrefab.Asset());

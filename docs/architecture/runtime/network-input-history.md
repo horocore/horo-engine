@@ -38,6 +38,20 @@ ring. Staged and cancelled transfers leave it usable. This local guard
 does not send a new grant to remote peers. The host must still deliver
 the new projection and revoke old admissions on disconnect.
 
+Moving a role stops its source. Replacing a role in place advances a local
+storage generation, even when the new binding repeats every original ID.
+An attached ledger, its receipts and cached positions cannot follow the
+move or revive after replacement. Self-assignment keeps the existing
+publication and any staged transition. Counter exhaustion stops the role
+instead of wrapping. Rebuild consumers of `ReplicationRoleState` and the
+input types together. This generation is never serialized.
+
+Compare cached prediction positions on the role owner thread.
+`SameActivation` checks both the ring identity and the live role binding,
+including the interval between a committed transfer and the next ledger
+operation. Positions retain neither owner. Rebuild consumers embedding
+`NetworkPredictionPosition` after this layout change.
+
 Payloads travel inside the host's authenticated, schema-registered message lane.
 The host owns caller admission, direction, rate and byte budgets, scheduling and
 transport. A packet cannot establish a grant. Gameplay still validates the
@@ -125,7 +139,9 @@ Only the latest cumulative receipt accepted by the same live ring can
 authorize a correction. The host authenticates the server and its exact
 descriptor, object, scene and world mapping independently of the payload
 digest. `RestoreCurrent` can publish only at the latest captured input tick.
-It checks the unchanged live publication, exact compatibility tuple, owner
+It rejects a retained older receipt before hashing bytes or reserving a
+decode slot. That receipt requires bounded replay. The current path
+checks the unchanged live publication, exact compatibility tuple, owner
 decode and final publication claim. A successful correction retires the
 superseded branch. Earlier ticks need the complete unacknowledged suffix.
 A missing checkpoint or exhausted capture budget requires the host to leave
@@ -150,7 +166,14 @@ mapping or replayable external effects need additional owner hooks.
 Enable replay only with a qualified fixed quantum, a positive tick bound below
 the checkpoint count and an aggregate command allowance. The host supplies a
 positive increasing frame ordinal to `Reconcile`. One admitted attempt consumes
-that frame, including a cancelled attempt. No wall clock advances the ledger.
+that frame, including a cancelled attempt. A duplicate of an already
+published correction leaves the frame available for a newer receipt.
+No wall clock advances the ledger. The adapter checks the receipt, live
+checkpoint, cancellation and payload hash before planning replay. It checks
+the entire suffix against the tick and command limits before acquiring a
+decoder slot. A full snapshot pool cannot mask a terminal budget decision.
+Only a replay that fits proceeds to decoding and compatibility checks.
+
 A receipt through N replays the saved commands from N+1 through the latest
 captured M in a private owner candidate. The owner uses its ordinary fixed
 steps. One successful publication exposes only M. A subsequent receipt can

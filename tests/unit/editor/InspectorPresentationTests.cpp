@@ -370,6 +370,39 @@ TEST_CASE("Inspector displays only exact native or scripted behavior registratio
     }
 }
 
+TEST_CASE("Disabled native and scripted behavior cards distinguish retired field IDs from active ones",
+          "[editor][inspector][network][presentation]") {
+    ReplicationFrame view;
+    auto &schema = view.projection.schemas.front();
+    for (const auto *locale : {"en-US", "tr-TR"}) {
+        view.ActivateLocale(locale);
+        for (const bool scripted : {false, true}) {
+            schema.scripted = scripted;
+            schema.tombstonedFields = {Network::FieldId::Create(8041).Value(), Network::FieldId::Create(9052).Value()};
+            const auto text = view.Render(&view.projection);
+            const auto first = text.find(view.Label("retired_field") + " 8041");
+            const auto last = text.find(view.Label("retired_field") + " 9052");
+            CHECK(first < last);
+            CHECK(last != std::string::npos);
+            CHECK(text.find(view.Label("field") + " 463") != std::string::npos);
+            CHECK(text.find(view.Label("retired_field") + " 463") == std::string::npos);
+            CHECK_FALSE(view.openScript);
+
+            auto rejected = view.projection;
+            rejected.stale = true;
+            CHECK(view.Render(&rejected).find("8041") == std::string::npos);
+            rejected.stale = false;
+            rejected.duplicate = true;
+            CHECK(view.Render(&rejected).find("8041") == std::string::npos);
+            rejected.duplicate = false;
+            rejected.schemas.front().kind = ReplicationInspectorOwner::Component;
+            CHECK(view.Render(&rejected).find("8041") == std::string::npos);
+            schema.tombstonedFields.clear();
+            CHECK(view.Render(&view.projection).find(view.Label("retired_field")) == std::string::npos);
+        }
+    }
+}
+
 TEST_CASE("Only the current matching Lua behavior can request replication source navigation",
           "[editor][inspector][network][presentation]") {
     ReplicationFrame view;
@@ -459,6 +492,23 @@ TEST_CASE("Project diagnostics distinguish blocking failures from optional omiss
         CHECK(stale.find(view.Label("stale")) != std::string::npos);
         CHECK(stale.find("7182") == std::string::npos);
         CHECK(stale.find("9123") == std::string::npos);
+        CHECK(stale.find(view.Label("rejected_lua")) == std::string::npos);
+
+        projection.rejectedLuaCandidate = true;
+        projection.schemas.front().scripted = true;
+        projection.schemas.front().scriptSource = ProjectPath::Parse("assets/scripts/Rejected.horo_script").Value();
+        const auto rejected = view.Render(&projection);
+        CHECK(rejected.find(view.Label("stale")) != std::string::npos);
+        CHECK(rejected.find(view.Label("rejected_lua")) != std::string::npos);
+        CHECK(rejected.find(view.Label("overflow")) != std::string::npos);
+        CHECK(rejected.find(view.Label("wrong_field")) != std::string::npos);
+        CHECK(rejected.find("888") != std::string::npos);
+        CHECK(rejected.find("2.1") != std::string::npos);
+        CHECK(rejected.find("2.3") != std::string::npos);
+        CHECK(rejected.find(view.Label("open_script")) == std::string::npos);
+        CHECK(rejected.find("Rejected.horo_script") == std::string::npos);
+        CHECK(rejected.find(view.Label("codec")) == std::string::npos);
+        CHECK_FALSE(view.openScript);
         CHECK(view.Render(&view.projection).find("7182") != std::string::npos);
     }
 }

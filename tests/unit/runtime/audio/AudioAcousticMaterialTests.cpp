@@ -83,6 +83,24 @@ namespace Horo::Audio {
         REQUIRE(empty.Value().Lookup(wallId).status == Defaulted);
     }
 
+    TEST_CASE("A material replacement keeps the old provider snapshot independent", "[audio][acoustics][material]") {
+        using enum AudioAcousticMaterialStatus;
+        const auto wall = CookWall();
+        const auto replacement = CookAudioAcousticMaterial(Wall, {}).Value();
+        const AudioAcousticMaterialReference oldId{Wall, 7}, newId{Wall, 8};
+        const std::array original{AudioAcousticMaterialBinding{oldId, wall}};
+        const std::array revised{AudioAcousticMaterialBinding{newId, replacement}};
+        const auto oldTable = AudioAcousticMaterialTable::Prepare(original, 1).Value();
+        const auto newTable = AudioAcousticMaterialTable::Prepare(revised, 1).Value();
+
+        CHECK(oldTable.Lookup(oldId).properties == WallProperties);
+        CHECK(oldTable.Lookup(newId).status == StaleGeneration);
+        CHECK(newTable.Lookup(oldId).status == StaleGeneration);
+        const auto current = newTable.Lookup(newId);
+        CHECK(current.status == Contributed);
+        CHECK(current.properties == AudioAcousticProperties{});
+    }
+
     TEST_CASE("Acoustic snapshot admission rejects malformed or conflicting bindings as a unit", "[audio][acoustics][material]") {
         auto wall = CookWall();
         const auto door = CookAudioAcousticMaterial(Door, {});
@@ -91,6 +109,9 @@ namespace Horo::Audio {
         const auto limited = AudioAcousticMaterialTable::Prepare(bindings, 1);
         REQUIRE(limited.HasError());
         REQUIRE(limited.ErrorValue().code.Value() == AudioErrors::MemoryBudgetExceeded.code.Value());
+        REQUIRE(limited.ErrorValue().diagnostics.size() == 1);
+        CHECK(limited.ErrorValue().diagnostics.front().code.Value() == "audio.budget.acoustic_material_entries");
+        CHECK(limited.ErrorValue().diagnostics.front().message == "Required 2, available 1.");
         auto &binding = bindings.back();
         std::array<std::uint8_t, 45> trailing{};
         SECTION("bad magic") {

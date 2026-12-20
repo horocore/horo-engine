@@ -212,6 +212,8 @@ namespace Horo::Editor::Theme {
             };
             assign(c.textPrimary, {ImGuiCol_Text, ImGuiCol_CheckMark, ImGuiCol_SliderGrab, ImGuiCol_SliderGrabActive, ImGuiCol_NavCursor,
                                    ImGuiCol_DragDropTarget});
+            assign(c.textPrimary, {ImGuiCol_TextLink, ImGuiCol_PlotLines, ImGuiCol_PlotHistogram});
+            assign(c.statusWarn, {ImGuiCol_PlotLinesHovered, ImGuiCol_PlotHistogramHovered});
             assign(c.textDim, {ImGuiCol_TextDisabled});
             assign(c.surfaceRoot, {ImGuiCol_WindowBg, ImGuiCol_TitleBg, ImGuiCol_TitleBgCollapsed});
             assign(c.surfaceWindow, {ImGuiCol_ChildBg, ImGuiCol_MenuBarBg, ImGuiCol_TabDimmed, ImGuiCol_ScrollbarBg});

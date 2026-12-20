@@ -53,6 +53,7 @@ namespace Horo::Audio::Backend {
             AudioProcessingFormat expected;
             std::size_t count{};
             bool planesAligned{true};
+            std::optional<RenderResult> forced;
             bool emitSafetyHooks{};
             bool attemptOwnedOperations{};
             bool allocationSucceeded{};
@@ -75,6 +76,8 @@ namespace Horo::Audio::Backend {
             trace.frames[trace.count] = invocation.sampleFrame;
             trace.times[trace.count] = invocation.startedAt.nanoseconds;
             ++trace.count;
+            if (trace.forced)
+                return *trace.forced;
             if (trace.emitSafetyHooks) {
                 AudioCallbackWatchdog::OnAllocationAttempt();
                 AudioCallbackWatchdog::OnLockAttempt();
@@ -301,6 +304,20 @@ namespace Horo::Audio::Backend {
             CHECK(backend->Begin(Probe{}, {Config().clockDomain, stoppedAt}).HasError());
         }
 
+        /** @brief Close through the normal callback acknowledgement even after losing the active output. */
+        void DetachOutput(NullAudioBackend &backend, const RenderTrace &trace) {
+            const auto quiesce = Begin(backend, Quiesce{Epoch()});
+            REQUIRE(backend.AdvanceControl().HasValue());
+            REQUIRE(backend.AdvanceCallback().HasValue());
+            CHECK(trace.phases[trace.count - 1] == RenderPhase::Quiescing);
+            REQUIRE(std::holds_alternative<Quiesced>(backend.Poll(quiesce).Value()->outcome));
+            REQUIRE(backend.AcknowledgeCompletion(quiesce).HasValue());
+            std::array<Event, 2> events;
+            REQUIRE(backend.DrainEvents(events) == 1);
+            REQUIRE(std::holds_alternative<Stopped>(Complete(backend, Stop{Epoch()}).outcome));
+            REQUIRE(std::holds_alternative<Closed>(Complete(backend, Close{}).outcome));
+        }
+
         TEST_CASE("Null output cannot attach or commit a lost device epoch", "[unit][audio][null_backend][recovery]") {
             auto backend = Backend();
             auto trace = Trace();
@@ -334,16 +351,100 @@ namespace Horo::Audio::Backend {
                 CHECK(backend->CommitRendering(Epoch()).HasError());
                 CHECK(backend->State() == NullAudioBackendState::Priming);
 
-                const auto quiesce = Begin(*backend, Quiesce{Epoch()});
-                REQUIRE(backend->AdvanceControl().HasValue());
-                REQUIRE(backend->AdvanceCallback().HasValue());
-                CHECK(trace.phases[1] == RenderPhase::Quiescing);
-                REQUIRE(std::holds_alternative<Quiesced>(backend->Poll(quiesce).Value()->outcome));
-                REQUIRE(backend->AcknowledgeCompletion(quiesce).HasValue());
-                REQUIRE(backend->DrainEvents(events) == 1);
-                REQUIRE(std::holds_alternative<Stopped>(Complete(*backend, Stop{Epoch()}).outcome));
-                CHECK(std::holds_alternative<Closed>(Complete(*backend, Close{}).outcome));
+                DetachOutput(*backend, trace);
             }
+        }
+
+        TEST_CASE("Null device loss fences callback work before control reconciliation", "[unit][audio][null_backend][recovery]") {
+            for (const bool rendering : {false, true}) {
+                CAPTURE(rendering);
+                auto backend = Backend();
+                auto trace = Trace();
+                OpenAndStart(*backend, trace);
+                std::array<Event, 2> events;
+                if (rendering) {
+                    REQUIRE(backend->AdvanceCallback().HasValue());
+                    REQUIRE(backend->DrainEvents(events) == 1);
+                    REQUIRE(backend->CommitRendering(Epoch()).HasValue());
+                    REQUIRE(backend->AdvanceCallback().HasValue());
+                }
+                const auto calls = trace.count;
+                const auto frame = backend->SampleFrame();
+                REQUIRE(backend->InjectDeviceLoss(DeviceLossCause::Disconnected).HasValue());
+                REQUIRE(backend->PumpCallback().HasValue());
+                CHECK(trace.count == calls);
+                CHECK(backend->SampleFrame() == frame);
+                REQUIRE(backend->DrainEvents(events) == 1);
+                REQUIRE(std::get<DeviceLost>(events.front().fact).epoch == Epoch());
+                const auto result = backend->AdvanceCallback();
+                CHECK(trace.count == calls);
+                CHECK(backend->SampleFrame() == frame);
+                CHECK(backend->DrainEvents(events) == 0);
+                CHECK(result.HasError());
+                if (result.HasError())
+                    CHECK(result.ErrorValue().code.Value() == AudioErrors::DeviceLost.code.Value());
+
+                DetachOutput(*backend, trace);
+                CHECK(trace.count == calls + 1);
+                CHECK(trace.frames[calls] == frame);
+                auto next = OpenRequest();
+                ++next.plannedEpoch.callbackEpoch;
+                REQUIRE(std::holds_alternative<Opened>(Complete(*backend, next).outcome));
+                REQUIRE(std::holds_alternative<Started>(Complete(*backend, Start{next.plannedEpoch, {&trace, Render}}).outcome));
+                REQUIRE(backend->AdvanceCallback().HasValue());
+                CHECK(trace.frames[trace.count - 1] == 0);
+                REQUIRE(backend->CommitRendering(next.plannedEpoch).HasValue());
+                REQUIRE(backend->AdvanceCallback().HasValue());
+            }
+        }
+
+        TEST_CASE("A callback fault fences the Null epoch until quiescence and a fresh open", "[unit][audio][null_backend][recovery]") {
+            auto backend = Backend();
+            auto trace = Trace();
+            OpenAndStart(*backend, trace);
+            REQUIRE(backend->AdvanceCallback().HasValue());
+            const auto frame = backend->SampleFrame();
+            auto expected = AudioCallbackFaultCode::DeadlineExceeded;
+            SECTION("Fault after readiness") {
+                trace.forced = RenderResult{RenderDisposition::Fault, expected};
+            }
+            SECTION("Fault in a rendering block") {
+                REQUIRE(backend->CommitRendering(Epoch()).HasValue());
+                trace.forced = RenderResult{RenderDisposition::Fault, expected};
+            }
+            SECTION("A disposition without its required fault code") {
+                trace.forced = RenderResult{RenderDisposition::Fault, AudioCallbackFaultCode::None};
+                expected = AudioCallbackFaultCode::BackendFailure;
+            }
+            SECTION("Ready carrying a fault is not an acknowledgement") {
+                trace.forced = RenderResult{RenderDisposition::Ready, expected};
+            }
+            const auto failed = backend->AdvanceCallback();
+            REQUIRE(failed.HasError());
+            CHECK(failed.ErrorValue().code.Value() == AudioErrors::BackendFailed.code.Value());
+            trace.forced.reset();
+            std::array<Event, 3> events;
+            REQUIRE(backend->DrainEvents(events) == 2);
+            const auto &fault = std::get<AudioCallbackEvent>(events[1].fact);
+            CHECK(fault.epoch == Epoch());
+            CHECK(std::get<AudioCallbackFault>(fault.fact).code == expected);
+            CHECK(backend->CommitRendering(Epoch()).HasError());
+            CHECK(backend->AdvanceCallback().HasError());
+            CHECK(trace.count == 2);
+            CHECK(backend->SampleFrame() == frame);
+            CHECK(backend->DrainEvents(events) == 0);
+
+            DetachOutput(*backend, trace);
+
+            auto next = OpenRequest();
+            ++next.plannedEpoch.callbackEpoch;
+            REQUIRE(std::holds_alternative<Opened>(Complete(*backend, next).outcome));
+            REQUIRE(std::holds_alternative<Started>(Complete(*backend, Start{next.plannedEpoch, {&trace, Render}}).outcome));
+            REQUIRE(backend->AdvanceCallback().HasValue());
+            REQUIRE(backend->DrainEvents(events) == 1);
+            REQUIRE(backend->CommitRendering(next.plannedEpoch).HasValue());
+            REQUIRE(backend->AdvanceCallback().HasValue());
+            CHECK(trace.phases[trace.count - 1] == RenderPhase::Rendering);
         }
 
         TEST_CASE("Null recovery drains loss and admits a fresh callback epoch once", "[unit][audio][null_backend][recovery]") {

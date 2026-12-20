@@ -68,8 +68,63 @@ namespace {
         const auto second = wire.Build(adapters).Value();
         CHECK(first.Compare(second) == NetworkSchemaDifference{NetworkSchemaMismatch::Field, 10, 1});
         CHECK(second.Compare(first) == first.Compare(second));
+        schema.tombstonedFields = {TestSupport::FieldIdValue(90), TestSupport::FieldIdValue(41)};
+        capture();
+        const auto retired = wire.Build(adapters).Value();
+        CHECK(second.Compare(retired) == NetworkSchemaDifference{NetworkSchemaMismatch::Field, 10, 41});
+        CHECK(retired.Compare(second) == second.Compare(retired));
+        // A changed active field still takes precedence over a retired ID.
+        CHECK(first.Compare(retired) == NetworkSchemaDifference{NetworkSchemaMismatch::Field, 10, 1});
+        schema.tombstonedFields = {TestSupport::FieldIdValue(41), TestSupport::FieldIdValue(90)};
+        capture();
+        CHECK(retired.Compare(wire.Build(adapters).Value()).kind == NetworkSchemaMismatch::None);
         wire.capture = ReplicationMetadataCapture::Build(wire.inventory, {}, {}).Value();
         REQUIRE(wire.Build().HasError());
+    }
+
+    TEST_CASE("Network role selection requires the same explicit transport policy as project preflight", "[network][target][schema]") {
+        WireFixture wire;
+        const auto schema = wire.Build().Value();
+        Fixture fixture(schema.HandshakeFingerprint());
+        auto settings = ParseNetworkProjectSettings(SerializeNetworkProjectSettings(fixture.project)).Value();
+        settings.transport = {};
+        fixture.project = NetworkProjectSettings::Create(settings).Value();
+        REQUIRE(RequireCompleteNetworkReplicationInventory(fixture.project).HasValue());
+
+        SECTION("A configured provider cannot supply missing project requirements") {
+            REQUIRE(ValidateTransportCapabilities(fixture.host.providers[0].capabilities));
+        }
+        SECTION("An inert provider descriptor cannot authorize network traffic") {
+            TransportCapabilities inert;
+            inert.revision = 1;
+            inert.delivery.fill(TransportSupport::Unsupported);
+            REQUIRE(ValidateTransportCapabilities(inert));
+            fixture.product.providers[0].capabilities = inert;
+            fixture.inventory.providers[0].capabilities = inert;
+            fixture.host.providers[0].capabilities = inert;
+        }
+
+        const auto &capabilities = fixture.host.providers[0].capabilities;
+        for (const auto role : {NetworkProjectRole::Client, NetworkProjectRole::ListenServer, NetworkProjectRole::DedicatedServer}) {
+            CAPTURE(role);
+            fixture.selection.role = role;
+            REQUIRE(PreflightNetworkProjectSettings(fixture.project, role, capabilities).HasError());
+            const auto failure = fixture.Assess().diagnostic;
+            CHECK(failure.capability == NetworkTargetCapabilityKind::Provider);
+            CHECK(failure.reason == NetworkTargetFailureReason::ProjectUnavailable);
+            CHECK(failure.remediation == NetworkTargetRemediation::ConfigureProject);
+            CHECK(failure.role == role);
+            CHECK(failure.provider == fixture.selection.provider);
+            CHECK(schema.Manifest(wire.Candidate(fixture)).HasError());
+        }
+
+        fixture.selection.role = NetworkProjectRole::Standalone;
+        fixture.selection.provider = {};
+        fixture.selection.protocolVersion = {};
+        fixture.requirements.requiredRoles = NetworkProjectRoleSet::Standalone;
+        fixture.requirements.requiredProvider = {};
+        CHECK(PreflightNetworkProjectSettings(fixture.project, fixture.selection.role, capabilities).HasValue());
+        CHECK(fixture.Assess().Admitted());
     }
 
     TEST_CASE("A client transport contract must also fit its selected authority provider", "[network][schema]") {
@@ -153,6 +208,136 @@ namespace {
         CHECK(schema.Manifest(a).HasError());
     }
 
+    TEST_CASE("A cooperative stream admits only qualified client protocols with owner-thread progress", "[network][target][cooperative]") {
+        Fixture fixture;
+        auto &provider = fixture.host.providers[0];
+        provider.cooperativeStream =
+            NetworkCooperativeStream{fixture.host.protocol.protocol, fixture.host.protocol.supportedVersions, true};
+        REQUIRE(fixture.Assess().Admitted());
+        auto &stream = *provider.cooperativeStream;
+        auto expected = NetworkTargetFailureReason::HostUnsupported;
+        auto subject = NetworkTargetCapabilityKind::Provider;
+        SECTION("no owner pump") {
+            stream.ownerPumpAvailable = false;
+        }
+        SECTION("listen authority cannot use a client stream") {
+            fixture.selection.role = NetworkProjectRole::ListenServer;
+        }
+        SECTION("dedicated authority cannot use a client stream") {
+            fixture.selection.role = NetworkProjectRole::DedicatedServer;
+        }
+        SECTION("provider supports a different wire family") {
+            stream.protocol = ProtocolId::Create(99).Value();
+            expected = NetworkTargetFailureReason::Incompatible;
+            subject = NetworkTargetCapabilityKind::Protocol;
+        }
+        SECTION("host supports a version that this provider does not") {
+            stream.versions = {{1, 1}, {1, 2}};
+            expected = NetworkTargetFailureReason::Incompatible;
+            subject = NetworkTargetCapabilityKind::Protocol;
+        }
+        SECTION("unqualified protocol range") {
+            stream.versions = {};
+            expected = NetworkTargetFailureReason::Invalid;
+            subject = NetworkTargetCapabilityKind::Input;
+        }
+        const auto result = fixture.Assess();
+        CHECK(result.diagnostic.reason == expected);
+        CHECK(result.diagnostic.capability == subject);
+        if (subject != NetworkTargetCapabilityKind::Input)
+            CHECK(result.diagnostic.provider == fixture.selection.provider);
+        provider.cooperativeStream.reset();
+        CHECK(fixture.Assess().Admitted());
+    }
+
+    TEST_CASE("Mandatory server roles cannot depend on a client-only stream", "[network][target][cooperative]") {
+        Fixture fixture;
+        const auto alternative = NetworkTransportProviderId::Create(8).Value();
+        fixture.product.providers[1] = fixture.product.providers[0];
+        fixture.product.providers[1].id = alternative;
+        fixture.inventory.providers[1] = fixture.product.providers[1];
+        fixture.host.providers[1] = fixture.host.providers[0];
+        fixture.host.providers[1].id = alternative;
+        fixture.product.providerCount = fixture.inventory.providerCount = fixture.host.providerCount = 2;
+        auto &provider = fixture.host.providers[0];
+        provider.cooperativeStream =
+            NetworkCooperativeStream{fixture.host.protocol.protocol, fixture.host.protocol.supportedVersions, true};
+        REQUIRE(fixture.Assess().Admitted());
+
+        auto expected = NetworkProjectRole::ListenServer;
+        SECTION("listen server required alongside the selected client") {
+            fixture.requirements.requiredRoles = NetworkProjectRoleSet::Client | NetworkProjectRoleSet::ListenServer;
+        }
+        SECTION("dedicated server required alongside the selected client") {
+            fixture.requirements.requiredRoles = NetworkProjectRoleSet::Client | NetworkProjectRoleSet::DedicatedServer;
+            expected = NetworkProjectRole::DedicatedServer;
+        }
+        SECTION("standalone selection preserves the first mandatory server conflict") {
+            fixture.requirements.requiredRoles = NetworkProjectRoleSet::ListenServer | NetworkProjectRoleSet::DedicatedServer;
+            fixture.selection.role = NetworkProjectRole::Standalone;
+            fixture.selection.provider = {};
+            fixture.selection.protocolVersion = {};
+        }
+        const auto failure = fixture.Assess().diagnostic;
+        CHECK(failure.capability == NetworkTargetCapabilityKind::Provider);
+        CHECK(failure.reason == NetworkTargetFailureReason::HostUnsupported);
+        CHECK(failure.remediation == NetworkTargetRemediation::ChooseSupportedHost);
+        CHECK(failure.role == expected);
+        CHECK(failure.provider == provider.id);
+
+        fixture.requirements.requiredProvider = {};
+        CHECK(fixture.Assess().Admitted());
+        fixture.requirements.requiredProvider = provider.id;
+        provider.cooperativeStream.reset();
+        CHECK(fixture.Assess().Admitted());
+    }
+
+    TEST_CASE("Cooperative streams reject unsupported delivery promises in package and host evidence", "[network][target][cooperative]") {
+        Fixture fixture;
+        auto &provider = fixture.host.providers[0];
+        provider.cooperativeStream =
+            NetworkCooperativeStream{fixture.host.protocol.protocol, fixture.host.protocol.supportedVersions, true};
+        auto remediation = NetworkTargetRemediation::SelectAvailableCapability;
+        SECTION("packaged provider advertises datagrams") {
+            fixture.product.providers[0].capabilities.delivery[static_cast<std::size_t>(DeliveryPolicy::UnreliableUnordered)] =
+                TransportSupport::Available;
+            fixture.inventory.providers[0] = fixture.product.providers[0];
+            remediation = NetworkTargetRemediation::RebuildPackage;
+        }
+        SECTION("installed provider advertises unordered messages") {
+            provider.capabilities.delivery[static_cast<std::size_t>(DeliveryPolicy::ReliableUnordered)] = TransportSupport::Available;
+        }
+        SECTION("installed provider advertises per-message deadlines") {
+            provider.capabilities.deadlines = TransportSupport::Available;
+            provider.capabilities.maximumDeadlineMilliseconds = 10;
+        }
+        SECTION("ordered delivery unavailable") {
+            provider.capabilities.delivery[static_cast<std::size_t>(DeliveryPolicy::ReliableOrdered)] = TransportSupport::Unavailable;
+            provider.capabilities.maximumChannels = 0;
+            provider.capabilities.maximumMessageBytes = 0;
+        }
+        const auto result = fixture.Assess();
+        CHECK(result.diagnostic.reason == NetworkTargetFailureReason::Incompatible);
+        CHECK(result.diagnostic.capability == NetworkTargetCapabilityKind::Provider);
+        CHECK(result.diagnostic.remediation == remediation);
+    }
+
+    TEST_CASE("Automation checks cooperative stream readiness without changing the product manifest", "[network][target][cooperative]") {
+        WireFixture wire;
+        const auto schema = wire.Build().Value();
+        Fixture fixture(schema.HandshakeFingerprint());
+        const auto encoded = SerializeNetworkProductCapabilityManifest(fixture.product).Value();
+        fixture.product = ParseNetworkProductCapabilityManifest(encoded).Value();
+        auto &provider = fixture.host.providers[0];
+        provider.cooperativeStream =
+            NetworkCooperativeStream{fixture.host.protocol.protocol, fixture.host.protocol.supportedVersions, true};
+        const auto candidate = wire.Candidate(fixture);
+        REQUIRE(schema.Manifest(candidate).HasValue());
+        provider.cooperativeStream->ownerPumpAvailable = false;
+        REQUIRE(schema.Manifest(candidate).HasError());
+        CHECK(SerializeNetworkProductCapabilityManifest(fixture.product).Value() == encoded);
+    }
+
     TEST_CASE("Network target admits explicit client listen and dedicated roles without renderer tier", "[unit][network][target]") {
         Fixture fixture;
         for (const auto role : {NetworkProjectRole::Client, NetworkProjectRole::ListenServer, NetworkProjectRole::DedicatedServer}) {
@@ -179,6 +364,40 @@ namespace {
         REQUIRE(fixture.Assess().Admitted());
     }
 
+    TEST_CASE("Network role declarations require platform-qualified providers and matching host schemas", "[unit][network][target]") {
+        using Platform = NetworkTargetPlatform;
+        for (const auto platform : {Platform::Linux, Platform::MacOS, Platform::Windows, Platform::Android, Platform::IOS}) {
+            for (const auto role : {NetworkProjectRole::Client, NetworkProjectRole::ListenServer, NetworkProjectRole::DedicatedServer}) {
+                CAPTURE(platform, role);
+                Fixture fixture;
+                fixture.selection.role = role;
+                fixture.product.platform = fixture.inventory.platform = fixture.host.platform = platform;
+                const auto qualify = [&](const Platform supported) {
+                    const auto mask = NetworkTargetPlatformMask{1} << static_cast<std::uint8_t>(supported);
+                    fixture.product.providers[0].allowedPlatforms = mask;
+                    fixture.inventory.providers[0].allowedPlatforms = mask;
+                };
+                qualify(platform == Platform::Linux ? Platform::Windows : Platform::Linux);
+                const auto excluded = fixture.Assess();
+                CHECK(excluded.diagnostic.capability == NetworkTargetCapabilityKind::Platform);
+                CHECK(excluded.diagnostic.reason == NetworkTargetFailureReason::HostUnsupported);
+                CHECK(excluded.diagnostic.platform == platform);
+                CHECK(excluded.diagnostic.role == role);
+                CHECK(excluded.diagnostic.provider == fixture.selection.provider);
+
+                qualify(platform);
+                REQUIRE(fixture.Assess().Admitted());
+                ++fixture.host.protocol.schemaFingerprint;
+                const auto incompatible = fixture.Assess();
+                CHECK(incompatible.diagnostic.capability == NetworkTargetCapabilityKind::Protocol);
+                CHECK(incompatible.diagnostic.reason == NetworkTargetFailureReason::Incompatible);
+                CHECK(incompatible.diagnostic.role == role);
+                CHECK(incompatible.matrix.protocolPackaged);
+                CHECK_FALSE(incompatible.matrix.protocolHostSupported);
+            }
+        }
+    }
+
     TEST_CASE("Standalone package requires neither runtime nor provider and cannot claim client", "[unit][network][target]") {
         Fixture fixture;
         fixture.product.supportedRoles = NetworkProjectRoleSet::Standalone;
@@ -199,10 +418,34 @@ namespace {
         fixture.selection.provider = {};
         fixture.selection.protocolVersion = {};
         REQUIRE(fixture.Assess().Admitted());
-        fixture.selection.role = NetworkProjectRole::Client;
-        fixture.selection.provider = NetworkTransportProviderId::Create(7).Value();
-        fixture.selection.protocolVersion = {.major = 1, .minor = 0};
-        REQUIRE(fixture.Assess().diagnostic.reason == NetworkTargetFailureReason::NotPackaged);
+        SECTION("Disabled network facts survive a manifest round trip") {
+            const auto encoded = SerializeNetworkProductCapabilityManifest(fixture.product);
+            REQUIRE(encoded.HasValue());
+            const auto parsed = ParseNetworkProductCapabilityManifest(encoded.Value());
+            REQUIRE(parsed.HasValue());
+            fixture.product = parsed.Value();
+            CHECK(fixture.product.protocol == NetworkProjectProtocolPolicy{});
+            CHECK(fixture.Assess().Admitted());
+            CHECK(SerializeNetworkProductCapabilityManifest(fixture.product).Value() == encoded.Value());
+        }
+        SECTION("A disabled manifest cannot discard stale protocol or schema facts") {
+            for (const auto &protocol : {fixture.project.Protocol(), NetworkProjectProtocolPolicy{.schemaFingerprint = 1}}) {
+                fixture.product.protocol = protocol;
+                fixture.inventory.protocol = protocol;
+                CHECK(fixture.Assess().diagnostic.reason == NetworkTargetFailureReason::Invalid);
+                CHECK(SerializeNetworkProductCapabilityManifest(fixture.product).HasError());
+            }
+        }
+        SECTION("An invalid nonempty protocol version is not absent") {
+            fixture.selection.protocolVersion = {.major = 0, .minor = 1};
+            CHECK(fixture.Assess().diagnostic.reason == NetworkTargetFailureReason::Invalid);
+        }
+        SECTION("A standalone-only product cannot select a client") {
+            fixture.selection.role = NetworkProjectRole::Client;
+            fixture.selection.provider = NetworkTransportProviderId::Create(7).Value();
+            fixture.selection.protocolVersion = {.major = 1, .minor = 0};
+            REQUIRE(fixture.Assess().diagnostic.reason == NetworkTargetFailureReason::NotPackaged);
+        }
     }
 
     TEST_CASE("Network target reports missing project product and host roles", "[unit][network][target]") {
@@ -420,6 +663,15 @@ namespace {
         REQUIRE(AssessNetworkTarget(migratedProject.Value(), fixture.product, fixture.inventory, fixture.host, fixture.requirements,
                                     fixture.selection)
                     .Admitted());
+        fixture.host.providers[0].cooperativeStream =
+            NetworkCooperativeStream{fixture.host.protocol.protocol, fixture.host.protocol.supportedVersions, false};
+        CHECK(AssessNetworkTarget(migratedProject.Value(), fixture.product, fixture.inventory, fixture.host, fixture.requirements,
+                                  fixture.selection)
+                  .diagnostic.reason == NetworkTargetFailureReason::HostUnsupported);
+        fixture.host.providers[0].cooperativeStream->ownerPumpAvailable = true;
+        CHECK(AssessNetworkTarget(migratedProject.Value(), fixture.product, fixture.inventory, fixture.host, fixture.requirements,
+                                  fixture.selection)
+                  .Admitted());
         fixture.inventory.providerCount = 0;
         REQUIRE(AssessNetworkTarget(migratedProject.Value(), fixture.product, fixture.inventory, fixture.host, fixture.requirements,
                                     fixture.selection)

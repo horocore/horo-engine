@@ -118,7 +118,8 @@ namespace Horo::Network {
                                  NetworkRpcEvent{command.connection, command.generation.Value(),
                                                  executionTick ? executionTick : command.receiptTick, command.sender, command.direction,
                                                  command.delivery, command.id, command.object, command.sequence,
-                                                 executionTick ? NetworkRpcPhase::Execute : NetworkRpcPhase::Retired, outcome});
+                                                 executionTick ? NetworkRpcPhase::Execute : NetworkRpcPhase::Retired, outcome,
+                                                 command.target, command.recipient});
     }
 
     /** @copydoc RpcGameplayDispatch::RetireIf */
@@ -141,6 +142,14 @@ namespace Horo::Network {
         });
     }
 
+    /** @copydoc RpcGameplayDispatch::Object::Publication */
+    Result<ReplicationRoleBinding> RpcGameplayDispatch::Object::Publication() const {
+        auto publication = role->Snapshot();
+        if (publication.HasValue() && role->StorageGeneration() != storageGeneration)
+            return Result<ReplicationRoleBinding>::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
+        return publication;
+    }
+
     /** @copydoc RpcGameplayDispatch::RegisterObject */
     Result<void> RpcGameplayDispatch::RegisterObject(const NetworkObjectId object, const std::shared_ptr<ReplicationRoleState> &role) {
         if (const auto owner = CheckOwner(); owner.HasError())
@@ -154,11 +163,11 @@ namespace Horo::Network {
             return entry.identity == object;
         }))
             return Result<void>::Failure(MakeError(NetworkErrors::RpcDescriptorConflict));
-        if (!PreservesHandoff(snapshot.Value()))
-            return Result<void>::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
         if (objects_.size() == limits_.maximumObjects)
             return Result<void>::Failure(MakeError(NetworkErrors::RpcCapacityExceeded));
-        objects_.emplace_back(object, role);
+        if (!ObservePublication(snapshot.Value()))
+            return Result<void>::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
+        objects_.emplace_back(object, role, role->StorageGeneration());
         return Result<void>::Success();
     }
 
@@ -170,9 +179,13 @@ namespace Horo::Network {
         terminals_.cancelled += std::erase_if(pending_, [this, object](const Pending &entry) {
             return RetireIf(entry, entry.object == object);
         });
-        std::erase_if(objects_, [object](const Object &entry) {
-            return entry.identity == object;
-        });
+        const auto route = std::ranges::find(objects_, object, &Object::identity);
+        if (route == objects_.end())
+            return;
+        const auto final = route->role->LastPublication(route->storageGeneration);
+        if (final && final->object == object)
+            (void)ObservePublication(*final);
+        objects_.erase(route);
     }
 
     /** @copydoc RpcGameplayDispatch::RegisterHandler */
@@ -260,6 +273,24 @@ namespace Horo::Network {
         });
     }
 
+    /** @copydoc RpcGameplayDispatch::ObserveTotals */
+    void RpcGameplayDispatch::ObserveTotals() const noexcept {
+        if (debugger_)
+            (void)debugger_->Observe(diagnosticSource_,
+                                     NetworkRpcRecord{terminals_.accepted, terminals_.succeeded, terminals_.failed, terminals_.cancelled});
+    }
+
+    /** @copydoc RpcGameplayDispatch::CancelPending */
+    void RpcGameplayDispatch::CancelPending() noexcept {
+        terminals_.cancelled += pending_.size();
+        if (debugger_) {
+            for (const auto &command : pending_)
+                ObserveTerminal(command, NetworkRpcOutcome::Cancelled);
+            ObserveTotals();
+        }
+        pending_.clear();
+    }
+
     /** @copydoc RpcGameplayDispatch::Shutdown */
     void RpcGameplayDispatch::Shutdown() noexcept {
         if (std::this_thread::get_id() != owner_)
@@ -267,14 +298,7 @@ namespace Horo::Network {
         if (stopped_)
             return;
         stopped_ = true;
-        terminals_.cancelled += pending_.size();
-        if (debugger_)
-            for (const auto &command : pending_)
-                ObserveTerminal(command, NetworkRpcOutcome::Cancelled);
-        if (debugger_)
-            (void)debugger_->Observe(diagnosticSource_,
-                                     NetworkRpcRecord{terminals_.accepted, terminals_.succeeded, terminals_.failed, terminals_.cancelled});
-        pending_.clear();
+        CancelPending();
         replay_.clear();
         rates_.clear();
         work_.clear();

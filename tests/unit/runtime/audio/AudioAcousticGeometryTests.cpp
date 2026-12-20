@@ -263,6 +263,37 @@ namespace Horo::Audio {
         CHECK_FALSE(f.Install().expired());
     }
 
+    TEST_CASE("A missing provider generation invalidates only a newer geometry publication", "[audio][geometry]") {
+        GeometryFixture f;
+        const auto lease = f.Install();
+        const auto query = f.Issue();
+        auto job = f.geometry.Begin(f.first, query);
+        REQUIRE(job);
+        auto edit = f.stamp;
+        edit.providerGeneration = 0;
+        CHECK(f.geometry.Reconcile(edit, {}) == AudioGeometryStatus::Stale);
+        ++edit.geometryRevision;
+        auto delayed = edit;
+        delayed.providerGeneration = 1;
+        CHECK(f.geometry.Reconcile(delayed, {}) == AudioGeometryStatus::Stale);
+        REQUIRE(f.geometry.IsCurrent(f.stamp));
+
+        CHECK(f.geometry.Reconcile(edit, {}) == AudioGeometryStatus::InvalidRegion);
+        CHECK_FALSE(f.geometry.IsCurrent(f.stamp));
+        CHECK_FALSE(f.geometry.Begin(f.first, query));
+        f.Deliver(f.geometry.Project(*job, Reply(query)));
+        CHECK(f.report.control.results[0].status == AudioAcousticStatus::Cancelled);
+        CHECK(f.report.results[0].arrivals.count == 0);
+        job.reset();
+        CHECK(lease.expired());
+
+        edit.providerGeneration = f.stamp.providerGeneration;
+        CHECK(f.geometry.Reconcile(edit, f.regions) == AudioGeometryStatus::Stale);
+        ++edit.geometryRevision;
+        CHECK(f.geometry.Reconcile(edit, f.regions) == AudioGeometryStatus::Ok);
+        CHECK(f.geometry.Pending(f.first));
+    }
+
     TEST_CASE("Invalid acoustic edits close admission and stale revisions cannot evict current work", "[audio][geometry]") {
         GeometryFixture f;
         const auto lease = f.Install();

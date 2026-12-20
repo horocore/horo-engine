@@ -850,6 +850,9 @@ add_library(HoroNetworkRuntime STATIC
         runtime/networking/LocalCorrectionPresentation.cpp
         runtime/networking/ReplicationInspection.cpp
         runtime/networking/PeerSessionLifecycle.cpp
+        runtime/networking/NetworkGameSession.cpp
+        runtime/networking/NetworkPlayerHandoff.cpp
+        runtime/networking/NetworkPlayerRoster.cpp
         runtime/networking/ReplicationWorldLifecycle.cpp
         runtime/networking/ReplicationStateCapture.cpp
         runtime/networking/ReplicationCapturePreparation.cpp
@@ -880,6 +883,11 @@ horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/runtime/networking/Networ
 add_library(HoroNetworkModeHostInternal INTERFACE)
 target_include_directories(HoroNetworkModeHostInternal INTERFACE "${HORO_NETWORK_MODE_HOST_HEADERS}")
 target_link_libraries(HoroNetworkModeHostInternal INTERFACE HoroEngine::NetworkRuntime)
+
+add_library(HoroNetworkHistoricalQuery STATIC runtime/networking/ServerHistoricalQuery.cpp)
+add_library(HoroEngine::NetworkHistoricalQuery ALIAS HoroNetworkHistoricalQuery)
+target_compile_features(HoroNetworkHistoricalQuery PUBLIC cxx_std_20)
+target_link_libraries(HoroNetworkHistoricalQuery PUBLIC HoroEngine::NetworkRuntime HoroEngine::NetworkInputHistory)
 
 add_library(HoroNetworkStreamingInterest STATIC runtime/networking/StreamingInterest.cpp)
 add_library(HoroEngine::NetworkStreamingInterest ALIAS HoroNetworkStreamingInterest)
@@ -1838,6 +1846,10 @@ target_compile_features(HoroVirtualTextureProvider PUBLIC cxx_std_20)
 target_link_libraries(HoroVirtualTextureProvider PUBLIC HoroEngine::VirtualTextureArtifacts HoroEngine::AssetRuntime)
 
 add_library(HoroVirtualTextureDemand STATIC
+        runtime/virtual_texture/PageDemand.cpp
+        runtime/virtual_texture/PageHints.cpp
+        runtime/virtual_texture/PagePriority.cpp
+        runtime/virtual_texture/PageFeedback.cpp
         runtime/virtual_texture/PageReadAdmission.cpp
         runtime/virtual_texture/PageReadGroup.cpp
 )

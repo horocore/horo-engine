@@ -115,6 +115,48 @@ namespace Horo::Network {
         CHECK(receiver.inbox->Take(22).HasError());
     }
 
+    TEST_CASE("One initial snapshot cannot publish two generations of the same object slot", "[network][apply][initial]") {
+        InitialStateFixture fixture;
+        const auto snapshot = fixture.Snapshot();
+        REQUIRE(snapshot.records.size() == 2);
+        auto conflict = snapshot;
+        conflict.records[1].ownership.object = snapshot.records[0].ownership.object.NextGeneration().Value();
+
+        SECTION("The sender rejects an ambiguous inventory") {
+            TestSupport::RequireError(EncodeNetworkInitialStateManifest(conflict), NetworkErrors::MessageEnvelopeInvalid);
+        }
+
+        SECTION("The receiver rejects the conflicting segment without consuming the remaining record") {
+            const auto route = fixture.Route();
+            NetworkInitialStateInbox inbox{fixture.Authority(), route, 4096};
+            auto envelope = fixture.Message(0);
+            envelope.schema = route.schema;
+            envelope.schemaVersion = route.version;
+            const auto context = fixture.peer.Context();
+            envelope.payload = EncodeNetworkInitialStateManifest(snapshot).Value();
+            REQUIRE(inbox.HandleAdmitted(context, envelope).HasValue());
+            const auto send = [&](const ReplicationInitialStateSnapshot &source, std::size_t index) {
+                const auto segment = EncodeNetworkInitialStateSegment(source, index, 0, MaximumNetworkInitialStateFrameBytes).Value();
+                REQUIRE(segment.nextOffset == source.records[index].wire.size());
+                envelope.payload = segment.payload;
+                return inbox.HandleAdmitted(context, envelope);
+            };
+            REQUIRE(send(snapshot, 0).HasValue());
+            conflict.records.erase(conflict.records.begin());
+            TestSupport::RequireError(send(conflict, 0), NetworkErrors::MessageEnvelopeInvalid);
+            CHECK_FALSE(inbox.Ready());
+            CHECK(inbox.ReadOwnership(22).HasError());
+            REQUIRE(send(snapshot, 1).HasValue());
+            const auto ownership = inbox.ReadOwnership(22).Value();
+            REQUIRE(ownership.size() == 2);
+            CHECK(ownership[0] == snapshot.records[0].ownership);
+            CHECK(ownership[1] == snapshot.records[1].ownership);
+            REQUIRE(inbox.ApplyCompleted(*fixture.inbound, fixture.Work(), 22).Value().initialPublished);
+            CHECK(fixture.Value(0) == 3);
+            CHECK(fixture.Value(1) == 4);
+        }
+    }
+
     TEST_CASE("Invalid initial state records roll back the complete staged batch", "[network][apply][initial]") {
         InitialStateFixture fixture;
         auto snapshot = fixture.Snapshot();
@@ -142,6 +184,63 @@ namespace Horo::Network {
         CHECK_FALSE(fixture.Apply().Value().initialPublished);
         CHECK(fixture.Value(0) == 0);
         CHECK(fixture.Value(1) == 0);
+    }
+
+    TEST_CASE("Initial state segments stay bound to the manifest delivery registration", "[network][apply][initial]") {
+        InitialStateFixture fixture;
+        const auto snapshot = fixture.Snapshot();
+        REQUIRE(snapshot.records.size() == 2);
+        const auto route = fixture.Route();
+        NetworkInitialStateInbox inbox{fixture.Authority(), route, 4096};
+        auto envelope = fixture.Message(0);
+        envelope.schema = route.schema;
+        envelope.schemaVersion = route.version;
+        envelope.payload = EncodeNetworkInitialStateManifest(snapshot).Value();
+        CancellationSource original;
+        CancellationSource replacement;
+        const auto admitted = fixture.peer.Context(original.Token());
+        const auto foreign = fixture.peer.Context(replacement.Token());
+        const auto send = [&](const InboundMessageContext &context, std::size_t index, std::size_t offset) {
+            const auto part = EncodeNetworkInitialStateSegment(snapshot, index, offset, MaximumNetworkInitialStateFrameBytes).Value();
+            REQUIRE(part.nextOffset == snapshot.records[index].wire.size());
+            envelope.payload = part.payload;
+            return inbox.HandleAdmitted(context, envelope);
+        };
+
+        SECTION("An empty manifest token cannot be replaced by a new registration") {
+            REQUIRE(inbox.HandleAdmitted(fixture.peer.Context(), envelope).HasValue());
+            TestSupport::RequireError(send(foreign, 0, 0), NetworkErrors::NetworkModeStale);
+            CHECK(send(fixture.peer.Context(), 0, 0).HasValue());
+        }
+        SECTION("A partial record retains its original registration") {
+            REQUIRE(inbox.HandleAdmitted(admitted, envelope).HasValue());
+            const auto first = EncodeNetworkInitialStateSegment(snapshot, 0, 0, NetworkInitialStateSegmentHeaderBytes + 1).Value();
+            envelope.payload = first.payload;
+            REQUIRE(inbox.HandleAdmitted(admitted, envelope).HasValue());
+            SECTION("Foreign segments cannot advance the original offset or revoke the original registration") {
+                TestSupport::RequireError(send(foreign, 0, first.nextOffset), NetworkErrors::NetworkModeStale);
+                TestSupport::RequireError(send(fixture.peer.Context(), 0, first.nextOffset), NetworkErrors::NetworkModeStale);
+                replacement.RequestCancellation();
+                REQUIRE(send(admitted, 0, first.nextOffset).HasValue());
+                REQUIRE(send(admitted, 1, 0).HasValue());
+                REQUIRE(inbox.ApplyCompleted(*fixture.inbound, fixture.Work(), 22).Value().initialPublished);
+                CHECK(fixture.Value(0) == 3);
+                CHECK(fixture.Value(1) == 4);
+            }
+            SECTION("A replacement delivery cannot publish after cancellation of the manifest registration") {
+                CHECK(send(foreign, 0, first.nextOffset).HasError());
+                CHECK(send(foreign, 1, 0).HasError());
+                original.RequestCancellation();
+                TestSupport::RequireError(inbox.ApplyCompleted(*fixture.inbound, fixture.Work(), 22), NetworkErrors::SessionCancelled);
+                CHECK_FALSE(inbox.Ready());
+                CHECK_FALSE(inbox.ReadyRecordCount().has_value());
+                CHECK(inbox.ReadOwnership(22).HasError());
+                CHECK(send(foreign, 0, first.nextOffset).HasError());
+                CHECK_FALSE(fixture.Apply().Value().initialPublished);
+                CHECK(fixture.Value(0) == 0);
+                CHECK(fixture.Value(1) == 0);
+            }
+        }
     }
 
     TEST_CASE("Initial state stream rejects stale, noncontiguous and cancelled records", "[network][apply][initial]") {

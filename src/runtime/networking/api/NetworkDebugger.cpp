@@ -25,20 +25,56 @@ namespace Horo::Network {
             return !record.latestMissingTick || (record.latestMissingTick > tick - record.lastSequence && record.latestMissingTick <= tick);
         }
 
-        /** @brief All fields at one confirmed tick share the exact client stream and role publication. */
-        auto ReceiptOccurrence(const NetworkPredictionDivergence &record) noexcept {
-            return std::tie(record.session, record.object, record.ownership, record.schema, record.schemaVersion, record.inputStream,
-                            record.comparison.tick);
+        /** @brief One autonomous owner holds a stream for an exact object and role publication. */
+        auto InputStreamIdentity(const NetworkPredictionDivergence &record) noexcept {
+            return std::tie(record.session, record.object, record.ownership, record.schema, record.schemaVersion, record.inputStream);
         }
 
-        /** @brief A sibling field may add a comparison, never a conflicting account of the accepted input prefix. */
+        /** @brief Intermediate receipts may have no mismatches. Their decisions still advance the same cumulative prefix. */
+        bool CompatibleReceipts(const NetworkPredictionDivergence &earlier, const NetworkPredictionDivergence &later) noexcept {
+            return earlier.comparison.tick - earlier.lastSequence == later.comparison.tick - later.lastSequence &&
+                   earlier.lastSequence < later.firstSequence &&
+                   (earlier.latestMissingTick == later.latestMissingTick || later.latestMissingTick > earlier.comparison.tick);
+        }
+
+        /** @brief A diagnostic mismatch requires a known field, category and two distinct measured digests. */
+        bool MeasuredMismatch(const NetworkPredictionComparison &state) noexcept {
+            return state.field.IsValid() && state.category != NetworkPredictionCategory::Unavailable &&
+                   state.category < NetworkPredictionCategory::Count && state.predicted != Sha256Digest{} &&
+                   state.authoritative != Sha256Digest{} && state.predicted != state.authoritative;
+        }
+
+        /** @brief An unlabelled observation cannot establish or override a stream's recipient. */
+        bool CompatibleRecipient(const NetworkPredictionDivergence &retained, const NetworkPredictionDivergence &candidate) noexcept {
+            return !retained.recipient.IsValid() || !candidate.recipient.IsValid() || retained.recipient == candidate.recipient;
+        }
+
+        /** @brief Check in simulation order even when comparisons are reported late. */
         bool CompatibleObservation(const NetworkPredictionDivergence &retained, const NetworkPredictionDivergence &candidate) noexcept {
-            if (ReceiptOccurrence(retained) != ReceiptOccurrence(candidate))
+            if (InputStreamIdentity(retained) != InputStreamIdentity(candidate))
                 return true;
+            if (!CompatibleRecipient(retained, candidate))
+                return false;
+            if (retained.comparison.tick < candidate.comparison.tick)
+                return CompatibleReceipts(retained, candidate);
+            if (candidate.comparison.tick < retained.comparison.tick)
+                return CompatibleReceipts(candidate, retained);
             const bool distinct =
                 retained.comparison.field != candidate.comparison.field || retained.comparison.category != candidate.comparison.category;
             return distinct && retained.firstSequence == candidate.firstSequence && retained.lastSequence == candidate.lastSequence &&
                    retained.latestMissingTick == candidate.latestMissingTick;
+        }
+
+        /** @brief Pinned evidence must remain consistent. Only the rolling window suppresses an identical repeat. */
+        bool CompatibleHistory(const NetworkDebuggerSnapshot &snapshot, const NetworkPredictionDivergence &record) noexcept {
+            const auto &first = snapshot.firstDivergence;
+            if (first && *first != record && !CompatibleObservation(*first, record))
+                return false;
+            const auto &history = snapshot.divergence;
+            for (std::size_t i = 0; i < history.size; ++i)
+                if (!CompatibleObservation(history.records[i], record))
+                    return false;
+            return true;
         }
 
         /** @brief Retains a finite prefix; excess incoming records never grow storage. */
@@ -74,6 +110,75 @@ namespace Horo::Network {
             return {now - previous.metricNanoseconds, next.bytes[sent][wire] - prior.bytes[sent][wire],
                     next.bytes[received][wire] - prior.bytes[received][wire]};
         }
+
+        /** @brief Sum consecutive, non-overlapping deltas. Each sum is bounded by the latest cumulative counter. */
+        template <std::size_t N>
+        void UpdateTraffic(NetworkDebuggerSnapshot &snapshot, NetworkDiagnosticHistory<NetworkTrafficWindow, N> &intervals) noexcept {
+            if (snapshot.traffic.elapsedNanoseconds)
+                Recent(intervals, snapshot.traffic);
+            else
+                intervals = {};
+            snapshot.recentIntervals = intervals.size;
+            snapshot.recentTraffic = {};
+            for (std::size_t i = 0; i < intervals.size; ++i) {
+                const auto &interval = intervals.records[i];
+                snapshot.recentTraffic.elapsedNanoseconds += interval.elapsedNanoseconds;
+                snapshot.recentTraffic.sentBytes += interval.sentBytes;
+                snapshot.recentTraffic.receivedBytes += interval.receivedBytes;
+            }
+        }
+
+        /** @brief Keep requested pagination only for the same recipient and a valid offset. */
+        bool RetainOffset(const NetworkDebuggerSnapshot &current, const NetworkDebuggerSnapshot &previous, std::size_t offset) noexcept {
+            return current.objects.session == previous.objects.session && current.objects.recipient == previous.objects.recipient &&
+                   offset < current.objects.total;
+        }
+
+        /** @brief Reject foreign, regressing and reopened transport publications before processing any command. */
+        bool AcceptsMetrics(const NetworkDebuggerSnapshot &snapshot, const NetworkMetricSnapshot &metrics) noexcept {
+            const auto &prior = snapshot.metrics;
+            return metrics.ownerGeneration == snapshot.source.session && metrics.schemaVersion == prior.schemaVersion && metrics.revision &&
+                   metrics.revision >= prior.revision && (!prior.closed || metrics.closed);
+        }
+
+        /** @brief Apply one queued action under the publication lock, leaving transport counters intact. */
+        void ApplyCaptureAction(NetworkDebuggerSnapshot &snapshot, NetworkCaptureAction action) noexcept {
+            using enum NetworkCaptureAction;
+            switch (action) {
+                case Pause:
+                    snapshot.capturePaused = true;
+                    break;
+                case Resume:
+                    snapshot.capturePaused = false;
+                    break;
+                case Clear:
+                    snapshot.lastClearRevision = snapshot.revision + 1;
+                    snapshot.connections = {};
+                    snapshot.replication = {};
+                    snapshot.rpc = {};
+                    snapshot.rpcEvents = {};
+                    snapshot.objects = {};
+                    snapshot.prediction = {};
+                    snapshot.divergence = {};
+                    snapshot.firstDivergence.reset();
+                    snapshot.scheduling = {};
+                    snapshot.interest = {};
+                    snapshot.capture = {};
+                    break;
+            }
+        }
+
+        /** @brief Only a session lifecycle can confirm admission. Byte counts belong to received packets. */
+        bool ValidConnection(const NetworkConnectionRecord &record) noexcept {
+            using enum NetworkTransportEventKind;
+            if (!record.connection.IsValid() || record.event == ListenerReady || record.event > Failed)
+                return false;
+            if (record.event != PacketReceived && record.bytes)
+                return false;
+            if (record.gameplayAdmitted && (!record.peerSessionGeneration || record.event != Connected))
+                return false;
+            return record.protocol.IsValid() == record.version.IsValid() && (!record.protocol.IsValid() || record.peerSessionGeneration);
+        }
     }  // namespace
 
     /** @copydoc NetworkDiagnosticSource::Valid */
@@ -98,6 +203,7 @@ namespace Horo::Network {
         current_.attached = true;
         current_.enabled = enabled;
         sequence_ = 0;
+        trafficIntervals_ = {};
         std::scoped_lock lock{mutex_};
         commandCount_ = 0;
         objectOffset_ = 0;
@@ -110,7 +216,7 @@ namespace Horo::Network {
         return std::this_thread::get_id() == owner_ ? current_.source : NetworkDiagnosticSource{};
     }
 
-    /** @brief Checks producer thread and exact lifetime before touching retained state. */
+    /** @copydoc NetworkDebugger::Admits */
     bool NetworkDebugger::Admits(const NetworkDiagnosticSource &source) const noexcept {
         return std::this_thread::get_id() == owner_ && current_.attached && current_.enabled && source == current_.source;
     }
@@ -125,8 +231,7 @@ namespace Horo::Network {
 
     /** @copydoc NetworkDebugger::Observe */
     bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkConnectionRecord &record) noexcept {
-        if (!Admits(source) || !record.connection.IsValid() || record.event > NetworkTransportEventKind::Failed ||
-            record.protocol.IsValid() != record.version.IsValid() || (record.protocol.IsValid() && !record.peerSessionGeneration))
+        if (!Admits(source) || !ValidConnection(record))
             return false;
         Recent(current_.connections, record);
         Capture(NetworkCaptureKind::Connection, record.connection, record.bytes);
@@ -151,14 +256,61 @@ namespace Horo::Network {
         return true;
     }
 
+    namespace {
+        /** @brief Only receipt failures before decoding may omit invocation identity. */
+        bool ValidRpcReceipt(const NetworkRpcEvent &event) noexcept {
+            using enum NetworkRpcOutcome;
+            if (event.outcome == Executed || event.outcome == HandlerFailed)
+                return false;
+            if (event.id.IsValid())
+                return true;
+            return event.outcome != Queued && event.outcome != Duplicate && event.outcome != Target;
+        }
+
+        /** @brief Keep local transport results separate from receipt and gameplay decisions. */
+        bool ValidRpcPhase(const NetworkRpcEvent &event) noexcept {
+            using enum NetworkRpcOutcome;
+            const auto result = event.outcome;
+            const bool submission = result == Submitted || result == TransportFailed;
+            if (event.phase == NetworkRpcPhase::Send)
+                return event.target != RpcTarget::Count && (submission || result == Capacity);
+            if (submission)
+                return false;
+            if (event.phase == NetworkRpcPhase::Receive)
+                return ValidRpcReceipt(event);
+            if (!event.id.IsValid())
+                return false;
+            if (event.phase == NetworkRpcPhase::Retired)
+                return result == Cancelled;
+            return event.phase == NetworkRpcPhase::Execute && result != Queued && result != Duplicate;
+        }
+
+        /** @brief An unvalidated destination must not name a peer. Authority routes have no recipient field. */
+        bool ValidRpcDestination(const NetworkRpcEvent &event) noexcept {
+            if (event.target == RpcTarget::Count)
+                return !event.recipient.IsValid();
+            if (!event.id.IsValid() || event.target > RpcTarget::Count)
+                return false;
+            if (event.direction == RpcDirection::ClientToAuthority)
+                return event.target == RpcTarget::Authority && !event.recipient.IsValid();
+            return event.target != RpcTarget::Authority && event.recipient.IsValid();
+        }
+    }  // namespace
+
+    /** @copydoc NetworkRpcEvent::IsValid */
+    bool NetworkRpcEvent::IsValid() const noexcept {
+        if (!connection.IsValid() || !peerSessionGeneration || !tick || !sender.IsValid())
+            return false;
+        if (direction >= RpcDirection::Count || delivery >= DeliveryPolicy::Count || outcome >= NetworkRpcOutcome::Count)
+            return false;
+        if (id.IsValid() != object.IsValid() || id.IsValid() != (invocation != 0))
+            return false;
+        return ValidRpcPhase(*this) && ValidRpcDestination(*this);
+    }
+
     /** @copydoc NetworkDebugger::Observe */
     bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkRpcEvent &event) noexcept {
-        if (!Admits(source) || !event.connection.IsValid() || !event.peerSessionGeneration || !event.tick || !event.sender.IsValid() ||
-            event.direction >= RpcDirection::Count || event.delivery >= DeliveryPolicy::Count || event.phase >= NetworkRpcPhase::Count ||
-            event.outcome >= NetworkRpcOutcome::Count)
-            return false;
-        if (event.id.IsValid() != event.object.IsValid() || event.id.IsValid() != (event.invocation != 0) ||
-            (!event.id.IsValid() && (event.phase != NetworkRpcPhase::Receive || event.outcome == NetworkRpcOutcome::Queued)))
+        if (!Admits(source) || !event.IsValid())
             return false;
         Recent(current_.rpcEvents, event);
         return true;
@@ -166,7 +318,8 @@ namespace Horo::Network {
 
     /** @copydoc NetworkDebugger::Observe */
     bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkPredictionRecord &record) noexcept {
-        if (!Admits(source))
+        const bool attributed = record.connection.IsValid();
+        if (!Admits(source) || attributed != (record.peerSessionGeneration != 0) || attributed != (record.clockEpoch != 0))
             return false;
         Recent(current_.prediction, record);
         Capture(NetworkCaptureKind::Prediction, {}, record.localTick);
@@ -179,19 +332,13 @@ namespace Horo::Network {
             !record.schema.IsValid() || !record.schemaVersion.IsValid() || !record.inputStream)
             return false;
         const auto &state = record.comparison;
-        if (!state.field.IsValid() || state.category == NetworkPredictionCategory::Unavailable ||
-            state.category >= NetworkPredictionCategory::Count || state.predicted == Sha256Digest{} ||
-            state.authoritative == Sha256Digest{} || state.predicted == state.authoritative)
+        if (!MeasuredMismatch(state))
             return false;
-        if (!ValidInterval(record))
+        if (!ValidInterval(record) || !CompatibleHistory(current_, record))
             return false;
-        auto &history = current_.divergence;
-        for (std::size_t i = 0; i < history.size; ++i)
-            if (!CompatibleObservation(history.records[i], record))
-                return false;
         if (!current_.firstDivergence)
             current_.firstDivergence = record;
-        Recent(history, record);
+        Recent(current_.divergence, record);
         Capture(NetworkCaptureKind::Prediction, {}, state.tick);
         return true;
     }
@@ -261,48 +408,22 @@ namespace Horo::Network {
                                   const NetworkMetricSnapshot *metrics) noexcept {
         if (std::this_thread::get_id() != owner_ || !current_.attached || source != current_.source || now == 0 ||
             now < current_.publishedNanoseconds || current_.revision == std::numeric_limits<std::uint64_t>::max() ||
-            (metrics &&
-             (metrics->ownerGeneration != source.session || metrics->schemaVersion != current_.metrics.schemaVersion ||
-              !metrics->revision || metrics->revision < current_.metrics.revision || (current_.metrics.closed && !metrics->closed))))
+            (metrics && !AcceptsMetrics(current_, *metrics)))
             return false;
         std::scoped_lock lock{mutex_};
-        using enum NetworkCaptureAction;
-        for (std::size_t i = 0; i < commandCount_; ++i) {
-            if (commands_[i].source != source)
-                continue;
-            switch (commands_[i].action) {
-                case Pause:
-                    current_.capturePaused = true;
-                    break;
-                case Resume:
-                    current_.capturePaused = false;
-                    break;
-                case Clear:
-                    current_.lastClearRevision = current_.revision + 1;
-                    current_.connections = {};
-                    current_.replication = {};
-                    current_.rpc = {};
-                    current_.rpcEvents = {};
-                    current_.objects = {};
-                    current_.prediction = {};
-                    current_.divergence = {};
-                    current_.firstDivergence.reset();
-                    current_.scheduling = {};
-                    current_.interest = {};
-                    current_.capture = {};
-                    break;
-            }
-        }
+        for (std::size_t i = 0; i < commandCount_; ++i)
+            if (commands_[i].source == source)
+                ApplyCaptureAction(current_, commands_[i].action);
         commandCount_ = 0;
         if (metrics && current_.enabled && metrics->revision > current_.metrics.revision) {
             current_.traffic = Traffic(current_, *metrics, now);
+            UpdateTraffic(current_, trafficIntervals_);
             current_.metrics = *metrics;
             current_.metricNanoseconds = now;
         }
         current_.publishedNanoseconds = now;
         ++current_.revision;
-        if (current_.objects.session != published_.objects.session || current_.objects.recipient != published_.objects.recipient ||
-            objectOffset_ >= current_.objects.total)
+        if (!RetainOffset(current_, published_, objectOffset_))
             objectOffset_ = current_.objects.first;
         published_ = current_;
         current_.objects = {};

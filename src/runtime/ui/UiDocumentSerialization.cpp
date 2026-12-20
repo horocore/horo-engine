@@ -87,6 +87,13 @@ namespace Horo::Runtime::Ui::SerializationInternal {
         return Result<Integer>::Success(static_cast<Integer>(decoded));
     }
 
+    /** @copydoc ReadSignedInteger */
+    [[nodiscard]] Result<std::int64_t> ReadSignedInteger(const Json &value, const ErrorCodeDescriptor &invalid) {
+        if (!value.is_number_integer() || (value.is_number_unsigned() && !std::in_range<std::int64_t>(value.get<std::uint64_t>())))
+            return Failed<std::int64_t>(invalid);
+        return Result<std::int64_t>::Success(value.get<std::int64_t>());
+    }
+
     [[nodiscard]] Result<double> ReadFiniteNumber(const Json &value) {
         if (!value.is_number())
             return Failed<double>(UiErrors::DocumentSerializationInvalid, "Runtime UI property is not numeric.");
@@ -317,7 +324,7 @@ namespace Horo::Runtime::Ui::SerializationInternal {
         if (id.HasError())
             return Result<UiReference>::Failure(id.ErrorValue());
         auto asset = Assets::AssetId::Parse(id.Value());
-        if (asset.HasError() || asset.Value().ToString() != id.Value() || !value.contains("expectedType"))
+        if (asset.HasError() || asset.Value().ToString() != id.Value())
             return Failed<UiReference>(UiErrors::DocumentReferenceInvalid, "Runtime UI asset reference is not canonical.");
         auto type = ReadText(value.at("expectedType"), limits);
         if (type.HasError())
@@ -336,6 +343,9 @@ namespace Horo::Runtime::Ui::SerializationInternal {
         if (kind.HasError())
             return Result<UiReference>::Failure(kind.ErrorValue());
         using enum UiReferenceKind;
+        if (value.contains("expectedType") != (kind.Value() == Asset))
+            return Failed<UiReference>(UiErrors::DocumentReferenceInvalid,
+                                       "Specify expectedType for asset references only. Every asset reference requires it.");
         switch (kind.Value()) {
             case Element:
                 return DecodeElementReference(value.at("id"));
@@ -374,9 +384,10 @@ namespace Horo::Runtime::Ui::SerializationInternal {
     }
 
     [[nodiscard]] Result<UiPropertyValue> DecodeIntegerProperty(const Json &value) {
-        if (!value.is_number_integer())
-            return Failed<UiPropertyValue>(UiErrors::DocumentSerializationInvalid);
-        return Result<UiPropertyValue>::Success(value.get<std::int64_t>());
+        const auto integer = ReadSignedInteger(value, UiErrors::DocumentSerializationInvalid);
+        if (integer.HasError())
+            return Result<UiPropertyValue>::Failure(integer.ErrorValue());
+        return Result<UiPropertyValue>::Success(integer.Value());
     }
 
     [[nodiscard]] Result<UiPropertyValue> DecodeNumberProperty(const Json &value) {

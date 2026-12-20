@@ -186,7 +186,7 @@ namespace Horo::Runtime::Ui {
     /** @brief Requires the exact association revision and generation before admitting renderer completion. */
     bool UiHudAssociation::Matches(UiHotReload &publisher, const UiHudFrame &frame) const noexcept {
         return Current(publisher) && CanPresent() && frame.revision_ == revision_ && frame.association_.id == descriptor_.id &&
-               publisher.IsCurrent(frame.generation_);
+               frame.issuer_.lock() == suppressionIssuer_ && publisher.IsCurrent(frame.generation_);
     }
 
     /** @brief Invalidates all historical frame tickets without wrapping association evidence. */
@@ -313,8 +313,8 @@ namespace Horo::Runtime::Ui {
         const auto canvas = std::ranges::find(canvases, descriptor_.canvas, &UiReloadCanvas::id);
         if (const auto geometry = Geometry(*canvas, metrics.Value()); geometry.HasError())
             return Result<UiHudFrame>::Failure(geometry.ErrorValue());
-        return Result<UiHudFrame>::Success(
-            UiHudFrame{descriptor_, metrics.Value(), *canvas->layout, *canvas->clipped, generation_, snapshot, revision_});
+        return Result<UiHudFrame>::Success(UiHudFrame{descriptor_, metrics.Value(), *canvas->layout, *canvas->clipped, generation_,
+                                                      snapshot, revision_, suppressionIssuer_});
     }
 
     /** @copydoc UiHudAssociation::ApplyPresentation */
@@ -363,7 +363,7 @@ namespace Horo::Runtime::Ui {
     /** @brief Constructs an immutable exact-generation extraction ticket after actual geometry validation. */
     UiHudFrame::UiHudFrame(UiHudAssociationDescriptor association, const UiResolvedScreenCanvas &metrics, UiLayoutSnapshot layout,
                            UiLayoutClipSnapshot clipping, UiReloadLease generation, UiRenderSnapshotRevision snapshot,
-                           std::uint64_t revision) noexcept
+                           std::uint64_t revision, std::weak_ptr<const UiHudSuppressionIssuer> issuer) noexcept
         : association_(std::move(association)), metrics_(metrics), layout_(std::move(layout)), clipping_(std::move(clipping)),
-          generation_(std::move(generation)), snapshot_(snapshot), revision_(revision) {}
+          generation_(std::move(generation)), snapshot_(snapshot), revision_(revision), issuer_(std::move(issuer)) {}
 }  // namespace Horo::Runtime::Ui

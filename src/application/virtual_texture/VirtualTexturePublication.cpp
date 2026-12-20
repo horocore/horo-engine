@@ -116,10 +116,13 @@ namespace Horo::Application {
         if (cancellation.IsCancellationRequested())
             return Publication::Failure(MakeError(ExtractionCancelled));
 
+        // Host callbacks can release or rebind the caller's leases while this publication is in progress.
+        const auto admittedPrevious = previous;
+        const auto admittedCandidate = candidate;
         Inventory inventory;
         Assets::AssetCookPublicationPolicy policy;
         try {
-            auto prepared = Prepare(host, previous, *candidate, cancellation);
+            auto prepared = Prepare(host, admittedPrevious, *admittedCandidate, cancellation);
             if (prepared.HasError())
                 return Publication::Failure(prepared.ErrorValue());
             inventory = std::move(prepared).Value();

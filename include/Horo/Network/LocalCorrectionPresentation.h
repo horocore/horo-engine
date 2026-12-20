@@ -57,7 +57,8 @@ namespace Horo::Network {
         /**
          * @brief Replace the visual offset after simulation has published the entire correction.
          * @param current Host-confirmed live scope. A mismatch permanently retires the adapter.
-         * @param correction Published poses and positive tick and sequence.
+         * @param correction Published poses and positive tick and sequence. Repairs older than the latest
+         * observed commit are stale and do not consume their sequence.
          * @return Admission outcome. Incompatible or large corrections clear the offset immediately.
          */
         [[nodiscard]] LocalCorrectionResult Correct(const LocalPresentationScope &current, const LocalCorrection &correction);
@@ -65,7 +66,7 @@ namespace Horo::Network {
         /**
          * @brief Apply the remaining error to a detached copy, including motion since correction.
          * @param current Host-confirmed live scope.
-         * @param tick Current local committed tick.
+         * @param tick Current local committed tick. Repeat sampling is allowed. A regressing tick cancels the blend.
          * @param fraction Presentation fraction in [0,1).
          * @param committed Current simulation pose, already corrected.
          * @return Visual copy, or the unchanged input when smoothing is unavailable.
@@ -84,6 +85,7 @@ namespace Horo::Network {
         Math::Quaternion rotation_{};
         std::uint64_t sequence_{};
         std::uint64_t start_{};
+        std::uint64_t latestCommit_{}; /**< Latest accepted correction or extraction tick, even while idle. */
         bool blending_{};
         bool retired_{};
     };

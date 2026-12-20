@@ -631,6 +631,13 @@ namespace Horo::Editor::Ui {
         return enabled && clicked;
     }
 
+    /** @copydoc CustomButton */
+    bool CustomButton(const char *id, ImVec2 size, const char *label) {
+        const bool pressed = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
+        RecordControlMetadata(UiAccessibilityRole::Button, label, {}, {}, false, Detail::EditorControlLabelKind::ResolvedText);
+        return pressed;
+    }
+
     /** @copydoc InlineAction */
     bool InlineAction(const InlineActionProps &props, const Theme::Fonts &fonts) {
         const auto start = ImGui::GetCursorScreenPos();

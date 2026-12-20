@@ -15,7 +15,7 @@ namespace Horo::Editor {
                                                             const CancellationToken &cancellation) {
         if (auto admitted = Admit(fence); admitted.HasError())
             return admitted;
-        if (dependencies.RegistryRevision() != registry.Revision())
+        if (!dependencies.DependencyGraph().SharesPublication(registry))
             return Result<void>::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
         const auto instance = Prefab::PrefabInstanceId::Create(fence.instance.Value());
         if (instance.HasError())

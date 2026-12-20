@@ -252,8 +252,16 @@ namespace Horo::Tests::OpenXR {
                 REQUIRE(fixture.frames.Release(frame, image) == XRFrameStatus::Ok);
                 const std::array targets{NativeProjectionTarget{&fixture.color, image}};
                 REQUIRE(fixture.compositor.EndProjection(frame, plan, targets).HasValue());
+                return frame;
             };
-            project();
+            const auto first = project();
+            SECTION("restarting the same retained session interrupts the cadence") {
+                REQUIRE(fixture.frames.ValidateCurrent(first) == XRFrameStatus::Duplicate);
+                using enum XRSessionEvent;
+                for (const auto event : {Stopping, Idle, Ready, Started})
+                    REQUIRE(fixture.sessions.ApplyEvent(fixture.session, event).HasValue());
+                CHECK(fixture.frames.ValidateCurrent(first) == XRFrameStatus::StaleFrame);
+            }
             SECTION("an empty frame interrupts the cadence") {
                 fixture.Empty(fixture.Begin());
             }

@@ -8,8 +8,10 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace Horo::Network {
@@ -60,6 +62,8 @@ namespace Horo::Network {
             std::vector<NetworkModeServiceRequest> activated;
             std::vector<NetworkModeServiceRequest> stopped;
             std::vector<Runtime::RuntimePhase> phases;
+            std::function<void()> onCreate, onPrepare, onActivate, onCapture, onShutdown;
+            std::size_t destroyed{};
             NetworkModeServiceKind failPrepare{NetworkModeServiceKind::Count};
             NetworkModeServiceKind failActivate{NetworkModeServiceKind::Count};
         };
@@ -68,8 +72,14 @@ namespace Horo::Network {
         public:
             Service(std::shared_ptr<Calls> calls, NetworkModeServiceRequest request) : calls_(std::move(calls)), request_(request) {}
 
+            ~Service() override {
+                ++calls_->destroyed;
+            }
+
             Result<void> Prepare() override {
                 calls_->prepared.push_back(request_);
+                if (calls_->onPrepare)
+                    calls_->onPrepare();
                 if (calls_->failPrepare == request_.service)
                     return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeUnavailable, "Injected prepare failure."));
                 return Result<void>::Success();
@@ -77,9 +87,17 @@ namespace Horo::Network {
 
             Result<void> Activate() override {
                 calls_->activated.push_back(request_);
+                if (calls_->onActivate)
+                    calls_->onActivate();
                 if (calls_->failActivate == request_.service)
                     return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeUnavailable, "Injected activate failure."));
                 return Result<void>::Success();
+            }
+
+            Result<NetworkAuthoredSceneProjection> CaptureAuthoredScene() const override {
+                if (calls_->onCapture)
+                    calls_->onCapture();
+                return INetworkModeService::CaptureAuthoredScene();
             }
 
             Result<void> RunPhase(const Runtime::RuntimePhase phase) override {
@@ -94,6 +112,8 @@ namespace Horo::Network {
 
             void Shutdown() noexcept override {
                 calls_->stopped.push_back(request_);
+                if (calls_->onShutdown)
+                    calls_->onShutdown();
             }
 
         private:
@@ -106,6 +126,8 @@ namespace Horo::Network {
             for (auto &factory : factories.services) {
                 factory = [calls](const NetworkModeServiceRequest request) -> Result<std::unique_ptr<INetworkModeService>> {
                     calls->created.push_back(request);
+                    if (calls->onCreate)
+                        calls->onCreate();
                     return Result<std::unique_ptr<INetworkModeService>>::Success(std::make_unique<Service>(calls, request));
                 };
             }
@@ -196,6 +218,59 @@ namespace Horo::Network {
         }
     }
 
+    TEST_CASE("Shutdown during dedicated startup retires each service after its callback returns", "[unit][network][mode][headless]") {
+        const std::array worlds{World(NetworkModeWorldKind::AuthorityServer, 1)};
+        const auto calls = std::make_shared<Calls>();
+        auto host = Compose(Fixture(NetworkProjectRole::DedicatedServer).Plan(worlds).Value(), Factories(calls), calls).Value();
+        const auto stop = [&] {
+            host.Shutdown();
+            CHECK(calls->stopped.empty());
+            CHECK_FALSE(host.Active());
+            CHECK_FALSE(host.ServicesStarted());
+        };
+        SECTION("factory") {
+            calls->onCreate = stop;
+        }
+        SECTION("prepare") {
+            calls->onPrepare = stop;
+        }
+        SECTION("activate") {
+            calls->onActivate = stop;
+        }
+        SECTION("capture") {
+            calls->onCapture = stop;
+        }
+        RequireError(host.Start(), NetworkErrors::NetworkModeShuttingDown);
+        CHECK_FALSE(host.ServicesStarted());
+        CHECK_FALSE(host.Active());
+        CHECK(calls->created.size() == (calls->onCreate ? 1U : 5U));
+        CHECK(calls->prepared.size() == (calls->onCreate ? 0U : calls->onPrepare ? 1U : 5U));
+        CHECK(calls->activated.size() == (calls->onCapture ? 5U : calls->onActivate ? 1U : 0U));
+        host.Shutdown();
+        RequireError(host.Start(), NetworkErrors::NetworkModeShuttingDown);
+        REQUIRE(calls->stopped.size() == calls->created.size());
+        for (std::size_t i = 0; i < calls->created.size(); ++i)
+            CHECK(calls->stopped[i].service == calls->created[calls->created.size() - i - 1].service);
+    }
+
+    TEST_CASE("Dedicated startup rejects a nested start without disturbing the outer transaction", "[unit][network][mode][headless]") {
+        const std::array worlds{World(NetworkModeWorldKind::AuthorityServer, 1)};
+        const auto calls = std::make_shared<Calls>();
+        auto host = Compose(Fixture(NetworkProjectRole::DedicatedServer).Plan(worlds).Value(), Factories(calls), calls).Value();
+        bool attempted = false;
+        calls->onCreate = [&] {
+            if (!attempted) {
+                attempted = true;
+                RequireError(host.Start(), NetworkErrors::NetworkModeInvalid);
+            }
+        };
+        REQUIRE(host.Start().HasValue());
+        REQUIRE(attempted);
+        CHECK(host.ServicesStarted());
+        CHECK(calls->created.size() == 5);
+        CHECK(calls->stopped.empty());
+    }
+
     TEST_CASE("Mode startup fails atomically and reverses every constructed participant", "[unit][network][mode][failure]") {
         const std::array worlds{World(NetworkModeWorldKind::AuthorityServer, 1), World(NetworkModeWorldKind::Client, 2)};
         auto plan = Fixture(NetworkProjectRole::ListenServer).Plan(worlds, {.localPlayer = true});
@@ -256,6 +331,195 @@ namespace Horo::Network {
         CHECK(host.Role(NetworkModeWorldKind::AuthorityServer, next[0].scene).Value().authority.IsValid());
         host.Shutdown();
         RequireError(host.Travel(next, Runtime::RuntimePhase::CommitDeferredLifecycleChanges), NetworkErrors::NetworkModeUnavailable);
+    }
+
+    TEST_CASE("Travel freezes the validated generation before invoking replacement factories", "[unit][network][mode][travel]") {
+        constexpr auto kind = NetworkModeWorldKind::Standalone;
+        const std::array original{World(kind, 1)};
+        const auto replacement = World(kind, 2);
+        std::array requested{replacement};
+        const auto calls = std::make_shared<Calls>();
+        auto host = Compose(Fixture(NetworkProjectRole::Standalone).Plan(original).Value(), Factories(calls), calls).Value();
+        REQUIRE(host.Start().HasValue());
+        calls->created.clear();
+        calls->onCreate = [&] {
+            requested = original;
+        };
+        REQUIRE(host.Travel(requested, Runtime::RuntimePhase::CommitDeferredLifecycleChanges).HasValue());
+        REQUIRE(calls->created.size() == 2);
+        CHECK(calls->created[0].scene == replacement.scene);
+        CHECK(calls->created[1].scene == replacement.scene);
+        CHECK(host.Role(kind, replacement.scene).HasValue());
+        CHECK(host.Role(kind, original.front().scene).HasError());
+    }
+
+    TEST_CASE("A factory cannot publish a later travel generation inside an earlier replacement", "[unit][network][mode][travel]") {
+        constexpr auto kind = NetworkModeWorldKind::Standalone;
+        constexpr auto phase = Runtime::RuntimePhase::CommitDeferredLifecycleChanges;
+        const std::array original{World(kind, 1)};
+        const std::array requested{World(kind, 2)};
+        const std::array later{World(kind, 3)};
+        const auto calls = std::make_shared<Calls>();
+        auto host = Compose(Fixture(NetworkProjectRole::Standalone).Plan(original).Value(), Factories(calls), calls).Value();
+        REQUIRE(host.Start().HasValue());
+        bool attempted{};
+        calls->onCreate = [&] {
+            if (std::exchange(attempted, true))
+                return;
+            CHECK(host.Travel(later, phase).HasError());
+            CHECK(host.Role(kind, original.front().scene).HasValue());
+        };
+        REQUIRE(host.Travel(requested, phase).HasValue());
+        REQUIRE(attempted);
+        REQUIRE(host.Role(kind, requested.front().scene).HasValue());
+        REQUIRE(host.Travel(later, phase).HasValue());
+        CHECK(host.Role(kind, later.front().scene).HasValue());
+    }
+
+    TEST_CASE("Shutdown from a replacement callback retires detached travel services once", "[unit][network][mode][travel]") {
+        constexpr auto kind = NetworkModeWorldKind::Standalone;
+        const std::array original{World(kind, 1)};
+        const std::array requested{World(kind, 2)};
+        const auto calls = std::make_shared<Calls>();
+        auto host = Compose(Fixture(NetworkProjectRole::Standalone).Plan(original).Value(), Factories(calls), calls).Value();
+        REQUIRE(host.Start().HasValue());
+        calls->created.clear();
+        calls->prepared.clear();
+        calls->activated.clear();
+        const auto stop = [&] {
+            host.Shutdown();
+        };
+        SECTION("factory") {
+            calls->onCreate = stop;
+        }
+        SECTION("prepare") {
+            calls->onPrepare = stop;
+        }
+        SECTION("activate") {
+            calls->onActivate = stop;
+        }
+        RequireError(host.Travel(requested, Runtime::RuntimePhase::CommitDeferredLifecycleChanges), NetworkErrors::NetworkModeShuttingDown);
+        CHECK_FALSE(host.ServicesStarted());
+        CHECK_FALSE(host.TravelInProgress());
+        CHECK(calls->created.size() == (calls->onCreate ? 1U : 2U));
+        CHECK(calls->prepared.size() == (calls->onCreate ? 0U : calls->onPrepare ? 1U : 2U));
+        CHECK(calls->activated.size() == (calls->onActivate ? 1U : 0U));
+        host.Shutdown();
+        for (const auto &candidate : calls->created) {
+            CHECK(std::ranges::count_if(calls->stopped, [&](const auto &entry) {
+                return entry.service == candidate.service && entry.scene == candidate.scene;
+            }) == 1);
+        }
+    }
+
+    TEST_CASE("A client retry cannot revive a cancelled remote travel occurrence", "[unit][network][mode][travel]") {
+        constexpr auto client = NetworkModeWorldKind::Client;
+        constexpr auto phase = Runtime::RuntimePhase::CommitDeferredLifecycleChanges;
+        const std::array original{World(client, 1)};
+        const auto calls = std::make_shared<Calls>();
+        auto mode =
+            Compose(Fixture(NetworkProjectRole::Client).Plan(original, {.localPlayer = true}).Value(), Factories(calls), calls).Value();
+        REQUIRE(mode.Start().HasValue());
+        const auto owner = calls->binding->binding.lock();
+        REQUIRE(owner);
+        InboundMessageContext context{Connection(), Session(), ActiveSession(), 22, {}};
+        const auto &control = calls->binding->setup.policy.control;
+        const NetworkWorldBindingRecord initial{NetworkWorldBindingKind::Initial,
+                                                Id<NetworkSessionGeneration>(1),
+                                                Id<ReplicationAuthorityEpoch>(1),
+                                                42,
+                                                {}};
+        std::uint32_t sequence{};
+        const auto deliver = [&](const NetworkWorldBindingRecord &record) {
+            const auto payload = EncodeNetworkWorldBinding(record).Value();
+            return owner->HandleAdmitted(context, {control.protocol,
+                                                   control.id,
+                                                   control.schema,
+                                                   control.version,
+                                                   MessageSequenceNumber{++sequence},
+                                                   {},
+                                                   {},
+                                                   {payload.begin(), payload.end()}});
+        };
+        const auto admit = [&] {
+            REQUIRE(mode.AdmitClientSession(client, context.session, context.connection, context.generation, context.ownerTick).HasValue());
+            REQUIRE(deliver(initial).HasValue());
+            REQUIRE(mode.RunPhase(phase).HasValue());
+            REQUIRE(mode.Role(client, original.front().scene).HasValue());
+        };
+        CancellationSource registration;
+        CancellationSource replacement;
+        context.cancellation = registration.Token();
+        admit();
+        const std::array first{World(client, 2)};
+        REQUIRE(mode.Travel(first, phase, context.generation).HasValue());
+        const NetworkWorldBindingRecord cancelled{NetworkWorldBindingKind::PrepareTravel, Id<NetworkSessionGeneration>(3),
+                                                  Id<ReplicationAuthorityEpoch>(3), 42, NetworkWorldBindingDigest(initial).Value()};
+        REQUIRE(deliver(cancelled).HasValue());
+        REQUIRE(deliver(cancelled).HasValue());
+        enum class Interruption {
+            Frame,
+            BeforeCommit,
+            AfterCommit,
+            ForeignRegistration
+        };
+        const auto interruption =
+            GENERATE(Interruption::Frame, Interruption::BeforeCommit, Interruption::AfterCommit, Interruption::ForeignRegistration);
+        CAPTURE(interruption);
+        CancellationSource frame;
+        auto commit = cancelled;
+        commit.kind = NetworkWorldBindingKind::CommitTravel;
+        if (interruption == Interruption::ForeignRegistration) {
+            context.cancellation = replacement.Token();
+            RequireError(deliver(cancelled), NetworkErrors::NetworkModeStale);
+            RequireError(deliver(commit), NetworkErrors::NetworkModeStale);
+            CHECK_FALSE(owner->TravelReady());
+            context.cancellation = registration.Token();
+        }
+        if (interruption == Interruption::AfterCommit || interruption == Interruption::ForeignRegistration) {
+            REQUIRE(deliver(commit).HasValue());
+            REQUIRE(owner->TravelReady());
+        }
+        if (interruption == Interruption::Frame)
+            frame.RequestCancellation();
+        else
+            registration.RequestCancellation();
+        REQUIRE(mode.RunPhase(phase, 1, frame.Token()).HasValue());
+        const auto failure = mode.TakeTravelFailure();
+        REQUIRE(failure.has_value());
+        CHECK(failure->code.Value() == NetworkErrors::ReplicationWorldCancelled.code.Value());
+        REQUIRE(mode.Role(client, original.front().scene).HasValue());
+        CHECK(mode.Role(client, first.front().scene).HasError());
+        context.cancellation = replacement.Token();
+
+        const std::array retry{World(client, 3)};
+        auto accepted = cancelled;
+        SECTION("same admission") {
+            REQUIRE(mode.Travel(retry, phase, context.generation).HasValue());
+            RequireError(deliver(cancelled), NetworkErrors::NetworkModeStale);
+            auto late = cancelled;
+            late.kind = NetworkWorldBindingKind::CommitTravel;
+            RequireError(deliver(late), NetworkErrors::NetworkModeStale);
+            accepted.worldSession = Id<NetworkSessionGeneration>(4);
+            RequireError(deliver(accepted), NetworkErrors::NetworkModeStale);
+            accepted.remoteEpoch = Id<ReplicationAuthorityEpoch>(4);
+        }
+        SECTION("a new authenticated admission owns a separate generation sequence") {
+            REQUIRE(mode.DisconnectClient(client, context.generation).HasValue());
+            context.connection = Connection(4);
+            context.generation = Session(9);
+            context.session = ModeBindingTests::Active(context.connection, context.generation);
+            sequence = 0;
+            admit();
+            REQUIRE(mode.Travel(retry, phase, context.generation).HasValue());
+        }
+        REQUIRE(deliver(accepted).HasValue());
+        REQUIRE_FALSE(owner->TravelReady());
+        accepted.kind = NetworkWorldBindingKind::CommitTravel;
+        REQUIRE(deliver(accepted).HasValue());
+        REQUIRE(mode.RunPhase(phase).HasValue());
+        REQUIRE(mode.Role(client, retry.front().scene).Value().worldSession == accepted.worldSession);
+        REQUIRE(mode.Role(client, original.front().scene).HasError());
     }
 
     TEST_CASE("Aggregate listen travel retains both old worlds after candidate failure", "[unit][network][mode][rollback]") {
@@ -358,6 +622,77 @@ namespace Horo::Network {
         CHECK(mode.Role(worlds[0].kind, worlds[0].scene).HasValue() == (now == 23));
     }
 
+    TEST_CASE("Listen travel never reuses a live opposite-role Scene or retains cancelled services", "[unit][network][mode][travel]") {
+        constexpr auto phase = Runtime::RuntimePhase::CommitDeferredLifecycleChanges;
+        constexpr auto authority = NetworkModeWorldKind::AuthorityServer;
+        constexpr auto replica = NetworkModeWorldKind::Client;
+        const std::array worlds{World(authority, 2), World(replica, 4)};
+        const auto calls = std::make_shared<Calls>();
+        auto mode =
+            Compose(Fixture(NetworkProjectRole::ListenServer).Plan(worlds, {.localPlayer = true}).Value(), Factories(calls), calls).Value();
+        REQUIRE(mode.Start().HasValue());
+        auto client = ActiveSession();
+        REQUIRE(mode.AdmitClientSession(replica, client, Connection(), Session(), 22).HasValue());
+        calls->binding->PublishInitial(mode, client);
+        const auto initial = calls->created.size();
+        enum class Scenario {
+            ReusedScene,
+            Cancelled,
+            ShutdownFromCallback
+        };
+        const auto scenario = GENERATE(Scenario::ReusedScene, Scenario::Cancelled, Scenario::ShutdownFromCallback);
+        CAPTURE(scenario);
+        if (scenario == Scenario::ReusedScene) {
+            const std::array conflict{World(authority, 4), World(replica, 5)};
+            RequireError(mode.Travel(conflict, phase, Session()), NetworkErrors::NetworkModeInvalid);
+            CHECK(calls->created.size() == initial);
+            CHECK_FALSE(mode.TravelInProgress());
+            return;
+        }
+
+        const bool stopFromCallback = scenario == Scenario::ShutdownFromCallback;
+        const std::array next{World(authority, 3), World(replica, 5)};
+        REQUIRE(mode.Travel(next, phase, Session()).HasValue());
+        const auto candidates = calls->created.size() - initial;
+        REQUIRE(candidates == 5);
+        bool entered{};
+        bool pending{};
+        bool destroyedDuringCallback{};
+        calls->onShutdown = [&] {
+            if (std::exchange(entered, true))
+                return;
+            pending = mode.TravelInProgress();
+            if (stopFromCallback) {
+                mode.Shutdown();
+                destroyedDuringCallback = calls->destroyed > initial;
+            }
+        };
+        CancellationSource cancellation;
+        cancellation.RequestCancellation();
+        REQUIRE(mode.RunPhase(phase, 1, cancellation.Token()).HasValue());
+        calls->onShutdown = {};
+        REQUIRE(entered);
+        CHECK_FALSE(pending);
+        CHECK_FALSE(destroyedDuringCallback);
+        CHECK_FALSE(mode.TravelInProgress());
+        REQUIRE(mode.TakeTravelFailure().has_value());
+        CHECK(mode.ServicesStarted() == !stopFromCallback);
+        CHECK(calls->destroyed == (stopFromCallback ? calls->created.size() : candidates));
+        std::size_t remaining = candidates;
+        for (const auto &request : calls->stopped) {
+            if (request.scene != next[0].scene && request.scene != next[1].scene)
+                continue;
+            REQUIRE(remaining > 0);
+            const auto &expected = calls->created[initial + --remaining];
+            CHECK(request.scene == expected.scene);
+            CHECK(request.service == expected.service);
+        }
+        CHECK(remaining == 0);
+        mode.Shutdown();
+        CHECK(calls->stopped.size() == calls->created.size());
+        CHECK(calls->destroyed == calls->created.size());
+    }
+
     TEST_CASE("Listen travel rechecks cancellation and client lifetime before publishing a replacement",
               "[unit][network][mode][binding][travel]") {
         constexpr auto phase = Runtime::RuntimePhase::CommitDeferredLifecycleChanges;
@@ -391,7 +726,9 @@ namespace Horo::Network {
         SECTION("cancel after a duplicate authenticated PREPARE") {
             calls->binding->Deliver();
             delayed = DecodeMessageEnvelope(std::span{transport.sent}.first(transport.size), *calls->binding->setup.codecs).Value();
-            REQUIRE(owner->HandleAdmitted({Connection(), Session(), client, 22, {}}, *delayed).HasValue());
+            auto duplicate = *delayed;
+            duplicate.sequence = duplicate.sequence.Next().Value();
+            calls->binding->Dispatch(EncodeMessageEnvelope(duplicate, *calls->binding->setup.codecs).Value());
             cancellation.RequestCancellation();
         }
         SECTION("lost PREPARE expires before late delivery") {

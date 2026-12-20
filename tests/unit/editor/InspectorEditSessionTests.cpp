@@ -1,6 +1,7 @@
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/panels/inspector/edits/InspectorEditSession.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <variant>
 
@@ -277,6 +278,49 @@ TEST_CASE("Inspector multi-selection preview cancels on selection change", "[uni
     REQUIRE((session.Draft().selectedObjectCount == 1));
     REQUIRE((session.Draft().object == second.id));
     REQUIRE((!session.HasTransformPreview()));
+}
+
+TEST_CASE("Inspector transform previews cannot cross scene openings that reuse selection and revision", "[unit][editor][inspector]") {
+    using namespace Horo::Editor;
+    InspectorEditSession session;
+    std::array objects{MakeCameraObject(SceneObjectId{51}), MakeCameraObject(SceneObjectId{52})};
+    objects[1].localTransform.translation.x = 3.0F;
+    const std::array selected{objects[0].id, objects[1].id};
+    const SceneTransactionSession original{Horo::Assets::AssetId::Parse("12345678-1234-4234-8234-123456789abc").Value(), 7};
+    const auto begin = [&](const SceneTransactionSession &opening) {
+        return session.BeginSelection(objects, selected, selected.front(), DocumentRevision{1}, opening);
+    };
+    REQUIRE(std::holds_alternative<std::monostate>(begin(original)));
+    session.Draft().position[0] = 4.0F;
+    const auto preview = session.ApplyTransformEdit({.changed = true, .changedAxes = {.position = {true, false, false}}}, true);
+    REQUIRE(std::holds_alternative<InspectorActions::PreviewTransform>(preview));
+    REQUIRE(std::holds_alternative<std::monostate>(begin(original)));
+    CHECK(session.HasTransformPreview());
+    CHECK(session.Draft().position[0] == 4.0F);
+
+    auto replacement = original;
+    SECTION("Reopening the same scene") {
+        ++replacement.generation;
+    }
+    SECTION("Another scene with the same generation") {
+        replacement.owner = Horo::Assets::AssetId::Parse("22345678-1234-4234-8234-123456789abc").Value();
+    }
+    objects[0].localTransform.translation = {10, 2, 1};
+    objects[1].localTransform.translation = {15, 2, 3};
+    REQUIRE(std::holds_alternative<InspectorActions::CancelTransformPreview>(begin(replacement)));
+    CHECK_FALSE(session.HasTransformPreview());
+    CHECK(session.Draft().position[0] == 10.0F);
+    CHECK(session.Draft().mixed.position[0]);
+    CHECK(std::holds_alternative<std::monostate>(session.ApplyTransformEdit({.committed = true}, true)));
+
+    session.Draft().position[0] = 12.0F;
+    const auto next =
+        session.ApplyTransformEdit({.changed = true, .committed = true, .changedAxes = {.position = {true, false, false}}}, true);
+    const auto *commit = std::get_if<InspectorActions::CommitTransform>(&next);
+    REQUIRE(commit);
+    REQUIRE(commit->updates.size() == 2);
+    CHECK(commit->updates[0].localTransform.translation == Horo::Math::Vec3{12, 2, 1});
+    CHECK(commit->updates[1].localTransform.translation == Horo::Math::Vec3{17, 2, 3});
 }
 
 TEST_CASE("Inspector multi-selection refreshes when only the primary object changes", "[unit][editor]") {

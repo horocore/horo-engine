@@ -235,6 +235,16 @@ namespace Horo::Runtime::Ui {
             auto tree = MakeTree();
             ProjectionFixture fixture;
 
+            SECTION("a declared error must convey more than whitespace and formatting") {
+                auto &node = fixture.nodes[3];
+                node.state = UiAccessibilityState{UiAccessibilityStateFlag::Invalid};
+                node.error = {UiAccessibilityErrorKind::Custom, {" \t\xE2\x80\x8B", {}}};
+                auto extractor = MakeExtractor(tree);
+                RequireError(extractor.Extract(tree, Descriptor(tree), fixture.View()), UiErrors::AccessibilityTextInvalid);
+                node.error.message.text = "Choose a location";
+                CHECK(extractor.Extract(tree, Descriptor(tree), fixture.View()).HasValue());
+            }
+
             SECTION("missing name and invalid role state") {
                 fixture.nodes[3].name = {};
                 fixture.nodes[3].relations = {};

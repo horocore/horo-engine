@@ -294,6 +294,25 @@ namespace Horo::Terrain {
                 TerrainTileCookErrors::CorruptPrevious);
     }
 
+    TEST_CASE("A matching artifact digest cannot authorize an oversized projected identifier", "[terrain][source-artifacts][crs]") {
+        auto source = Source();
+        source.coordinates.space = TerrainCoordinateSpace::ProjectedMeters;
+        source.coordinates.projectedCrs = "EPSG:12345678901";
+        const auto cooked = CookTerrainSourceArtifacts(source, Profile(), {}, {});
+        REQUIRE(cooked.HasValue());
+        REQUIRE_FALSE(cooked.Value().Artifacts().empty());
+        const auto &artifact = cooked.Value().Artifacts().front();
+        REQUIRE(VerifyTerrainSourceArtifactPayload(artifact.payload, artifact.digest).HasValue());
+
+        // Extend the v1 length-prefixed identifier while keeping the geometry and all following fields intact.
+        auto extended = artifact.payload;
+        REQUIRE(extended[197] == 16);
+        extended.insert(extended.begin() + 199 + 16, '2');
+        ++extended[197];
+        ErrorIs(VerifyTerrainSourceArtifactPayload(extended, ComputeSha256(std::as_bytes(std::span{extended}))),
+                TerrainTileCookErrors::CorruptPrevious);
+    }
+
     TEST_CASE("Projected precision and nonfinite meter geometry cannot enter source artifacts", "[terrain][source-artifacts]") {
         auto source = Source();
         source.coordinates.space = TerrainCoordinateSpace::ProjectedMeters;

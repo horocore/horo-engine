@@ -202,12 +202,14 @@ namespace Horo::Application::Internal {
         /** @brief Shares exactly one attempt for every recipient at the current committed tick. */
         Result<void> SampleInitialInventory(HeadlessNetworkDetail::InitialTransformCapture &inventory,
                                             const Net::ReplicationWorldCaptureRead &read, std::size_t count,
-                                            const CancellationToken &cancellation) {
+                                            const CancellationToken &cancellation, const Net::NetworkTraceContext &trace = {}) {
             const auto tick = read.SimulationTick();
             if (inventory.attemptedTick != tick) {
                 inventory.sample.reset();
                 inventory.attemptedTick = tick;
-                inventory.sample.emplace(CaptureInitialInventory(inventory, read, count, cancellation));
+                inventory.sample.emplace(Net::NetworkTraceScope::Measure(trace, Net::NetworkTraceStage::Capture, [&] {
+                    return CaptureInitialInventory(inventory, read, count, cancellation);
+                }));
             }
             return inventory.sample ? *inventory.sample : Result<void>::Failure(MakeError(Net::ReplicationCaptureErrors::Capacity));
         }
@@ -418,8 +420,13 @@ namespace Horo::Application::Internal {
                 return UpdateCapture::Failure(prepared.ErrorValue());
             auto &inventory = *prepared.Value();
             std::vector<std::size_t> admitted;
+            Net::NetworkTraceContext trace;
             if (request) {
-                auto scheduled = ScheduleTransforms(*request, limits, grant, inventory, selected, read.SimulationTick());
+                if (auto owner = limits.trace.lock())
+                    trace = owner->Begin(request->peer.Connection(), read.SimulationTick(), world.Cancellation());
+                auto scheduled = Net::NetworkTraceScope::Measure(trace, Net::NetworkTraceStage::Schedule, [&] {
+                    return ScheduleTransforms(*request, limits, grant, inventory, selected, read.SimulationTick());
+                });
                 if (scheduled.HasError())
                     return UpdateCapture::Failure(scheduled.ErrorValue());
                 if (scheduled.Value().empty())
@@ -427,10 +434,12 @@ namespace Horo::Application::Internal {
                 admitted = std::move(scheduled).Value();
                 selected = admitted;
             }
-            const auto sampled = SampleInitialInventory(inventory, read, entries.size(), world.Cancellation());
+            const auto sampled = SampleInitialInventory(inventory, read, entries.size(), world.Cancellation(), trace);
             if (sampled.HasError())
                 return TransformCaptureFailure<UpdateCapture>(sampled.ErrorValue());
-            return EncodeTransformUpdates(inventory, world, grant, selected, wireBudget);
+            return Net::NetworkTraceScope::Measure(trace, Net::NetworkTraceStage::Encode, [&] {
+                return EncodeTransformUpdates(inventory, world, grant, selected, wireBudget);
+            });
         }
 
         /** @brief Binds a Scene transaction to this exact owner-acquired view and current structural dispatch. */
@@ -1090,14 +1099,24 @@ namespace Horo::Application::Internal {
     /** @copydoc HeadlessNetworkDetail::WorldService::CaptureAuthoredScene */
     Result<Network::NetworkAuthoredSceneProjection> WorldService::CaptureAuthoredScene() const {
         using Outcome = Result<Network::NetworkAuthoredSceneProjection>;
+        if (const auto ready = CheckState(State::Active); ready.HasError())
+            return Outcome::Failure(ready.ErrorValue());
+        if (request_.service != Network::NetworkModeServiceKind::Scene)
+            return Outcome::Failure(MakeError(Network::NetworkErrors::ReplicationWorldUnavailable));
         if (!owners_->configured)
             return Outcome::Success({});
         const auto scene = ActiveScene();
-        if (!scene || request_.service != Network::NetworkModeServiceKind::Scene ||
+        if (!scene ||
             (request_.world != Network::NetworkModeWorldKind::AuthorityServer && request_.world != Network::NetworkModeWorldKind::Client))
             return Outcome::Failure(MakeError(Network::NetworkErrors::ReplicationWorldUnavailable));
         if (record_->sceneCancellation.IsCancellationRequested())
             return Outcome::Failure(MakeError(Network::NetworkErrors::ReplicationWorldCancelled));
+        return ProjectConfiguredScene(*scene);
+    }
+
+    /** @copydoc HeadlessNetworkDetail::WorldService::ProjectConfiguredScene */
+    Result<Network::NetworkAuthoredSceneProjection> WorldService::ProjectConfiguredScene(const Runtime::RuntimeSceneView &scene) const {
+        using Outcome = Result<Network::NetworkAuthoredSceneProjection>;
         const auto &explicitBindings = owners_->configured->replicatedSceneObjects;
         const auto *installed = record_->activeGameplay ? record_->activeGameplay->Replication() : nullptr;
         if (!installed)
@@ -1105,8 +1124,8 @@ namespace Horo::Application::Internal {
                                             : Outcome::Failure(MakeError(Network::NetworkErrors::ReplicationDescriptorIncompatible));
         const auto schemas = record_->activeGameplay->AdmittedReplicationSchemas();
         if (explicitBindings.empty())
-            return DiscoverAuthoredObjects(*scene, *installed, schemas, record_->sceneCancellation);
-        return ProjectAuthoredObjects(*scene, explicitBindings, schemas, *installed->Descriptors(), record_->sceneCancellation);
+            return DiscoverAuthoredObjects(scene, *installed, schemas, record_->sceneCancellation);
+        return ProjectAuthoredObjects(scene, explicitBindings, schemas, *installed->Descriptors(), record_->sceneCancellation);
     }
 
 }  // namespace Horo::Application::Internal

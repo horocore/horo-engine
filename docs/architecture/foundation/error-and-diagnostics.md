@@ -641,6 +641,13 @@ in [Logging, Context, And Diagnostics](../observability/observability-logging.md
 
 ## Testing
 
+`HoroHostErrorPythonParity` passes the C++ GUI, CLI and MCP projections of
+all eight exit categories to the Python adapter. The Linux x86-64 Release
+run verified equal payloads with sixteen error levels, including the root,
+and rejected a seventeenth level. The fixture checks that private messages
+and source locations stay out of public replies. `HoroHostErrorTranslationTests`
+also verifies that granting root disclosure leaves nested causes redacted.
+
 Required tests cover:
 
 - stable code serialization and deserialization

@@ -1,6 +1,7 @@
 #include "Horo/Runtime/Ui/UiBinding.h"
 #include "Horo/Runtime/Ui/UiErrors.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
@@ -91,6 +92,69 @@ namespace Horo::Runtime::Ui {
         void ExpectError(const Result<void> &result, const ErrorCodeDescriptor &expected) {
             REQUIRE(result.HasError());
             CHECK(result.ErrorValue().code.Value() == expected.code.Value());
+        }
+
+        TEST_CASE("Virtualized collection rows follow stable keys across moves, insertion and scrolling", "[runtime_ui][binding][window]") {
+            static_assert(!std::is_same_v<UiBindingItemId, UiElementId>);
+            const std::array pool{Stable<UiElementId>(1), Stable<UiElementId>(2), Stable<UiElementId>(3)};
+            auto window = RequireValue(UiBindingWindow::Create(pool));
+            const auto first = Stable<UiBindingItemId>(8);
+            const auto second = Stable<UiBindingItemId>(4);
+            const auto third = Stable<UiBindingItemId>(6);
+            const auto inserted = Stable<UiBindingItemId>(5);
+            CHECK(window.VisibleElements().empty());
+            REQUIRE(RequireValue(window.Reconcile(std::array{first, second, third})) == 3);
+            CHECK(std::ranges::equal(window.VisibleElements(), pool));
+
+            // A new leading key must not steal the surviving first item's element.
+            const std::array scrolled{inserted, first, third};
+            REQUIRE(RequireValue(window.Reconcile(scrolled)) == 2);
+            CHECK(std::ranges::equal(window.VisibleElements(), std::array{pool[1], pool[0], pool[2]}));
+            const auto rows = window.Rows();
+            REQUIRE(rows.size() == pool.size());
+            CHECK(rows[0] == UiBindingRow{pool[0], first, 1, true});
+            CHECK(rows[1] == UiBindingRow{pool[1], inserted, 0, true});
+            CHECK(rows[2] == UiBindingRow{pool[2], third, 2, false});
+            CHECK(RequireValue(window.Reconcile(scrolled)) == 0);
+            CHECK(std::ranges::none_of(window.Rows(), &UiBindingRow::changed));
+            REQUIRE(RequireValue(window.Reconcile(std::array{third, first})) == 2);
+            CHECK(std::ranges::equal(window.VisibleElements(), std::array{pool[2], pool[0]}));
+            CHECK(window.Rows()[1] == UiBindingRow{pool[1], {}, std::nullopt, true});
+            auto moved = std::move(window);
+            CHECK(window.Reconcile({}).HasError());
+            CHECK(RequireValue(moved.Reconcile({})) == 2);
+            CHECK(moved.VisibleElements().empty());
+            CHECK(RequireValue(moved.Reconcile({})) == 0);
+            CHECK(RequireValue(moved.Reconcile(std::array{second})) == 1);
+            CHECK(moved.VisibleElements().front() == pool.front());
+        }
+
+        TEST_CASE("Virtualized collection admission rejects ambiguous pools and preserves published assignments",
+                  "[runtime_ui][binding][window]") {
+            const auto row = Stable<UiElementId>(1);
+            CHECK(UiBindingWindow::Create({}).HasError());
+            CHECK(UiBindingWindow::Create(std::array{row, row}).HasError());
+            CHECK(UiBindingWindow::Create(std::array{row, UiElementId{}}).HasError());
+            const std::array<UiElementId, MaximumUiBindingDescriptors + 1> oversized{};
+            const auto overflow = UiBindingWindow::Create(oversized);
+            REQUIRE(overflow.HasError());
+            CHECK(overflow.ErrorValue().code.Value() == UiErrors::BindingCapacityExceeded.code.Value());
+            const std::array pool{row, Stable<UiElementId>(2)};
+            auto window = RequireValue(UiBindingWindow::Create(pool));
+            const auto item = Stable<UiBindingItemId>(7);
+            REQUIRE(RequireValue(window.Reconcile(std::array{item})) == 1);
+            const auto reject = [&](std::span<const UiBindingItemId> items, const ErrorCodeDescriptor &error) {
+                const auto result = window.Reconcile(items);
+                REQUIRE(result.HasError());
+                CHECK(result.ErrorValue().code.Value() == error.code.Value());
+                CHECK(std::ranges::equal(window.VisibleElements(), std::array{row}));
+                CHECK(window.Rows()[0] == UiBindingRow{row, item, 0, true});
+                CHECK(window.Rows()[1] == UiBindingRow{pool[1], {}, std::nullopt, false});
+            };
+            reject(std::array{item, item}, UiErrors::BindingValueInvalid);
+            reject(std::array{item, UiBindingItemId{}}, UiErrors::BindingValueInvalid);
+            reject(std::array{item, Stable<UiBindingItemId>(1), Stable<UiBindingItemId>(2)}, UiErrors::BindingCapacityExceeded);
+            CHECK(RequireValue(window.Reconcile(std::array{item})) == 0);
         }
 
         TEST_CASE("Runtime UI binding identities and semantic fingerprints are typed and inert", "[runtime_ui][binding][schema]") {
@@ -507,6 +571,27 @@ namespace Horo::Runtime::Ui {
             REQUIRE(ValidateUiBindingDescriptor(boolean, booleanSchema).HasValue());
             boolean.fallback = UiBindingValue{std::uint64_t{1}};
             ExpectError(ValidateUiBindingDescriptor(boolean, booleanSchema), UiErrors::BindingFallbackInvalid);
+        }
+
+        TEST_CASE("Authored binding text and localized keys require complete UTF-8 within the byte limit",
+                  "[runtime_ui][binding][fallback]") {
+            const auto check = [](const UiBindingProviderSchema &schema, const UiBindingTargetProperty target, UiBindingValue valid,
+                                  UiBindingValue malformed) {
+                auto descriptor = Binding(schema);
+                descriptor.target.property = target;
+                descriptor.requirement = UiBindingRequirement::Optional;
+                descriptor.target.limits.maximumBytes = 2;
+                descriptor.fallback = std::move(malformed);
+                ExpectError(ValidateUiBindingDescriptor(descriptor, schema), UiErrors::BindingFallbackInvalid);
+                descriptor.fallback = std::move(valid);
+                REQUIRE(ValidateUiBindingDescriptor(descriptor, schema).HasValue());
+                descriptor.target.limits.maximumBytes = 1;
+                ExpectError(ValidateUiBindingDescriptor(descriptor, schema), UiErrors::BindingFallbackInvalid);
+            };
+            check(MakeSchema(UiBindingValueType::BoundedText), UiBindingTargetProperty::Text, std::string{"\xc3\xa9"},
+                  std::string{"\xc0\xaf"});
+            check(MakeSchema(UiBindingValueType::LocalizedMessage), UiBindingTargetProperty::LocalizedText,
+                  UiBindingLocalizedMessage{"\xc3\xa9"}, UiBindingLocalizedMessage{"\xe2\x82"});
         }
 
         TEST_CASE("Binding batches reject duplicate targets and preserve exact schema requirements on reload",

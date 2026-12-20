@@ -143,12 +143,8 @@ namespace Horo::Network {
         }
 
         /** @brief An expired attachment must never fall back to caller-only evidence. */
-        bool RoleCurrent(const std::optional<std::weak_ptr<const ReplicationRoleState>> &role,
-                         const ReplicationRoleBinding &binding) noexcept {
-            if (!role)
-                return true;
-            const auto state = role->lock();
-            return state && state->IsCurrent(binding);
+        bool RoleCurrent(const std::optional<Detail::InputRoleObservation> &role, const ReplicationRoleBinding &binding) noexcept {
+            return !role || role->IsCurrent(binding);
         }
 
         /** @brief Role validity alone does not grant the caller permission to send another player's input. */
@@ -193,7 +189,7 @@ namespace Horo::Network {
         if (created.HasError())
             return created;
         auto history = std::move(created).Value();
-        history.role_.emplace(role);
+        history.role_ = Detail::InputRoleObservation{role, role->StorageGeneration()};
         return Result<NetworkInputHistory>::Success(std::move(history));
     }
 
@@ -396,6 +392,8 @@ namespace Horo::Network {
         position.retired = retired_;
         position.produced = produced_;
         position.ring_ = frames_;
+        position.role_ = *role_;
+        position.binding_ = grant_.binding;
         return Position::Success(std::move(position));
     }
 

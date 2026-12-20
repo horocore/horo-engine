@@ -98,8 +98,9 @@ namespace Horo::Audio {
     /**
      * @brief Borrowed callback endpoint for one admitted stream generation.
      * @details The host must detach every callback using this port before calling Retire or Shutdown.
-     * Exactly one port and one callback consumer exist per stream generation. Render only reads
-     * prepublished ring samples and writes the supplied planar ADR-063 planes. The service requires
+     * Each stream generation admits one port and one callback consumer at a time. Reattaching after
+     * a retained port is released resumes suspended fills without resetting the stream position.
+     * Render only reads prepublished ring samples and writes the supplied planar ADR-063 planes. The service requires
      * lock-free pointer, bool and 64-bit atomics on the target; unsupported targets fail compilation.
      */
     class AudioStreamRenderPort final {

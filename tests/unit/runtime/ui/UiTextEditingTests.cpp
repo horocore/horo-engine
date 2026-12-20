@@ -76,6 +76,24 @@ namespace Horo::Runtime::Ui {
         }
     }
 
+    TEST_CASE("Deleting a separator joins regional indicators and preserves grapheme history", "[runtime_ui][text_edit]") {
+        constexpr std::string_view separated = "\xf0\x9f\x87\xb9-\xf0\x9f\x87\xb7";
+        auto buffer = Buffer(separated);
+        Select(buffer, 2, 1);
+        REQUIRE(buffer.Apply({UiTextEditKind::DeleteForward}).HasValue());
+        const auto joined = buffer.Snapshot().Value();
+        CHECK(joined.text.View() == "\xf0\x9f\x87\xb9\xf0\x9f\x87\xb7");
+        CHECK(joined.graphemeCount == 1);
+        CHECK(joined.selection == UiTextSelection{1, 1});
+        REQUIRE(buffer.Apply({UiTextEditKind::Undo}).HasValue());
+        CHECK(buffer.Snapshot().Value().text.View() == separated);
+        CHECK(buffer.Snapshot().Value().selection == UiTextSelection{2, 1});
+        REQUIRE(buffer.Apply({UiTextEditKind::Redo}).HasValue());
+        CHECK(buffer.Snapshot().Value().selection == joined.selection);
+        REQUIRE(buffer.Apply({UiTextEditKind::Backspace}).HasValue());
+        CHECK(buffer.Snapshot().Value().text.View().empty());
+    }
+
     TEST_CASE("Selection navigation and clipboard preserve complete ranges and owned copies", "[runtime_ui][text_edit]") {
         auto buffer = Buffer("abc");
         Select(buffer, 2, 1);

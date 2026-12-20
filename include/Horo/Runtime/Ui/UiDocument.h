@@ -355,10 +355,13 @@ namespace Horo::Runtime::Ui {
         UiRuntimeInstance(const UiRuntimeInstance &) = delete;
         /** @brief Runtime instances cannot share mutable ownership. */
         UiRuntimeInstance &operator=(const UiRuntimeInstance &) = delete;
-        /** @brief Transfers unique runtime ownership. */
-        UiRuntimeInstance(UiRuntimeInstance &&) noexcept = default;
-        /** @brief Replaces this instance by transferring unique runtime ownership. */
-        UiRuntimeInstance &operator=(UiRuntimeInstance &&) noexcept = default;
+        /** @brief Transfers runtime ownership. @param other Source left stopped without an instance identity. */
+        UiRuntimeInstance(UiRuntimeInstance &&other) noexcept;
+        /** @brief Replaces this instance by transferring runtime ownership.
+         * @param other Distinct source left stopped without an instance identity. Self-assignment is harmless.
+         * @return This instance with the transferred state and leases.
+         */
+        UiRuntimeInstance &operator=(UiRuntimeInstance &&other) noexcept;
         /** @brief Returns the transient instance identity. @return Owner-issued runtime identity. */
         [[nodiscard]] RuntimeUiInstanceId InstanceId() const noexcept;
         /** @brief Returns the stable source document identity. @return Authored document identity. */

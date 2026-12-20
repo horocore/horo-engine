@@ -150,6 +150,30 @@ namespace Horo::Audio::Backend {
             REQUIRE(std::filesystem::exists(marker));
         }
 
+        /** @brief Remove only the active sink, then reconnect to a new node of the same name on the same server. */
+        void VerifySinkReplacement(NativeAudioBackend &backend, const std::filesystem::path &control, const AudioDeviceEpoch &removed,
+                                   RenderTrace &previous) {
+            std::ofstream(control / "sink-ready").put('\n');
+            REQUIRE(WaitFor(backend, [&removed](const Event &event) {
+                const auto *lost = std::get_if<DeviceLost>(&event.fact);
+                return lost && lost->epoch == removed;
+            }));
+            CHECK_FALSE(backend.ReadPlaybackLatency(removed).has_value());
+            CloseOutput(backend, removed);
+            const auto stoppedCalls = previous.calls.load(std::memory_order_relaxed);
+            std::ofstream(control / "sink-detached").put('\n');
+            WaitForGraphChange(control / "sink-replaced");
+
+            RenderTrace trace;
+            const auto replacement = OpenAvailable(backend, 44100, 4);
+            REQUIRE(replacement.device != removed.device);
+            CHECK(backend.Begin(Start{removed, {&previous, Render}}, Deadline(Clock::now() + 1s)).HasError());
+            StartRendering(backend, replacement, trace);
+            CHECK_FALSE(backend.ReadPlaybackLatency(removed).has_value());
+            CloseOutput(backend, replacement);
+            CHECK(previous.calls.load(std::memory_order_relaxed) == stoppedCalls);
+        }
+
         /** @brief Checks that a same-name source receives a fresh identity and typed lifecycle records. */
         void VerifyCaptureReplacement(AudioBackend &backend, const AudioDiscoveredCaptureDevice &previous, const std::uint64_t revision) {
             const auto next = backend.DiscoverCapture();
@@ -348,7 +372,7 @@ namespace Horo::Audio::Backend {
         CHECK_FALSE(backend->ReadPlaybackLatency(before).has_value());
         CHECK(oldTrace.calls.load(std::memory_order_relaxed) == stoppedCalls);
         CHECK(switchedTrace.calls.load(std::memory_order_relaxed) == switchedCalls);
-        CloseOutput(*backend, after);
+        VerifySinkReplacement(*backend, control, after, newTrace);
         CHECK_FALSE(backend->ReadPlaybackLatency(after).has_value());
         CHECK(oldTrace.calls.load(std::memory_order_relaxed) == stoppedCalls);
         CHECK(switchedTrace.calls.load(std::memory_order_relaxed) == switchedCalls);

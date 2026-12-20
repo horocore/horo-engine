@@ -17,6 +17,7 @@
 #include "Horo/Runtime/Ui/UiErrors.h"
 #include "Horo/Scene/CookedSceneDefinition.h"
 #include "Horo/Scene/SceneSource.h"
+#include "NativePublicationFiles.h"
 #include "PrefabSceneCookHostFixture.h"
 #include "ReleaseTestFixtures.h"
 
@@ -24,6 +25,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <fstream>
 
 namespace {
     using namespace Horo;
@@ -221,6 +223,21 @@ TEST_CASE("Host prefab preparation and generation publication share one operatio
         CHECK(entry.sessionId == session);
     }
     CHECK(records->records.back().result == BuildOutputResult::Succeeded);
+}
+
+TEST_CASE("Host prefab cook pins publication ownership before the initial progress notification", "[native][prefab-cook][host]") {
+    HostFixture fixture;
+    OperationStore operations{1, 2};
+    fixture.request.assets.operationStore = &operations;
+    fixture.request.assets.progress = {&fixture.request, [](void *context, OperationId, std::string_view phase, float) noexcept {
+        if (phase == "prefab.preflight")
+            static_cast<PrefabSceneCookRequest *>(context)->assets.newPublicationOperationId = {};
+    }};
+    REQUIRE(fixture.Cook().HasValue());
+    CHECK_FALSE(fixture.request.assets.newPublicationOperationId);
+    const auto next = fixture.Cook();
+    REQUIRE(next.HasError());
+    CHECK(next.ErrorValue().code.Value() == PrefabSceneCookErrors::Invalid.code.Value());
 }
 
 TEST_CASE("Host prefab cook handles an operation-store cancellation before source capture", "[native][prefab-cook][host]") {
@@ -441,6 +458,15 @@ TEST_CASE("Host cook publishes registered authored UI documents and tracks their
     REQUIRE(cached.HasValue());
     CHECK(cached.Value().cacheHits == 3);
     CHECK(cached.Value().generation.manifestDigest == first.Value().generation.manifestDigest);
+    {
+        std::ofstream external(fixture.project.dir.path / source.String(), std::ios::binary | std::ios::app);
+        REQUIRE(external.put('\0').write("{}", 2).good());
+    }
+    const auto malformed = fixture.Cook();
+    REQUIRE(malformed.HasError());
+    CHECK(malformed.ErrorValue().code.Value() == Editor::UiCanvasDocumentErrors::Malformed.code.Value());
+    fixture.AssertRetained(first.Value().generation);
+    save(revision, {mesh.id, mesh.type, true});
     fixture.WriteText(mesh.sourcePath.String(), "changed mesh bytes");
     const auto changedDependency = fixture.Cook();
     REQUIRE(changedDependency.HasValue());
@@ -725,6 +751,40 @@ TEST_CASE("Release cook handoff pins the actual generation and rejects changed f
     fixture.AssertRetained(active.Value());
 }
 
+TEST_CASE("Release cook pins the admitted asset validator across publication callbacks", "[native][prefab-cook][host][release]") {
+    HostFixture fixture;
+    const auto release = PrepareHostRelease(fixture);
+    ReleaseTestFixtures::FixedReleaseFacts facts{release.facts};
+    auto host = fixture.MakeHost();
+    const auto cook = [&] {
+        return host.CookForRelease(*release.preflight.plan, facts, fixture.request, {});
+    };
+    REQUIRE(cook().HasValue());
+    const auto previous = ResolveCurrentCookGeneration(fixture.files, fixture.cooked.path);
+    REQUIRE(previous.HasValue());
+    bool validated{};
+    bool changed{};
+    fixture.request.assets.validateHostInputs = [&] {
+        validated = true;
+        return Result<void>::Failure(MakeError(PrefabSceneCookErrors::Stale));
+    };
+    const auto next = fixture.request.assets.newPublicationOperationId;
+    fixture.request.assets.newPublicationOperationId = [&] {
+        changed = true;
+        fixture.request.assets.validateHostInputs = {};
+        return next();
+    };
+    const auto rejected = cook();
+    REQUIRE(changed);
+    REQUIRE(validated);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == PrefabSceneCookErrors::Stale.code.Value());
+    fixture.AssertRetained(previous.Value());
+    // The following admission sees the caller's updated policy.
+    fixture.request.assets.newPublicationOperationId = next;
+    REQUIRE(cook().HasValue());
+}
+
 TEST_CASE("Release content cooking rejects invalid AI policy without replacing a valid generation",
           "[native][prefab-cook][host][release][ai]") {
     enum class InvalidPolicy {
@@ -927,10 +987,34 @@ namespace {
         resources.requiredBaseManifest->bytes[0] ^= 1;
         reject();
         resources.requiredBaseManifest = cooked.bytesDigest;
+        base.kind = AssetChunkKind::Optional;
+        reject();
+        base.kind = AssetChunkKind::Base;
         const auto compatible = plan();
         const auto prepared = prepare(compatible);
         REQUIRE(prepared.HasValue());
         REQUIRE(ResolveAssetChunkMountOrder(compatible, selection, cooked.bytesDigest).HasValue());
+
+        // A scene cannot require another base, but two independently mountable bases may share resources.
+        templates.kind = AssetChunkKind::Base;
+        templates.requiredBaseManifest.reset();
+        reject();
+        base.dependencies = {resources.id};
+        const auto alternatives = plan();
+        for (const auto &id : {base.id, templates.id})
+            REQUIRE(ResolveAssetChunkMountOrder(alternatives, std::array{id, resources.id}, cooked.bytesDigest).HasValue());
+        CHECK(prepare(alternatives).HasValue());
+
+        // The scene must not inherit the mesh selected earlier for the independent template base.
+        base.dependencies.clear();
+        const auto isolated = plan();
+        REQUIRE(ResolveAssetChunkMountOrder(isolated, std::array{templates.id, resources.id}, cooked.bytesDigest).HasValue());
+        REQUIRE(ResolveAssetChunkMountOrder(isolated, std::array{base.id}, cooked.bytesDigest).HasValue());
+        const auto missing = prepare(isolated);
+        REQUIRE(missing.HasError());
+        CHECK(missing.ErrorValue().code.Value() == Prefab::PrefabErrors::DependencyUnavailable.code.Value());
+        fixture.AssertRetained(frozen);
+        CHECK(prepare(alternatives).HasValue());
     }
 
     void CheckReleaseChunkDependencies(HostFixture &fixture, const Release::ReleaseCookedPayload &cooked, const AssetCookGeneration &frozen,
@@ -981,6 +1065,103 @@ namespace {
         CHECK(prepare(sharedBase.Value()).HasValue());
     }
 }  // namespace
+
+namespace {
+    template <class Callback> struct ReleaseReadFiles final : Horo::TestSupport::NativePublicationFiles {
+        explicit ReleaseReadFiles(Callback callback) : onFirstRead(std::move(callback)) {}
+
+        Callback onFirstRead;
+        mutable std::size_t reads{};
+
+        Result<std::vector<std::uint8_t>> ReadFileBounded(const std::filesystem::path &path, std::size_t maximum,
+                                                          const CancellationToken &stop) const override {
+            auto bytes = native.ReadFileBounded(path, maximum, stop);
+            if (++reads == 1)
+                onFirstRead();
+            return bytes;
+        }
+    };
+}  // namespace
+
+TEST_CASE("Prefab staging pins release inputs before the first filesystem callback", "[native][prefab-cook][host][release]") {
+    HostFixture fixture;
+    const auto dependency = TestMeshRecord().id;
+    fixture.WritePrefab(4, {dependency});
+    fixture.request.runtimePrefabRoots = {fixture.prefabId};
+    const auto cooked = fixture.Cook();
+    REQUIRE(cooked.HasValue());
+    const auto &generation = cooked.Value().generation;
+    Release::ReleaseCookedPayload receipt{generation.generationRoot, generation.manifestDigest};
+    auto target = generation.target;
+    AssetChunkDefinition chunk{.id = AssetChunkId::Parse("base").Value(),
+                               .kind = AssetChunkKind::Base,
+                               .assets = {fixture.sceneId, fixture.prefabId, dependency}};
+    auto plan = AssetChunkPlan::Create(std::span{&chunk, 1}).Value();
+    AssetArchiveLimits limits;
+    CancellationSource stop;
+    auto token = stop.Token();
+    const auto stage = [&](const DurableFileSystem &files) {
+        return PreparePrefabReleaseContent(files, receipt, target, plan, fixture.request.runtimePrefabRoots, limits, token);
+    };
+    const auto original = stage(fixture.files);
+    REQUIRE(original.HasValue());
+
+    SECTION("receipt and chunk selection cannot replace verified release evidence") {
+        ReleaseReadFiles files{[&] {
+            receipt.bytesDigest.bytes.front() ^= 1U;
+            chunk.id = AssetChunkId::Parse("replacement").Value();
+            plan = AssetChunkPlan::Create(std::span{&chunk, 1}).Value();
+        }};
+        const auto result = stage(files);
+        REQUIRE(files.reads > 0);
+        REQUIRE(result.HasValue());
+        CHECK(result.Value().extension == original.Value().extension);
+        CHECK(result.Value().archive == original.Value().archive);
+    }
+    SECTION("the original runtime roots outlive edits made during the first read") {
+        ReleaseReadFiles files{[&] {
+            fixture.request.runtimePrefabRoots.front() = dependency;
+        }};
+        const auto result = stage(files);
+        REQUIRE(files.reads > 0);
+        REQUIRE(result.HasValue());
+        CHECK(result.Value().extension == original.Value().extension);
+        CHECK(result.Value().archive == original.Value().archive);
+
+        const auto changed = stage(fixture.files);
+        REQUIRE(changed.HasError());
+        CHECK(changed.ErrorValue().code.Value() == PrefabSceneCookErrors::Invalid.code.Value());
+        fixture.AssertRetained(generation);
+    }
+    SECTION("target remains bound to the generation") {
+        ReleaseReadFiles files{[&] {
+            target = AssetCookTargetId::Parse("other-host").Value();
+        }};
+        const auto result = stage(files);
+        REQUIRE(files.reads > 0);
+        REQUIRE(result.HasValue());
+        CHECK(result.Value().extension == original.Value().extension);
+        CHECK(result.Value().archive == original.Value().archive);
+    }
+    SECTION("increasing the archive budget during a read cannot admit an oversized package") {
+        limits.maximumArchiveBytes = original.Value().archive.size() - 1;
+        ReleaseReadFiles files{[&] {
+            ++limits.maximumArchiveBytes;
+        }};
+        CHECK(stage(files).HasError());
+        CHECK(files.reads > 0);
+    }
+    SECTION("replacing the caller token cannot hide cancellation or trigger artifact reads") {
+        ReleaseReadFiles files{[&] {
+            stop.RequestCancellation();
+            token = {};
+        }};
+        const auto result = stage(files);
+        CHECK(files.reads == 1);
+        REQUIRE(result.HasError());
+        CHECK(result.ErrorValue().code.Value() == PrefabSceneCookErrors::Cancelled.code.Value());
+    }
+}
 
 TEST_CASE("Player release verifies prefab archive digests and promotes only the staged bytes", "[native][prefab-cook][host][release]") {
     using namespace Release;

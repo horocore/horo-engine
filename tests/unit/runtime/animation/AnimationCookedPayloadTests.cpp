@@ -160,6 +160,36 @@ namespace Horo::Animation {
         CHECK(fixture.skeleton->Data() == before);
     }
 
+    TEST_CASE("Clip and graph dependency admission respects cancellation and shutdown before sizing roles",
+              "[animation][cooked][payload][admission]") {
+        Test::Instance::Prepared fixture;
+        Payloads inputs(*fixture.skeleton, fixture.compileClips);
+        AnimationCookedContext context;
+        context.limits.dependencies = 0;
+        context.accepting = false;
+        CancellationSource stop;
+        const auto *reason = &AnimationAssetErrors::Unavailable;
+        SECTION("closed") {}
+        SECTION("cancelled while closing") {
+            stop.RequestCancellation();
+            context.cancellation = stop.Token();
+            reason = &AnimationAssetErrors::Cancelled;
+        }
+        SECTION("open but out of budget") {
+            context.accepting = true;
+            reason = &AnimationAssetErrors::Capacity;
+        }
+        const auto &clip = fixture.compileClips.front();
+        const auto rejectedClip = EncodeClipAnimationPayload(clip, inputs.skeleton.bytes, context);
+        const auto rejectedGraph = EncodeGraphAnimationPayload(*fixture.program, inputs.inputs, context);
+        REQUIRE(rejectedClip.HasError());
+        REQUIRE(rejectedGraph.HasError());
+        CHECK(rejectedClip.ErrorValue().code.Value() == reason->code.Value());
+        CHECK(rejectedGraph.ErrorValue().code.Value() == reason->code.Value());
+        CHECK(Take(EncodeClipAnimationPayload(clip, inputs.skeleton.bytes)).bytes == inputs.clips.front().bytes);
+        CHECK(EncodeGraphAnimationPayload(*fixture.program, inputs.inputs).HasValue());
+    }
+
     TEST_CASE("Animation binary graph dependency declarations reject missing duplicate foreign and malformed actual payloads",
               "[animation][cooked][payload]") {
         Test::Instance::Prepared fixture;

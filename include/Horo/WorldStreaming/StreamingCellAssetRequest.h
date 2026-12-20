@@ -95,6 +95,7 @@ namespace Horo::WorldStreaming {
          * @return Owned canonical bytes, preserved child error, CellAssetRequestCancelled for suppressed ready bytes, or typed state error.
          * @details For draining or inspecting submission-time facts only. Use TakeCurrentResult for owner publication.
          * Cancellation accepted before consumption suppresses success even when every child read already succeeded.
+         * Failure to allocate the output batch leaves the ready request intact for retry or cancellation.
          */
         [[nodiscard]] Result<StreamingCellAssetBatch> TakeResult();
         /**
@@ -104,6 +105,7 @@ namespace Horo::WorldStreaming {
          * @param registry Current immutable registry snapshot, borrowed only during this call.
          * @return Owned bytes for an exact match, CellAssetRequestStale for a superseded success, or the original terminal error.
          * @post Invalid identities, an empty registry handle and pending work do not consume the request. Stale success is drained once.
+         * Failure to allocate the output batch leaves all child results intact. Recheck authority on retry.
          * @details Keep the authority stable through publication. Revalidate at commit if publication is deferred.
          */
         [[nodiscard]] Result<StreamingCellAssetBatch> TakeCurrentResult(StreamingCellAssetRequestId request,

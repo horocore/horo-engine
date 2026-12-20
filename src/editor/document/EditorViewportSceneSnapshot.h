@@ -77,7 +77,7 @@ namespace Horo::Editor {
         std::vector<EditorViewportInstance> instances;
         std::vector<SceneObjectId> instanceObjects;
         std::vector<EditorViewportSurfacePaint> authoredTints; /**< Untouched when selection temporarily overrides a tint. */
-        std::optional<Math::Vec3> background; /**< Normalized clear RGB from the scene's root preview camera. */
+        std::optional<Math::Vec3> background;                  /**< Normalized clear RGB from the scene's root preview camera. */
         std::vector<Render::RenderMotionObjectId>
             instanceMotionObjects;                  /**< Tracked draw prefix. Transient editor previews append no IDs. */
         std::vector<std::uint8_t> instancePickable; /**< Parallel 0/1 editor-picking policy for render instances. */

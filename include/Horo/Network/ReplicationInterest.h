@@ -62,6 +62,9 @@ namespace Horo::Network {
                        std::uint32_t visits) noexcept
             : authority_(authority), cancel_(cancel), storage_(storage), remaining_(visits) {}
 
+        /** @brief Check cancellation before debiting work or accepting a candidate. @return True while the writer remains live. */
+        [[nodiscard]] bool Active() noexcept;
+
         ReplicationAuthorityEpoch authority_;
         std::stop_token cancel_;
         std::stop_token revoked_;
@@ -107,7 +110,7 @@ namespace Horo::Network {
         /**
          * @brief Register once by stable non-zero ID. Registration is sealed on first query.
          * @param id Provider identity for canonical ordering and diagnostics.
-         * @param cut Exact projection identity.
+         * @param cut Exact projection identity. All providers must match the first accepted cut.
          * @param projection Borrowed immutable snapshot, alive through all calls.
          * @param revoked Lifetime cancellation, independent of the current query.
          * @return Complete on admission, otherwise a typed rejection.
@@ -135,6 +138,8 @@ namespace Horo::Network {
             std::stop_token revoked;
         };
 
+        /** @brief Check cancellation and all registered lifetimes, including providers already visited. */
+        [[nodiscard]] InterestStatus Interruption(const std::stop_token &cancel) const noexcept;
         std::array<Entry, Capacity> entries_{};
         std::array<InterestCost, Capacity> costs_{};
         std::size_t size_{};

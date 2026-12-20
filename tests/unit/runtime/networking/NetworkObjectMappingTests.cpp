@@ -91,6 +91,26 @@ namespace Horo::Network {
         RequireError(mapping.Register(malformed), NetworkErrors::NetworkObjectMappingInvalid);
     }
 
+    TEST_CASE("Only one live Scene generation can occupy a mapped entity slot", "[unit][network][replication][mapping]") {
+        auto mapping = NetworkObjectMapping::Create(Epoch(), Runtime::SceneRuntimeId{9}, 3).Value();
+        const auto live = Entry(Object(1), Entity(0, 4));
+        REQUIRE(mapping.Register(live).HasValue());
+        REQUIRE(mapping.Register(Entry(Object(2), Entity(1, 4))).HasValue());
+        for (auto generation : {3U, 5U}) {
+            const auto conflict = Entry(Object(3), Entity(0, generation));
+            RequireError(mapping.Register(conflict), NetworkErrors::NetworkObjectMappingConflict);
+            RequireError(mapping.Find(conflict.entity), NetworkErrors::NetworkObjectMappingUnknown);
+            RequireError(mapping.Resolve(conflict.object), NetworkErrors::NetworkObjectMappingUnknown);
+        }
+        CHECK(mapping.Size() == 2);
+        CHECK(mapping.Find(live.entity).Value() == live.object);
+        REQUIRE(mapping.Retire(live.object).HasValue());
+        const auto next = Entry(Object(3), Entity(0, 5));
+        REQUIRE(mapping.Register(next).HasValue());
+        CHECK(mapping.Find(next.entity).Value() == next.object);
+        RequireError(mapping.Find(live.entity), NetworkErrors::NetworkObjectMappingUnknown);
+    }
+
     TEST_CASE("Bidirectional indexes stay canonical when slot and entity registration orders differ",
               "[unit][network][replication][mapping]") {
         auto mapping = NetworkObjectMapping::Create(Epoch(), Runtime::SceneRuntimeId{9}, 3).Value();

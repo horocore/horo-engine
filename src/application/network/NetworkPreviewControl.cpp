@@ -12,7 +12,7 @@ namespace Horo::Application::Internal {
         using namespace Network;
         constexpr std::array Presets{NetworkConditionPresets::Clear, NetworkConditionPresets::Congested, NetworkConditionPresets::Blackout};
         static_assert(Presets.size() == static_cast<std::size_t>(NetworkPreviewAction::LagSpike));
-        static_assert(Presets.size() + 1 == static_cast<std::size_t>(NetworkPreviewAction::Count));
+        static_assert(Presets.size() + 2 == static_cast<std::size_t>(NetworkPreviewAction::Count));
 
         static_assert(static_cast<std::size_t>(PlayConditionAction::Restore) == Presets.size());
 
@@ -57,6 +57,18 @@ namespace Horo::Application::Internal {
                 }
             }
             return Result<void>::Success();
+        }
+
+        /** @brief Translate an authorized debugger action into the exact revision-bound transport command. */
+        NetworkPreviewConditionCommand PreviewChange(const NetworkPreviewConditionGrant &grant, std::uint64_t revision, std::uint64_t tick,
+                                                     NetworkPreviewAction action) {
+            NetworkPreviewConditionCommand change{grant.scope, grant.connection, revision, tick};
+            const auto preset = static_cast<std::size_t>(action);
+            if (preset < Presets.size())
+                change.preset = Presets[preset];
+            change.lagSpike = action == NetworkPreviewAction::LagSpike;
+            change.pauseTraffic = action == NetworkPreviewAction::PauseTraffic;
+            return change;
         }
 
         /** @brief Commands are meaningful only for a currently identified deterministic publication. */
@@ -162,7 +174,8 @@ namespace Horo::Application::Internal {
         request_.reset();
         status_.pending = false;
         command.tick = tick;
-        if (!scenario_.AcceptsPreviewGrant(grant_))
+        // A separate owner edit can supersede this binding without changing the connection generation.
+        if (!scenario_.AcceptsPreviewGrant(grant_) || scenario_.Descriptor().revision != scenarioRevision_)
             status_.enabled = false;
         if (!status_.enabled || grant.connection != grant_.connection || grant.scope != grant_.scope ||
             !Matches(service_.Query(), status_.source, command.revision)) {
@@ -170,11 +183,7 @@ namespace Horo::Application::Internal {
             Record(command);
             return ResultType::Failure(MakeError(Network::NetworkChaosErrors::StaleScope));
         }
-        Network::NetworkPreviewConditionCommand change{grant.scope, grant.connection, scenarioRevision_, tick};
-        if (command.action == NetworkPreviewAction::LagSpike)
-            change.lagSpike = true;
-        else
-            change.preset = Presets[static_cast<std::size_t>(command.action)];
+        const auto change = PreviewChange(grant, scenarioRevision_, tick, command.action);
         auto result = scenario_.AdvancePreview(grant, change, output);
         if (result.HasValue())
             scenarioRevision_ = scenario_.Descriptor().revision;

@@ -284,6 +284,40 @@ namespace Horo::Runtime::Ui {
             ErrorIs(store.Apply(fixture.tree, std::array{fixture.Batch(good, 2, 2)}, layout), UiErrors::RevisionStale);
         }
 
+        TEST_CASE("Full layout invalidation coalesces a validated batch before checking queue capacity",
+                  "[runtime_ui][layout][binding][capacity]") {
+            Fixture fixture;
+            auto layout = fixture.Layout(1);
+            const auto revision = fixture.tree.Revision();
+            const UiLayoutInvalidation first{Take(fixture.tree.Find(Stable<UiElementId>(2))), revision, UiLayoutDirtyKind::Arrange};
+            const UiLayoutInvalidation second{Take(fixture.tree.Find(Stable<UiElementId>(5))), revision, UiLayoutDirtyKind::Measure};
+            const UiLayoutInvalidation all{{}, revision, UiLayoutDirtyKind::All};
+            std::array batch{first, second, all};
+            SECTION("full invalidation last") {}
+            SECTION("full invalidation first") {
+                batch = {all, first, second};
+            }
+            SECTION("full invalidation after already queued work") {
+                REQUIRE(layout.Invalidate(first).HasValue());
+            }
+            SECTION("a malformed batch cannot replace pending work") {
+                REQUIRE(layout.Invalidate(first).HasValue());
+                ErrorIs(layout.InvalidateBatch(fixture.tree, std::array{all, UiLayoutInvalidation{}}), UiErrors::LayoutInvalid);
+                ErrorIs(layout.Invalidate(second), UiErrors::CapacityExceeded);
+            }
+            SECTION("full invalidation cannot conceal a stale queued revision") {
+                REQUIRE(layout.Invalidate({first.element, Rev<UiRuntimeTreeRevision>(2), first.kind}).HasValue());
+                ErrorIs(layout.InvalidateBatch(fixture.tree, batch), UiErrors::RevisionStale);
+                return;
+            }
+            const auto before = BindingAllocations().load();
+            const auto accepted = layout.InvalidateBatch(fixture.tree, batch);
+            const auto after = BindingAllocations().load();
+            REQUIRE(accepted.HasValue());
+            CHECK(before == after);
+            REQUIRE(layout.InvalidateBatch(fixture.tree, std::array{first, second}).HasValue());
+        }
+
         TEST_CASE("Layout queue backpressure rolls back binding values and prior invalidations", "[runtime_ui][binding][capacity]") {
             Fixture fixture;
             auto store = fixture.Store();

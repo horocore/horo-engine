@@ -105,6 +105,32 @@ namespace Horo::XR {
         CHECK_FALSE(fixture.router.ReadAction(fixture.context, fixture.action.id).pressed);
     }
 
+    TEST_CASE("Abandoned XR cutoffs never reach fixed ticks or consume the next committed press", "[unit][xr][input]") {
+        ProjectionFixture fixture;
+        const auto port = fixture.Port();
+        auto created = XRInputProjection::Create(port, fixture.session, fixture.bindings, 4);
+        REQUIRE(created.HasValue());
+        const auto projection = std::move(created).Value();
+        Input::GameplayInputFrameBuilder commands{{}, {}, fixture.action.id, {}};
+        {
+            fixture.collector.BeginFrame(1);
+            auto opened = port.Begin(fixture.collector.Commit());
+            REQUIRE(opened.HasValue());
+            auto frame = std::move(opened).Value();
+            REQUIRE(projection.Append(*fixture.Snapshot(), fixture.session, fixture.revision, fixture.origin, 4, frame).HasValue());
+        }
+
+        fixture.collector.BeginFrame(2);
+        fixture.router.BeginFrame(fixture.collector.Commit());
+        commands.Capture(fixture.router, fixture.context);
+        CHECK(commands.Consume(41) == Input::GameplayInputFrame{.tick = 41});
+        CHECK_FALSE(fixture.router.ReadAction(fixture.context, fixture.action.id).down);
+        fixture.CommitProjection(3, port, projection);
+        commands.Capture(fixture.router, fixture.context);
+        CHECK(commands.Consume(42).jumpPressed);
+        CHECK(commands.Consume(43) == Input::GameplayInputFrame{.tick = 43});
+    }
+
     TEST_CASE("XR projection rejects ambiguous or incomplete bindings before registering the source", "[unit][xr][input]") {
         ProjectionFixture fixture;
         const Input::ActionDescriptor first{Input::ActionId{"accept"}, Input::ActionValueType::Digital, fixture.action.context};

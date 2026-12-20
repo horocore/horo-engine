@@ -89,7 +89,7 @@ namespace Horo::Application::Internal {
     struct EditorProjectScenePolicy final {
         Physics::PhysicsRuntimeMode physicsMode{Physics::PhysicsRuntimeMode::Null};
         std::optional<SceneCookSelection> cooked;
-        Editor::IEditorPlayXrHost *xrHost{};       /**< Explicit borrowed actual Play XR host; preview/prefab policies leave it absent. */
+        Editor::IEditorPlayXrHost *xrHost{}; /**< Explicit borrowed actual Play XR host; preview/prefab policies leave it absent. */
         const Editor::EditorSimulatorSelection *simulatorSelection{}; /**< Read on the owner lane at Play admission only. */
         Prefab::PrefabMetricHandles prefabMetrics; /**< Process-prebound numeric handles copied through each Scene lifetime. */
         bool prefabGranted{}; /**< Independent explicit host permission; committed file presence never grants access. */

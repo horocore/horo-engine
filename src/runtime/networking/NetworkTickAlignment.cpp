@@ -22,6 +22,18 @@ namespace Horo::Network {
         [[nodiscard]] constexpr std::uint64_t Distance(const std::uint64_t left, const std::uint64_t right) noexcept {
             return left >= right ? left - right : right - left;
         }
+
+        /** @brief Preserve sample provenance even when the clock only has a continuity estimate. */
+        NetworkPredictionRecord TimingRecord(const NetworkTickAlignmentSnapshot &snapshot) noexcept {
+            return {snapshot.localTick,
+                    snapshot.serverTick,
+                    snapshot.sampleAgeTicks,
+                    snapshot.hasMapping && snapshot.retainedSamples != 0,
+                    snapshot.quality == NetworkTimingQuality::Stale,
+                    snapshot.connection,
+                    snapshot.session.Value(),
+                    snapshot.clockEpoch};
+        }
     }  // namespace
 
     NetworkTickAlignment::NetworkTickAlignment(const ConnectionHandle connection, const NetworkOperationGeneration session,
@@ -121,10 +133,7 @@ namespace Horo::Network {
         serverTick_ = next;
         const auto snapshot = Snapshot();
         if (debugger_)
-            (void)debugger_->Observe(diagnosticSource_,
-                                     NetworkPredictionRecord{snapshot.localTick, snapshot.serverTick, snapshot.sampleAgeTicks,
-                                                             snapshot.hasMapping && snapshot.retainedSamples != 0,
-                                                             snapshot.quality == NetworkTimingQuality::Stale});
+            (void)debugger_->Observe(diagnosticSource_, TimingRecord(snapshot));
         return Result<NetworkTickAlignmentSnapshot>::Success(snapshot);
     }
 

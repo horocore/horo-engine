@@ -1,7 +1,6 @@
 #include "Horo/Audio/SpatialEnvironmentDebug.h"
 
 #include <algorithm>
-#include <cmath>
 
 namespace Horo::Audio {
     namespace {
@@ -30,11 +29,9 @@ namespace Horo::Audio {
                 if (!layer.zone.IsValid() || !layer.shape.IsValid() || layer.shape.owner != update.scene.owner ||
                     layer.subject > AudioZoneSubject::Listener || !(layer.coverage >= 0 && layer.coverage <= 1))
                     return false;
-            for (const auto &[address, value] : std::span(zones.targets).first(zones.targetCount))
-                if (!IsValidAudioParameterAddress(address) || address.owner != update.scene.owner ||
-                    address.bindingGeneration != update.graphGeneration ||
-                    (address.kind != AudioParameterTargetKind::Send && address.kind != AudioParameterTargetKind::DSP) ||
-                    !std::isfinite(value))
+            for (const auto &target : std::span(zones.targets).first(zones.targetCount))
+                if (!target.IsValid() || target.address.owner != update.scene.owner ||
+                    target.address.bindingGeneration != update.graphGeneration)
                     return false;
             return true;
         }

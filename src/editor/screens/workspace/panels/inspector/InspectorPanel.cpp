@@ -1,7 +1,6 @@
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 
 #include "EditorPlayState.h"
-#include "editor/screens/workspace/SidebarPanel.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiLiveReload.h"
@@ -20,6 +19,7 @@
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/SidebarPanel.h"
 #include "editor/screens/workspace/docking/DefaultWorkspacePanelFactories.h"
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanelInternal.h"

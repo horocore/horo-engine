@@ -1,11 +1,13 @@
 #include "Horo/Application/NetworkTransportPackage.h"
 
 #include "Horo/Network/NetworkErrors.h"
+#include "Horo/Packages/PackageLifecycleErrors.h"
 
 #include <algorithm>
 #include <array>
 #include <limits>
 #include <new>
+#include <thread>
 #include <utility>
 
 namespace Horo::Application {
@@ -53,15 +55,25 @@ namespace Horo::Application {
                    binding.protocol.supportedVersions.IsValid() && binding.protocol.schemaFingerprint != 0;
         }
 
-        /** @brief Repeated activation is idempotent only for this same admitted runtime configuration. */
-        struct RuntimeSelection final {
-            Net::NetworkProjectSettingsFingerprint project;
-            Net::NetworkProductBuildId build;
-            Net::NetworkProductCapabilityRevision productRevision;
-            Net::NetworkProjectRole role;
-            Net::ProtocolVersion protocol;
-            bool operator==(const RuntimeSelection &) const noexcept = default;
-        };
+        /** @brief Contain platform exceptions and publish only canonical transport diagnostics. */
+        Result<CancellationToken> Authorize(const NetworkTransportPlatformPolicy &policy, const NetworkTransportRequest &request) {
+            using Permit = Result<CancellationToken>;
+            if (!policy.authorize)
+                return Permit::Failure(MakeError(TransportBackendUnavailable));
+            try {
+                const auto permit = policy.authorize(request);
+                if (permit.decision == NetworkTransportPermission::Restricted)
+                    return Permit::Failure(MakeError(TransportBackendUnsupported));
+                if (permit.decision != NetworkTransportPermission::Allowed || permit.revoked == CancellationToken{})
+                    return Permit::Failure(MakeError(TransportBackendUnavailable));
+                if (permit.revoked.IsCancellationRequested())
+                    return Permit::Failure(MakeError(TransportBackendCancelled));
+                return Permit::Success(permit.revoked);
+            } catch (...) {
+                // A private SDK can throw arbitrary types. Never expose its messages or retry another backend.
+                return Permit::Failure(MakeError(TransportBackendUnavailable));
+            }
+        }
 
         /** @brief Keep the verified generation alive through the last factory call and transport teardown. */
         struct Registration final {
@@ -70,11 +82,92 @@ namespace Horo::Application {
             Pkg::VerifiedPackageModule module;
             Net::TransportBackendComposition composition;
             Net::NetworkTargetHostFacts facts;
-            std::optional<RuntimeSelection> started;
+            std::optional<NetworkTransportRequest> started;
+            CancellationToken revoked;
+            bool starting{};
             bool retired{};
 
+            /** @brief Build and seal the inert provider inventory before publishing an activation receipt. */
+            Result<void> Prepare(const std::shared_ptr<const NetworkTransportPackageBinding> &binding, std::uint64_t revision) {
+                const auto &approved = binding->backend;
+                auto registered =
+                    composition.Register({approved.id, approved.hostSupported, approved.configured, approved.capabilities, [binding] {
+                    return binding->backend.factory();
+                }});
+                if (registered.HasError())
+                    return Result<void>::Failure(registered.ErrorValue());
+                if (auto sealed = composition.Seal(); sealed.HasError())
+                    return Result<void>::Failure(sealed.ErrorValue());
+                const std::array mapping{Net::TransportTargetBinding{binding->provider, approved.id}};
+                const auto captured =
+                    Net::CaptureNetworkTargetHostFacts(composition, Net::NetworkHostCapabilityRevision::Create(revision).Value(),
+                                                       binding->target, binding->roles, binding->protocol, mapping);
+                if (captured.HasError())
+                    return Result<void>::Failure(captured.ErrorValue());
+                facts = captured.Value();
+                return Result<void>::Success();
+            }
+
+            /** @brief Pin the capability during the factory callback and withdraw late results after revocation. */
+            Result<void> Start(const NetworkTransportPackageBinding &binding, const NetworkTransportRequest &requested) {
+                if (starting || (started && *started != requested))
+                    return Result<void>::Failure(MakeError(TransportBackendConflict));
+
+                const auto use =
+                    module.Capabilities().front().AcquireUse(module.Manifest().id, module.Module().id, module.Identity().generation);
+                if (use.HasError())
+                    return Result<void>::Failure(use.ErrorValue());
+                if (started)
+                    return Result<void>::Success();
+                starting = true;
+
+                struct StartScope final {
+                    bool &flag;
+
+                    ~StartScope() {
+                        flag = false;
+                    }
+                } scope{starting};
+
+                auto result = ActivateApproved(binding, requested, use.Value());
+                // A retryable failure leaves no instance to protect. Keep the permit through all in-flight revocation checks.
+                if (result.HasError() && Live())
+                    revoked = {};
+                return result;
+            }
+
+            /** @brief Check the platform session before selection and fence late results from either callback. */
+            Result<void> ActivateApproved(const NetworkTransportPackageBinding &binding, const NetworkTransportRequest &requested,
+                                          const Extensions::ExtensionCapabilityUseLease &use) {
+                if (binding.platformPolicy) {
+                    auto permit = Authorize(*binding.platformPolicy, requested);
+                    if (permit.HasError())
+                        return Result<void>::Failure(permit.ErrorValue());
+                    revoked = std::move(permit).Value();
+                }
+                if (!Live() || !use.IsUsable())
+                    return Result<void>::Failure(MakeError(TransportBackendCancelled));
+                if (auto selected = composition.Select(binding.backend.id); selected.HasError())
+                    return selected;
+                auto result = composition.Activate();
+                if (!Live() || !use.IsUsable()) {
+                    Withdraw();
+                    return Result<void>::Failure(MakeError(TransportBackendCancelled));
+                }
+                if (result.HasValue())
+                    started = requested;
+                return result;
+            }
+
             bool Live() const noexcept {
-                return !retired && module.Activation().IsUsable();
+                return !retired && module.Activation().IsUsable() && !revoked.IsCancellationRequested();
+            }
+
+            /** @brief Observe platform sign-out on the owner lane before reporting or reusing this registration. */
+            bool Refresh() noexcept {
+                if (revoked.IsCancellationRequested())
+                    Withdraw();
+                return Live();
             }
 
             void Withdraw() noexcept {
@@ -123,6 +216,12 @@ namespace Horo::Application {
 
     /** @brief Single owner-lane revision namespace. A draining registration prevents a second owner. */
     struct NetworkTransportPackageHost::Impl final {
+        /** @brief Check affinity before borrowing any registration or inspecting its retirement state. */
+        [[nodiscard]] bool OnOwnerLane() const noexcept {
+            return owner == std::this_thread::get_id();
+        }
+
+        const std::thread::id owner{std::this_thread::get_id()};
         std::shared_ptr<const NetworkTransportPackageBinding> binding;
         std::weak_ptr<Registration> registration;
         std::uint64_t revision{};
@@ -149,6 +248,8 @@ namespace Horo::Application {
     Activation NetworkTransportPackageHost::Activate(const Pkg::VerifiedPackageModule &module,
                                                      std::span<const std::shared_ptr<Pkg::IPackageModuleActivation>> dependencies,
                                                      const CancellationToken &cancellation) {
+        if (!impl_->OnOwnerLane())
+            return Activation::Failure(MakeError(Pkg::PackageLifecycleErrors::InvalidLifecycle));
         if (cancellation.IsCancellationRequested() || !module.Activation().IsUsable())
             return Activation::Failure(MakeError(TransportBackendCancelled));
         if (!impl_->registration.expired())
@@ -161,22 +262,8 @@ namespace Horo::Application {
                 !Matches(*binding, module))
                 return Activation::Failure(MakeError(TransportBackendInvalid));
             auto current = std::make_shared<Registration>(module);
-            const auto &approved = binding->backend;
-            auto registered =
-                current->composition.Register({approved.id, approved.hostSupported, approved.configured, approved.capabilities, [binding] {
-                return binding->backend.factory();
-            }});
-            if (registered.HasError())
-                return Activation::Failure(registered.ErrorValue());
-            if (auto sealed = current->composition.Seal(); sealed.HasError())
-                return Activation::Failure(sealed.ErrorValue());
-            const std::array mapping{Net::TransportTargetBinding{binding->provider, approved.id}};
-            const auto facts = Net::CaptureNetworkTargetHostFacts(current->composition,
-                                                                  Net::NetworkHostCapabilityRevision::Create(impl_->revision + 1).Value(),
-                                                                  binding->target, binding->roles, binding->protocol, mapping);
-            if (facts.HasError())
-                return Activation::Failure(facts.ErrorValue());
-            current->facts = facts.Value();
+            if (const auto ready = current->Prepare(binding, impl_->revision + 1); ready.HasError())
+                return Activation::Failure(ready.ErrorValue());
             auto receipt = std::make_unique<Receipt>(current);
             if (cancellation.IsCancellationRequested() || !current->Live())
                 return Activation::Failure(MakeError(TransportBackendCancelled));
@@ -190,16 +277,20 @@ namespace Horo::Application {
 
     /** @copydoc NetworkTransportPackageHost::Facts */
     FactsResult NetworkTransportPackageHost::Facts() const {
+        if (!impl_->OnOwnerLane())
+            return FactsResult::Failure(MakeError(Pkg::PackageLifecycleErrors::InvalidLifecycle));
         const auto current = impl_->registration.lock();
-        if (!current || !current->Live())
+        if (!current || !current->Refresh())
             return FactsResult::Failure(MakeError(TransportBackendUnavailable));
         return FactsResult::Success(current->facts);
     }
 
     /** @copydoc NetworkTransportPackageHost::Status */
     Net::TransportBackendStatus NetworkTransportPackageHost::Status() const noexcept {
+        if (!impl_->OnOwnerLane())
+            return {};
         const auto current = impl_->registration.lock();
-        if (!current || !current->Live())
+        if (!current || !current->Refresh())
             return {};
         return current->composition.Status(impl_->binding->backend.id).Value();
     }
@@ -209,9 +300,11 @@ namespace Horo::Application {
                                                     const Net::NetworkProductCapabilityManifest &product,
                                                     const Net::NetworkTargetPackageInventory &inventory,
                                                     Net::NetworkTargetRequirements requirements, Net::NetworkTargetSelection selection) {
+        if (!impl_->OnOwnerLane())
+            return Result<void>::Failure(MakeError(Pkg::PackageLifecycleErrors::InvalidLifecycle));
         const auto current = impl_->registration.lock();
         const auto binding = impl_->binding;
-        if (!current || !current->Live() || selection.provider != binding->provider ||
+        if (!current || !current->Refresh() || selection.provider != binding->provider ||
             selection.expectedHostRevision != current->facts.revision)
             return Result<void>::Failure(MakeError(TransportBackendUnavailable));
         if (!Net::AssessNetworkTarget(project, product, inventory, current->facts, requirements, selection).Admitted())
@@ -220,22 +313,8 @@ namespace Horo::Application {
         const auto found = std::ranges::find(packaged, selection.provider, &Net::NetworkPackagedTransport::id);
         if (found == packaged.end() || found->capabilities != binding->backend.capabilities)
             return Result<void>::Failure(MakeError(NetworkTargetManifestInvalid));
-        const RuntimeSelection requested{project.Fingerprint(), product.build, product.revision, selection.role, selection.protocolVersion};
-        if (current->started && *current->started != requested)
-            return Result<void>::Failure(MakeError(TransportBackendConflict));
-        const auto &module = current->module;
-        const auto use = module.Capabilities().front().AcquireUse(module.Manifest().id, module.Module().id, module.Identity().generation);
-        if (use.HasError())
-            return Result<void>::Failure(use.ErrorValue());
-        if (auto selected = current->composition.Select(binding->backend.id); selected.HasError())
-            return selected;
-        auto started = current->composition.Activate();
-        if (!current->Live() || !use.Value().IsUsable()) {
-            current->Withdraw();
-            return Result<void>::Failure(MakeError(TransportBackendCancelled));
-        }
-        if (started.HasValue())
-            current->started = requested;
-        return started;
+        const NetworkTransportRequest requested{project.Fingerprint(), product.build,  product.revision,         current->facts.revision,
+                                                selection.provider,    selection.role, selection.protocolVersion};
+        return current->Start(*binding, requested);
     }
 }  // namespace Horo::Application

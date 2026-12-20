@@ -102,6 +102,23 @@ namespace {
         REQUIRE(p.Check(DeviceRejected).negotiation.status == AudioDeviceNegotiationStatus::StaleDevice);
     }
 
+    TEST_CASE("Project quality errors precede device loss and stale clock evidence", "[audio][project][quality]") {
+        Project p;
+        p.candidate.clockDiscontinuityRevision = 0;
+        p.backend.availability = AudioBackendAvailability::Unavailable;
+        p.settings.nativeRate = static_cast<AudioDeviceRatePolicy>(255);
+        p.overrides.hrtf = static_cast<HrtfQuality>(255);
+        p.Check(InvalidHrtfQuality);
+        p.overrides.hrtf.reset();
+        p.Check(InvalidRatePolicy);
+        p.settings.nativeRate = AudioDeviceRatePolicy::Exact;
+        p.Check(BackendUnavailable);
+        p.backend.availability = AudioBackendAvailability::Available;
+        CHECK(p.Check(StaleEpoch).negotiation.status == AudioDeviceNegotiationStatus::Accepted);
+        p.candidate.clockDiscontinuityRevision = 1;
+        p.Check(Accepted);
+    }
+
     TEST_CASE("Project preflight distinguishes unsupported backend, focus, mixer and device requirements", "[audio][project]") {
         Project p;
         SECTION("headless cannot advertise exclusive output") {

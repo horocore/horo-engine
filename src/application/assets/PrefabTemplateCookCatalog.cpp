@@ -230,9 +230,8 @@ namespace Horo::Application::PrefabCookDetail {
 
     /** @brief Binds semantic graph and raw producer identities to the same actual sealed capture before admitting a template phase. */
     static bool SameTemplateCapture(const TemplateCookState &state) {
-        return state.inputs.Registry().Revision() == state.registry.Revision() &&
-               state.resolver.RegistryRevision() == state.registry.Revision() &&
-               state.graph.RegistryRevision() == state.registry.Revision() &&
+        return state.inputs.Registry().SharesPublication(state.registry) &&
+               state.resolver.DependencyGraph().SharesPublication(state.registry) && state.graph.SharesPublication(state.registry) &&
                (!state.animation || state.animation->UsesCapture(state.inputs));
     }
 

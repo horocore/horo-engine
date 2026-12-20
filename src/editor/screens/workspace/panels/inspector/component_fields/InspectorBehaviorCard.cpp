@@ -106,6 +106,16 @@ namespace Horo::Editor::InspectorPanelDetail {
             Ui::Hint(summary.c_str(), context.theme.fonts);
         }
 
+        /** @brief Retired IDs reserve wire identities and have no current value, condition or authoring action. */
+        void DrawReplicationFields(const ReplicationInspectorSchema &schema, const EditorGuiContext &context) {
+            for (const auto &field : schema.fields)
+                DrawReplicationField(field, context);
+            for (const auto id : schema.tombstonedFields) {
+                const auto line = std::format("{} {}", ReplicationText.Text(context.localization, "retired_field"), id.Value());
+                Ui::Hint(line.c_str(), context.theme.fonts);
+            }
+        }
+
         /** @brief Gameplay versions select the attachment. Wire compatibility is independent and comes only from the publication. */
         std::optional<ProjectPath> DrawBehaviorReplication(const ReplicationInspectorProjection &projection,
                                                            const Gameplay::BehaviorComponent &attached,
@@ -132,8 +142,7 @@ namespace Horo::Editor::InspectorPanelDetail {
                                                  ReplicationText.Text(context.localization, "compatible"), range.minimum.major,
                                                  range.minimum.minor, range.maximum.major, range.maximum.minor);
                 Ui::Hint(details.c_str(), fonts);
-                for (const auto &field : schema.fields)
-                    DrawReplicationField(field, context);
+                DrawReplicationFields(schema, context);
                 if (schema.scripted && schema.scriptSource)
                     source = &*schema.scriptSource;
             }
@@ -147,6 +156,11 @@ namespace Horo::Editor::InspectorPanelDetail {
             if (open)
                 return *source;
             return std::nullopt;
+        }
+
+        /** @brief Healthy publications with no project-level warnings need no diagnostics card. */
+        bool HasDiagnostics(const ReplicationInspectorProjection &projection) noexcept {
+            return projection.stale || projection.failed || projection.duplicate || projection.overflow || !projection.diagnostics.empty();
         }
 
         /** @brief Unresolved declarations belong to the project inventory and cannot identify the selected attachment. */
@@ -180,8 +194,7 @@ namespace Horo::Editor::InspectorPanelDetail {
 
     /** @copydoc DrawReplicationDiagnostics */
     void DrawReplicationDiagnostics(const ReplicationInspectorProjection *projection, const EditorGuiContext &context) {
-        if (!projection || (!projection->stale && !projection->failed && !projection->duplicate && !projection->overflow &&
-                            projection->diagnostics.empty()))
+        if (!projection || !HasDiagnostics(*projection))
             return;
         const auto &fonts = context.theme.fonts;
         Ui::Card card({.id = "##ProjectReplication"});
@@ -190,9 +203,10 @@ namespace Horo::Editor::InspectorPanelDetail {
             return;
         if (projection->stale) {
             Ui::ErrorText(ReplicationText.Text(context.localization, "stale").c_str(), fonts);
-            return;
-        }
-        if (projection->duplicate || projection->failed)
+            if (!projection->rejectedLuaCandidate)
+                return;
+            Ui::Hint(ReplicationText.Text(context.localization, "rejected_lua").c_str(), fonts);
+        } else if (projection->duplicate || projection->failed)
             Ui::ErrorText(ReplicationText.Text(context.localization, projection->duplicate ? "duplicate" : "failed").c_str(), fonts);
         if (projection->overflow)
             Ui::ErrorText(ReplicationText.Text(context.localization, "overflow").c_str(), fonts);

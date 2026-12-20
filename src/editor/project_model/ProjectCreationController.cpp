@@ -148,8 +148,8 @@ namespace Horo::Editor {
     /** @copydoc ProjectCreationController::SetProjectParentDirectory */
     void ProjectCreationController::SetProjectParentDirectory(const std::filesystem::path &parentDirectory) {
         const auto parent = parentDirectory.u8string();
-        if (Text::IsBlank(std::string{parent.begin(), parent.end()}) || Text::IsBlank(draft_.projectName) || HasPathSeparator(draft_.projectName) ||
-            IsInvalidFolderName(draft_.projectName)) {
+        if (Text::IsBlank(std::string{parent.begin(), parent.end()}) || Text::IsBlank(draft_.projectName) ||
+            HasPathSeparator(draft_.projectName) || IsInvalidFolderName(draft_.projectName)) {
             draft_.projectPath.clear();
             return;
         }

@@ -4,6 +4,7 @@
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatchCheckpoint.h"
 #include "../../support/AllocationProbe.h"
 #include "../../support/CloudModelCredentialProbe.h"
+#include "../../support/McpAuditLog.h"
 #include "../../support/NativePublicationFiles.h"
 #include "../../support/OwnedTestDirectory.h"
 #include "../../support/SourceDocumentTestProject.h"
@@ -135,7 +136,8 @@ namespace {
 
         ImGuiWindow *Composer() const {
             for (auto *window : ImGui::GetCurrentContext()->Windows)
-                if (window->Active && window->ParentWindow && std::string_view{window->Name}.find("##ChatComposer") != std::string_view::npos &&
+                if (window->Active && window->ParentWindow &&
+                    std::string_view{window->Name}.find("##ChatComposer") != std::string_view::npos &&
                     window->ParentWindow->ParentWindow == nullptr)
                     return window;
             return nullptr;
@@ -146,7 +148,8 @@ namespace {
             auto *composer = Composer();
             REQUIRE(composer);
             ImGui::FocusWindow(composer);
-            ImGui::ActivateItemByID(composer->GetID(gui.localization.Get("editor", cloud ? "workspace.local_agent.chat_cloud" : "workspace.local_agent.chat_local").c_str()));
+            ImGui::ActivateItemByID(composer->GetID(
+                gui.localization.Get("editor", cloud ? "workspace.local_agent.chat_cloud" : "workspace.local_agent.chat_local").c_str()));
             Draw(420);
             Draw(420);
         }
@@ -1161,36 +1164,21 @@ namespace {
     }
 
 #if HORO_ENABLE_TELEMETRY
-    /** @brief Captures production MCP events for the duration of one chat scenario. */
-    struct SceneChatAuditLog {
-        Horo::Tests::OwnedTestDirectory directory{"scene-chat-audit"};
-        std::shared_ptr<Log::StructuredLogStore> records{std::make_shared<Log::StructuredLogStore>(32)};
-
-        SceneChatAuditLog() {
-            REQUIRE(Log::Logger::Init({.logDirectory = directory.Path(), .writeSessionMarkers = false, .echoToStderr = false}));
-            Log::Logger::SetStructuredLogStore(records);
-        }
-
-        ~SceneChatAuditLog() {
-            Log::Logger::Shutdown();
-            Log::Logger::SetStructuredLogStore(nullptr);
-        }
-
-        bool ContainsCompletion(const WorkspaceMcpAuditReference &reference) const {
-            const auto snapshot = records->SnapshotIfChanged(0);
-            if (!snapshot)
-                return false;
-            return std::ranges::any_of(snapshot->records, [&](const auto &entry) {
-                const auto matches = [&](const std::string_view name, const std::uint64_t value) {
-                    const auto found = std::ranges::find(entry->fields, name, &Telemetry::Field::key);
-                    return found != entry->fields.end() && found->value == Telemetry::FieldValue{value};
-                };
-                return entry->category == "mcp.audit" && entry->message == "operation.finished" &&
-                       matches("principal_id", reference.session.principal) && matches("session_id", reference.session.session) &&
-                       matches("session_generation", reference.session.generation) && matches("operation_id", reference.operation);
-            });
-        }
-    };
+    /** @brief Match completion to the exact operation selected by the chat audit link. */
+    bool ContainsCompletion(const Log::StructuredLogStore &records, const WorkspaceMcpAuditReference &reference) {
+        const auto snapshot = records.SnapshotIfChanged(0);
+        if (!snapshot)
+            return false;
+        return std::ranges::any_of(snapshot->records, [&](const auto &entry) {
+            const auto matches = [&](const std::string_view name, const std::uint64_t value) {
+                const auto found = std::ranges::find(entry->fields, name, &Telemetry::Field::key);
+                return found != entry->fields.end() && found->value == Telemetry::FieldValue{value};
+            };
+            return entry->category == "mcp.audit" && entry->message == "operation.finished" &&
+                   matches("principal_id", reference.session.principal) && matches("session_id", reference.session.session) &&
+                   matches("session_generation", reference.session.generation) && matches("operation_id", reference.operation);
+        });
+    }
 #endif
 
     TEST_CASE("Idle local chat keeps frame allocations bounded", "[editor][agent][gui][performance]") {
@@ -3022,7 +3010,8 @@ namespace {
         REQUIRE(endpoint);
         std::optional<WorkspaceMcpAuditReference> receipt;
 #if HORO_ENABLE_TELEMETRY
-        SceneChatAuditLog audit{};
+        Horo::Tests::McpAuditLog audit;
+        audit.Hold();
 #endif
         LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
             context.sceneObjectCount = [] {
@@ -3051,8 +3040,8 @@ namespace {
         CHECK(receipt->session.principal > 0);
         CHECK(receipt->operation > 0);
 #if HORO_ENABLE_TELEMETRY
-        REQUIRE(Log::Logger::Flush());
-        CHECK(audit.ContainsCompletion(*receipt));
+        audit.Drain();
+        CHECK(ContainsCompletion(*audit.presentation, *receipt));
 #endif
 
         const auto original = *receipt;
@@ -3292,6 +3281,7 @@ namespace {
         }));
         CHECK(fixture.DrawnText().find("Input tokens reported for the final inference 7") != std::string::npos);
 
+        fixture.OpenModel();
         SECTION("a model list refresh retains the completed reply and its usage") {
             REQUIRE(fixture.DrawnText().find("hello world") != std::string::npos);
             CHECK(fixture.DrawnText().find("Editor session AI operations 1/2") != std::string::npos);
@@ -3308,6 +3298,7 @@ namespace {
         }
         SECTION("a subsequent failed inference clears the old usage") {
             fixture.Enter("##Model", "limited");
+            fixture.Enter("##Prompt", "Ask the throttled model");
             fixture.Activate("###ask");
             REQUIRE(Await([&] {
                 return fixture.DrawnText().find("The local provider limited requests.") != std::string::npos;
@@ -3399,7 +3390,7 @@ namespace {
                                  .workspaceInputContext = &fixture.workspace,
                                  .projectIdentity = project};
             fixture.panels.AttachAll(context);
-            fixture.Draw(420);
+            fixture.OpenModel();
         };
         const auto shows = [&](std::string_view message) {
             return fixture.DrawnText().find(message) != std::string::npos;
@@ -3413,6 +3404,7 @@ namespace {
         REQUIRE(Await([&] {
             return shows("The local provider limited requests.");
         }));
+        fixture.OpenModel();
         CHECK(shows("Project AI operations 1/1"));
         CHECK(shows("Editor session AI operations 1/2"));
 
@@ -3451,6 +3443,7 @@ namespace {
         REQUIRE(Await([&] {
             return shows("The local provider limited requests.");
         }));
+        fixture.OpenModel();
         REQUIRE(shows("Editor session AI operations 1/2"));
 
         const auto sameEndpoint = std::string{endpoint} + "/";
@@ -5392,9 +5385,13 @@ namespace {
         fixture.SelectOpenFile(source);
         fixture.Activate("###context_files_preview");
         fixture.Activate("###context_approve");
+        // A streamed draft can already name both destinations while the initial plan is still pending.
+        const auto unselected = fixture.gui.localization.Get("editor", "workspace.local_agent.source_patch_invalid");
         REQUIRE(Await([&] {
-            return fixture.DrawnText().find("src/renamed.cpp") != std::string::npos;
+            const auto response = fixture.DrawnText();
+            return response.find("src/renamed.cpp") != std::string::npos && response.find(unselected) != std::string::npos;
         }));
+        CHECK(fixture.DrawnText().find("Awaiting review") == std::string::npos);
 
         bool external = false;
         SECTION("the saved source is unchanged") {}
@@ -5412,12 +5409,14 @@ namespace {
         CHECK(selected.find("Remove destination", firstRemoval + 1) == std::string::npos);
         fixture.Enter("##PatchDestination", "src/renamed.cpp");
         fixture.Activate("###source_patch_destination_review");
-        REQUIRE(Await([&] {
-            const auto response = fixture.DrawnText(350);
-            const auto first = response.find("Awaiting review");
-            return first != std::string::npos && response.find("Awaiting review", first + 1) != std::string::npos;
-        }));
-        const auto review = fixture.DrawnText(350);
+        std::string review;
+        const auto ready = Await([&] {
+            review = fixture.DrawnText(350);
+            const auto first = review.find("Awaiting review");
+            return first != std::string::npos && review.find("Awaiting review", first + 1) != std::string::npos;
+        });
+        CAPTURE(external, review);
+        REQUIRE(ready);
         CHECK(review.find("New file") != std::string::npos);
         CHECK(review.find("Rename file") != std::string::npos);
         CHECK(review.find("src/new.cpp") != std::string::npos);

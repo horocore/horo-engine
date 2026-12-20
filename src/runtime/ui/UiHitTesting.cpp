@@ -35,6 +35,18 @@ namespace Horo::Runtime::Ui {
             return x >= left && x < right && y >= top && y < bottom;
         }
 
+        /** @brief Keeps sub-panel offsets intact when a long ray cancels most of its origin displacement. */
+        struct CanvasOffset final {
+            double x;
+            double y;
+            double z;
+
+            /** @brief Projects the displacement without narrowing it to a world-space float vector. */
+            [[nodiscard]] double Dot(const Math::Vec3 &axis) const noexcept {
+                return x * axis.x + y * axis.y + z * axis.z;
+            }
+        };
+
         [[nodiscard]] UiLogicalPoint ToLogicalPoint(const double x, const double y) noexcept {
             return {static_cast<std::int32_t>(std::floor(x)), static_cast<std::int32_t>(std::floor(y))};
         }
@@ -376,18 +388,21 @@ namespace Horo::Runtime::Ui {
             return Failure<UiWorldPointerResolution>(UiErrors::HitTestInvalid);
 
         const Math::Vec3 normal = Math::Cross(projection.horizontalExtent, projection.verticalExtent);
-        const float denominator = Math::Dot(normal, ray.direction);
+        const double denominator = Detail::UiWorldCanvasBasis::Dot(normal, ray.direction);
         if (std::abs(denominator) <= Math::DefaultEpsilon * Math::Length(normal))
             return Outcome::Success({});
-        const auto relativeOrigin = ray.origin - projection.origin;
-        const float distance = -Math::Dot(normal, relativeOrigin) / denominator;
+        const CanvasOffset relativeOrigin{static_cast<double>(ray.origin.x) - projection.origin.x,
+                                          static_cast<double>(ray.origin.y) - projection.origin.y,
+                                          static_cast<double>(ray.origin.z) - projection.origin.z};
+        const double distance = -relativeOrigin.Dot(normal) / denominator;
         if (!std::isfinite(distance) || distance < ray.minimumDistance || distance > ray.maximumDistance)
             return Outcome::Success({});
 
-        const auto offset = relativeOrigin + ray.direction * distance;
+        const CanvasOffset offset{relativeOrigin.x + ray.direction.x * distance, relativeOrigin.y + ray.direction.y * distance,
+                                  relativeOrigin.z + ray.direction.z * distance};
         const Detail::UiWorldCanvasBasis basis{projection};
-        const double px = Detail::UiWorldCanvasBasis::Dot(offset, projection.horizontalExtent);
-        const double py = Detail::UiWorldCanvasBasis::Dot(offset, projection.verticalExtent);
+        const double px = offset.Dot(projection.horizontalExtent);
+        const double py = offset.Dot(projection.verticalExtent);
         const double horizontal = (px * basis.yy - py * basis.xy) / basis.determinant;
         const double vertical = (py * basis.xx - px * basis.xy) / basis.determinant;
         const double logicalX = horizontal * storage_->descriptor.logicalExtent.width;
@@ -396,7 +411,8 @@ namespace Horo::Runtime::Ui {
         if (constexpr auto maximum = std::numeric_limits<std::int32_t>::max();
             !(logicalX >= minimum && logicalX <= maximum && logicalY >= minimum && logicalY <= maximum))
             return Outcome::Success({});
-        return Outcome::Success({HitLogical(*storage_, logicalX, logicalY, distance, observation), ToLogicalPoint(logicalX, logicalY)});
+        return Outcome::Success(
+            {HitLogical(*storage_, logicalX, logicalY, static_cast<float>(distance), observation), ToLogicalPoint(logicalX, logicalY)});
     }
 
     /** @copydoc UiHitTestStore::Create */

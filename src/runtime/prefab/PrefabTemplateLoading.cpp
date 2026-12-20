@@ -99,8 +99,35 @@ namespace Horo::Prefab::Detail {
         request.result.reset();
     }
 
+    /** @copydoc PrefabTemplateProviderState::ReuseResident */
+    bool PrefabTemplateProviderState::ReuseResident(PrefabTemplateRequest &request) const {
+        for (const auto &entry : cache) {
+            const auto &allocation = entry.resident;
+            if (!allocation || allocation->value.Data().assetId != request.root.asset ||
+                allocation->registry.Revision() != request.registry.Revision() ||
+                allocation->root.Digest() != request.root.artifactDigest || allocation->target != request.root.target)
+                continue;
+            request.result = allocation;
+            request.status = PrefabTemplateLoadState::Succeeded;
+            return true;
+        }
+        return false;
+    }
+
+    /** @copydoc PrefabTemplateProviderState::HasProducer */
+    bool PrefabTemplateProviderState::HasProducer(const PrefabTemplateRequest &request) const {
+        return std::ranges::any_of(requests, [&](const auto &peer) {
+            return (peer->pending || peer->decoded) && peer->scene == request.scene &&
+                   peer->registry.Revision() == request.registry.Revision() && peer->root.asset == request.root.asset &&
+                   peer->root.artifactDigest == request.root.artifactDigest && peer->root.target == request.root.target;
+        });
+    }
+
     /** @copydoc PrefabTemplateProviderState::Schedule */
     Result<void> PrefabTemplateProviderState::Schedule(PrefabTemplateRequest &request) {
+        // Independent waiters retry after a producer fails or retires. Only a verified allocation is shared.
+        if (!request.decoded && (ReuseResident(request) || HasProducer(request)))
+            return Result<void>::Success();
         const auto id = request.decoded ? request.decoded->Data().dependencies[request.dependencies.size()].asset.id : request.root.asset;
         auto loaded = loads.LoadAsync(request.registry, id, request.cancellation.Token());
         if (loaded.HasError())
@@ -183,7 +210,7 @@ namespace Horo::Prefab::Detail {
             if (progress.HasValue() && request.status == PrefabTemplateLoadState::Loading && !request.pending &&
                 inFlight < limits.maximumConcurrentLoads) {
                 progress = Schedule(request);
-                if (progress.HasValue())
+                if (request.pending)
                     ++inFlight;
             }
         } catch (const std::bad_alloc &) {

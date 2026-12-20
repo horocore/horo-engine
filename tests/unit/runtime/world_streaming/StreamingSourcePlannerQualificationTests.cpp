@@ -206,6 +206,83 @@ namespace Horo::WorldStreaming {
             REQUIRE(planner->PollTravel(replacement, request.revision, fresh, 1'000, 10).Value() == StreamingTravelReadiness::Ready);
         }
 
+        TEST_CASE("A newer travel publication cannot revive an old cell generation or partially replace accepted evidence",
+                  "[world_streaming][source_planner][travel][replacement]") {
+            const auto partition = Partition();
+            auto planner = Planner(partition);
+            auto request = Source(1, StreamingSourceIntent::Preload);
+            auto owner = planner->Register(request).Value();
+            const auto plan = Finish(*planner);
+            REQUIRE(plan.cells.size() == 2);
+            const auto binding = partition.Binding();
+            const auto fact = [&](std::size_t index, std::uint64_t generation, StreamingCellState state) {
+                return StreamingTravelResidencyFact{{binding.owner.partition, binding.owner.epoch, plan.cells[index].cell.cell,
+                                                     Id<StreamingGeneration>(generation)},
+                                                    state};
+            };
+            const std::array current{fact(0, 1, StreamingCellState::Resident), fact(1, 2, StreamingCellState::Failed)};
+            const std::array mixed{fact(0, 2, StreamingCellState::Resident), fact(1, 1, StreamingCellState::Resident)};
+            const std::array recovered{current.front(), fact(1, 3, StreamingCellState::Resident)};
+            const auto poll = [&](std::uint64_t revision, const auto &facts) {
+                return planner->PollTravel(owner, request.revision, {binding, revision, 1'000, facts}, 1'000, 10);
+            };
+            REQUIRE(poll(2, current).Value() == StreamingTravelReadiness::Failed);
+            REQUIRE(Finish(*planner).revision > plan.revision);
+            RequireError(poll(3, mixed), WorldStreamingErrors::PartitionRegistryStale);
+            REQUIRE(poll(2, current).Value() == StreamingTravelReadiness::Failed);
+            REQUIRE(poll(3, recovered).Value() == StreamingTravelReadiness::Ready);
+        }
+
+        TEST_CASE("A filtered preload cannot advance the accepted residency or service clock for another destination",
+                  "[world_streaming][source_planner][travel][filters]") {
+            const auto partition = Partition();
+            auto planner = Planner(partition);
+            const auto current = Source(1, StreamingSourceIntent::Preload, 0, 99);
+            auto filtered = Source(2, StreamingSourceIntent::Preload, 0, 99);
+            filtered.selection.platformMask = 2;
+            auto owner = planner->Register(current).Value();
+            auto other = planner->Register(filtered).Value();
+            const auto plan = Finish(*planner);
+            REQUIRE(plan.contributions.size() == 1);
+            const auto cell = plan.contributions.front().cell.cell;
+            const auto binding = partition.Binding();
+            const std::array resident{
+                StreamingTravelResidencyFact{{binding.owner.partition, binding.owner.epoch, cell, Id<StreamingGeneration>(1)},
+                                             StreamingCellState::Resident}};
+            const std::array failed{
+                StreamingTravelResidencyFact{{binding.owner.partition, binding.owner.epoch, cell, Id<StreamingGeneration>(2)},
+                                             StreamingCellState::Failed}};
+            const StreamingTravelResidencyEvidence accepted{binding, 1, 1'000, resident};
+            const StreamingTravelResidencyEvidence newer{binding, 2, 1'001, failed};
+            REQUIRE(planner->PollTravel(owner, current.revision, accepted, 1'000, 10).Value() == StreamingTravelReadiness::Ready);
+            RequireError(planner->PollTravel(other, filtered.revision, newer, 1'001, 10),
+                         WorldStreamingErrors::PartitionRegistryUnavailable);
+            REQUIRE(planner->PollTravel(owner, current.revision, accepted, 1'000, 10).Value() == StreamingTravelReadiness::Ready);
+            REQUIRE(planner->PollTravel(owner, current.revision, newer, 1'001, 10).Value() == StreamingTravelReadiness::Failed);
+        }
+
+        TEST_CASE("Omitting a travel cell does not clear its last accepted generation",
+                  "[world_streaming][source_planner][travel][replacement]") {
+            const auto partition = Partition();
+            auto planner = Planner(partition);
+            auto request = Source(1, StreamingSourceIntent::Preload, 0, 99);
+            auto owner = planner->Register(request).Value();
+            const auto cell = Finish(*planner).contributions.front().cell.cell;
+            const auto binding = partition.Binding();
+            const auto poll = [&](std::uint64_t revision, std::span<const StreamingTravelResidencyFact> facts) {
+                return planner->PollTravel(owner, request.revision, {binding, revision, 1'000, facts}, 1'000, 10);
+            };
+            std::array facts{StreamingTravelResidencyFact{{binding.owner.partition, binding.owner.epoch, cell, Id<StreamingGeneration>(2)},
+                                                          StreamingCellState::Failed}};
+            REQUIRE(poll(1, facts).Value() == StreamingTravelReadiness::Failed);
+            REQUIRE(poll(2, {}).Value() == StreamingTravelReadiness::Pending);
+            facts.front().state = StreamingCellState::Resident;
+            facts.front().fence.generation = Id<StreamingGeneration>(1);
+            RequireError(poll(3, facts), WorldStreamingErrors::PartitionRegistryStale);
+            facts.front().fence.generation = Id<StreamingGeneration>(3);
+            REQUIRE(poll(3, facts).Value() == StreamingTravelReadiness::Ready);
+        }
+
         TEST_CASE("Invalid replacement and exhausted source capacity preserve admitted state and publication",
                   "[world_streaming][source_planner][admission]") {
             auto config = Config();

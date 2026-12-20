@@ -511,6 +511,25 @@ namespace Horo::XR::OpenXRInternal {
         friend class OpenXRHandTracking;
         friend class OpenXRPlaneCapture;
 
+        /** @brief Keeps an owner-lane reservation active through nested calls and exception unwinding. */
+        class OwnerCallScope final {
+        public:
+            explicit OwnerCallScope(bool &active) noexcept : active_(active), previous_(active) {
+                active_ = true;
+            }
+
+            OwnerCallScope(const OwnerCallScope &) = delete;
+            OwnerCallScope &operator=(const OwnerCallScope &) = delete;
+
+            ~OwnerCallScope() {
+                active_ = previous_;
+            }
+
+        private:
+            bool &active_;
+            bool previous_;
+        };
+
         /** @brief Dispatch already resolved by a native child while preparing this exact native session. */
         struct PreparedFeatureDispatch final {
             std::uint64_t incarnation;

@@ -412,6 +412,40 @@ namespace Horo::Runtime::Ui {
             CHECK(f.screen.Progress().operation.sequence == 3);
         }
 
+        TEST_CASE("Screen composition rejects a completed closure after losing its asset authority",
+                  "[runtime_ui][screen_transition][stale]") {
+            Fixture f;
+            f.Boot();
+            auto old = f.screen.Acquire().Value();
+            const auto operation = f.screen.Begin(f.Request(2), 1).Value();
+            f.Pump();
+            bool stopped = false;
+            SECTION("registry replaced before the host consumes the load") {
+                f.Publish(2);
+            }
+            SECTION("registry replaced between asset preparation and composition") {
+                REQUIRE(f.screen.PrepareAssets(operation, 1).HasValue());
+                REQUIRE(f.screen.LoadedDocument());
+                f.Publish(2);
+            }
+            SECTION("loader stopped before the host consumes the load") {
+                f.loader.Shutdown();
+                stopped = true;
+            }
+            const auto result = f.screen.PrepareAssets(operation, 2);
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == UiErrors::AssetRegistryStale.code.Value());
+            CHECK(f.screen.Progress().state == UiScreenTransitionState::Failed);
+            CHECK_FALSE(f.screen.LoadedDocument());
+            CHECK(f.screen.IsCurrent(old));
+            REQUIRE(f.screen.CollectRetired().HasValue());
+            if (!stopped) {
+                f.Ready(3, 3);
+                CHECK(f.screen.Commit(f.screen.Progress().operation, UiStructuralCommitPoint::ApplyQueuedOwnerThreadCommands, 3) ==
+                      UiScreenTransitionCommitResult::Committed);
+            }
+        }
+
         TEST_CASE("A prepared screen cannot publish after its asset authority changes", "[runtime_ui][screen_transition][stale]") {
             Fixture f;
             bool initial = false;
@@ -481,6 +515,33 @@ namespace Horo::Runtime::Ui {
             }
         }
 
+        TEST_CASE("Cancelling a blocked replacement preserves independent route navigation and permits a fresh screen",
+                  "[runtime_ui][screen_transition][lifecycle]") {
+            Fixture f;
+            f.Boot();
+            auto original = f.screen.Acquire().Value();
+            f.Ready(2);
+            const auto operation = f.screen.Progress().operation;
+            auto &routes = *f.screen.Current()->Current()->Canvas(Stable<UiCanvasId>(2))->routes;
+            auto navigation = routes.Prepare(UiRouteOperationRequest::Push(Stable<UiRouteId>(10)));
+            REQUIRE(navigation.HasValue());
+            constexpr auto point = UiStructuralCommitPoint::ApplyQueuedOwnerThreadCommands;
+            REQUIRE(f.screen.Commit(operation, point, 2) == UiScreenTransitionCommitResult::RouteBusy);
+            REQUIRE(f.screen.Cancel(operation).HasValue());
+            REQUIRE(f.screen.CollectRetired().HasValue());
+            REQUIRE(f.screen.IsCurrent(original));
+            REQUIRE(std::move(navigation).Value().Commit().Value().IsCommitted());
+            const auto navigated = routes.Guard().Value();
+            f.Ready(3, 3);
+            CHECK(f.screen.Commit(operation, point, 3) == UiScreenTransitionCommitResult::SourceStale);
+            CHECK(routes.Guard().Value() == navigated);
+            REQUIRE(f.screen.Commit(f.screen.Progress().operation, point, 3) == UiScreenTransitionCommitResult::Committed);
+            CHECK_FALSE(f.screen.IsCurrent(original));
+            CHECK(f.screen.CollectRetired().Value() == 0);
+            original = {};
+            CHECK(f.screen.CollectRetired().Value() == 1);
+        }
+
         TEST_CASE("Screen retirement capacity backpressures publication without losing either generation",
                   "[runtime_ui][screen_transition][capacity]") {
             Fixture f{1};
@@ -528,6 +589,42 @@ namespace Horo::Runtime::Ui {
             old = {};
             REQUIRE(f.screen.CollectRetired().HasValue());
             CHECK(f.screen.CanReclaim());
+        }
+
+        TEST_CASE("Terminal screen transitions close document admission without revoking an earlier borrow",
+                  "[runtime_ui][screen_transition][lifetime]") {
+            Fixture f;
+            f.Boot();
+            auto old = f.screen.Acquire().Value();
+            const auto operation = f.screen.Begin(f.Request(2), 1).Value();
+            f.Pump();
+            REQUIRE(f.screen.PrepareAssets(operation, 1).HasValue());
+            const auto *borrowed = f.screen.LoadedDocument();
+            REQUIRE(borrowed);
+            SECTION("cancelled") {
+                REQUIRE(f.screen.Cancel(operation).HasValue());
+                CHECK(f.screen.IsCurrent(old));
+            }
+            SECTION("timed out") {
+                REQUIRE(f.screen.Poll(101).state == UiScreenTransitionState::TimedOut);
+                CHECK(f.screen.IsCurrent(old));
+            }
+            SECTION("stopped") {
+                f.screen.Shutdown();
+                CHECK_FALSE(f.screen.IsCurrent(old));
+            }
+            Tests::AllocationProbe::Measurement measured;
+            const CookedUiDocument *late;
+            {
+                Tests::AllocationProbe::ScopedMeasurement allocations;
+                late = f.screen.LoadedDocument();
+                measured = allocations.Snapshot();
+            }
+            CHECK(measured.requests == 0);
+            CHECK_FALSE(late);
+            CHECK(borrowed->Id() == Stable<UiDocumentId>(1));
+            REQUIRE(f.screen.CollectRetired().HasValue());
+            CHECK_FALSE(f.screen.LoadedDocument());
         }
 
         TEST_CASE("Screen shutdown during load or readiness cannot activate late work", "[runtime_ui][screen_transition][shutdown]") {
@@ -598,6 +695,35 @@ namespace Horo::Runtime::Ui {
             CHECK(f.screen.Progress().state == UiScreenTransitionState::Ready);
             CHECK(f.screen.Commit(f.screen.Progress().operation, UiStructuralCommitPoint::ApplyQueuedOwnerThreadCommands, 1) ==
                   UiScreenTransitionCommitResult::Committed);
+        }
+
+        TEST_CASE("Screen polling retains the owner clock between loads without advancing completed progress",
+                  "[runtime_ui][screen_transition][startup]") {
+            Fixture f;
+            SECTION("before startup") {
+                REQUIRE(f.screen.Progress().state == UiScreenTransitionState::Idle);
+            }
+            SECTION("after publishing a screen without a display minimum") {
+                f.Boot();
+            }
+            SECTION("after cancelling a load") {
+                const auto operation = f.screen.Begin(f.Request(1), 1);
+                REQUIRE(operation.HasValue());
+                REQUIRE(f.screen.Cancel(operation.Value()).HasValue());
+                REQUIRE(f.screen.CollectRetired().HasValue());
+            }
+            const auto prior = f.screen.Progress();
+            for (const auto tick : {10U, 8U}) {
+                const auto observed = f.screen.Poll(tick);
+                CHECK(observed.operation == prior.operation);
+                CHECK(observed.state == prior.state);
+                CHECK(observed.elapsedTicks == prior.elapsedTicks);
+                CHECK(observed.timeoutTicks == prior.timeoutTicks);
+            }
+            const auto earlier = f.screen.Begin(f.Request(2), 9);
+            REQUIRE(earlier.HasError());
+            CHECK(earlier.ErrorValue().code.Value() == UiScreenTransitionErrors::Invalid.code.Value());
+            REQUIRE(f.screen.Begin(f.Request(2), 10).HasValue());
         }
 
         TEST_CASE("Screen admission burns instance slots and checks monotonic overflow-safe deadlines",

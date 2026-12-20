@@ -66,6 +66,8 @@ namespace Horo::Audio {
                 auto &self = *resolved;
                 ++self.seekCalls;
                 self.lastSeek = target;
+                if (self.behavior == Behavior::Cancel)
+                    self.owner->Cancel();
                 if (self.behavior == Behavior::ThrowNonStd)
                     throw 42;
                 if (self.behavior == Behavior::Error)
@@ -255,6 +257,32 @@ namespace Horo::Audio {
         RequireCode(throwing.Seek(2), AudioStreamDecoderErrors::ProviderFailed);
         CHECK(throwing.CursorFrame() == 0);
         CHECK(throwing.State() == AudioStreamDecoderState::Failed);
+    }
+
+    TEST_CASE("Seeking from stream end preserves the committed cursor on rejection and in-flight cancellation",
+              "[unit][audio][stream_decoder]") {
+        FakeProvider fake;
+        auto created = AudioStreamDecoder::Create(Spec(), Provider(fake));
+        REQUIRE(created.HasValue());
+        auto decoder = std::move(created).Value();
+        fake.owner = &decoder;
+        REQUIRE(decoder.Seek(5).HasValue());
+        REQUIRE(decoder.State() == AudioStreamDecoderState::Ended);
+
+        RequireCode(decoder.Seek(6), AudioStreamDecoderErrors::Invalid);
+        CHECK(decoder.CursorFrame() == 5);
+        CHECK(decoder.State() == AudioStreamDecoderState::Ended);
+        CHECK(fake.seekCalls == 1);
+
+        fake.behavior = Behavior::Cancel;
+        RequireCode(decoder.Seek(2), AudioStreamDecoderErrors::Cancelled);
+        CHECK(fake.lastSeek == 2);
+        CHECK(decoder.CursorFrame() == 5);
+        CHECK(decoder.State() == AudioStreamDecoderState::Cancelled);
+        RequireCode(decoder.Seek(0), AudioStreamDecoderErrors::LifecycleUnavailable);
+        CHECK(fake.seekCalls == 2);
+        decoder.Close();
+        CHECK(fake.releases == 1);
     }
 
     TEST_CASE("Runtime stream decoder handles empty media and cancellation before provider entry", "[unit][audio][stream_decoder]") {

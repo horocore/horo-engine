@@ -94,6 +94,26 @@ namespace Horo::VirtualTexture {
         CHECK(fixture.Resolve().SettingsDigest() != original);
     }
 
+    TEST_CASE("Only reduced sRGB textures require the revised filtering key", "[vtx][encoding]") {
+        EncodingFixture fixture;
+        const std::array<std::byte, 12> rgba{};
+        auto &request = fixture.request;
+        request.pixels = rgba;
+        request.format = PixelFormat::Rgba8;
+        request.settings.semantic = Semantic::SrgbColor;
+        request.settings.compression = Compression::Raw;
+        // Base-only and single-texel textures retain their original settings keys.
+        CHECK(FormatSha256(fixture.Resolve().SettingsDigest()) ==
+              "sha256:20b6da6ffb9533546877bfc86561894ca2322550a68fc507fe11ef7e107a9607");
+        request.settings.mips = MipPolicy::FullChain;
+        CHECK(FormatSha256(fixture.Resolve().SettingsDigest()) ==
+              "sha256:04ae11e63a48fc51b33ab76cace8908bec8a8ad4f8a8bc9088ffb57686093989");
+        request.width = 1;
+        request.pixels = request.pixels.first(4);
+        CHECK(FormatSha256(fixture.Resolve().SettingsDigest()) ==
+              "sha256:f5c5ea4ea23e01ac0df6446704e2e656c7e7bdf35abc7c7d7ca23afb833bb9f7");
+    }
+
     TEST_CASE("Virtual texture encoding refuses implicit downgrade and obsolete targets", "[vtx][encoding]") {
         EncodingFixture fixture;
         fixture.profile.supportsLossless = false;
@@ -106,6 +126,42 @@ namespace Horo::VirtualTexture {
         const auto stale = PageEncoding::Resolve(fixture.request, 3, fixture.profile);
         REQUIRE(stale.HasError());
         CHECK(stale.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+    }
+
+    TEST_CASE("Target page formats constrain both raw and lossless storage without conversion", "[vtx][encoding][formats]") {
+        EncodingFixture fixture;
+        std::array<std::byte, 12> rgba{};
+        bool color{};
+        SECTION("raw mask") {
+            fixture.request.settings.compression = Compression::Raw;
+        }
+        SECTION("lossless mask") {}
+        SECTION("raw color") {
+            color = true;
+            fixture.request.settings.compression = Compression::Raw;
+        }
+        SECTION("lossless color") {
+            color = true;
+        }
+        if (color) {
+            fixture.request.format = PixelFormat::Rgba8;
+            fixture.request.settings.semantic = Semantic::SrgbColor;
+            fixture.request.pixels = rgba;
+        }
+        const auto unrestricted = fixture.Resolve();
+        fixture.profile.formats = color ? PageFormats::R8Only : PageFormats::Rgba8Only;
+        const auto denied = PageEncoding::Resolve(fixture.request, 3, fixture.profile);
+        REQUIRE(denied.HasError());
+        CHECK(denied.ErrorValue().code.Value() == ImportErrors::Unsupported.code.Value());
+        REQUIRE(denied.ErrorValue().diagnostics.size() == 1);
+        CHECK(denied.ErrorValue().diagnostics.front().path == "/profile/formats");
+        fixture.profile.formats = color ? PageFormats::Rgba8Only : PageFormats::R8Only;
+        const auto supported = fixture.Resolve();
+        CHECK(supported.Codec() == unrestricted.Codec());
+        CHECK(supported.SettingsDigest() != unrestricted.SettingsDigest());
+        CHECK(supported.SettingsDigest() == fixture.Resolve().SettingsDigest());
+        fixture.profile.formats = static_cast<PageFormats>(255);
+        CHECK(PageEncoding::Resolve(fixture.request, 3, fixture.profile).HasError());
     }
 
     TEST_CASE("Virtual texture encoding refuses invalid worker buffers and cancellation", "[vtx][encoding]") {

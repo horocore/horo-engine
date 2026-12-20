@@ -3,10 +3,44 @@
 #include "NetworkWorldBindingController.h"
 
 #include <algorithm>
+#include <functional>
 #include <utility>
 
 namespace Horo::Network {
     namespace {
+        /** @brief Prevent a nested factory or service callback from superseding an in-flight generation. */
+        struct TravelPreparation final {
+            explicit TravelPreparation(bool &flag) noexcept : active(flag) {
+                active = true;
+            }
+
+            ~TravelPreparation() {
+                active = false;
+            }
+
+            TravelPreparation(const TravelPreparation &) = delete;
+            TravelPreparation &operator=(const TravelPreparation &) = delete;
+            bool &active;
+        };
+
+        /** @brief Check fresh, distinct Scene generations after matching the complete mode topology. */
+        bool FreshScenes(const NetworkModePlan &plan, std::span<const NetworkModeWorld> requested) noexcept {
+            // The old listen pair remains alive during preparation. Neither runtime identity can change roles.
+            const auto active = std::span{plan.worlds}.first(plan.worldCount);
+            for (std::size_t index = 0; index < requested.size(); ++index) {
+                const auto scene = requested[index].scene;
+                if (!scene.IsValid() || scene.value <= plan.worlds[index].scene.value ||
+                    std::ranges::find(active, scene, &NetworkModeWorld::scene) != active.end())
+                    return false;
+            }
+            return requested.size() < 2 || requested.front().scene != requested.back().scene;
+        }
+
+        /** @brief Report synchronous shutdown during replacement setup. */
+        Error TravelStopped() {
+            return MakeError(NetworkErrors::NetworkModeShuttingDown, "The host stopped while preparing replacement worlds.");
+        }
+
         Result<void> Invalid(const char *message) {
             return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeInvalid, message));
         }
@@ -28,12 +62,16 @@ namespace Horo::Network {
         if (created.Value() == nullptr)
             return Unavailable("A travel factory returned no world service.");
         prepared[count++] = {.request = request, .service = std::move(created).Value()};
+        if (stopped_)
+            return Result<void>::Failure(TravelStopped());
         return Result<void>::Success();
     }
 
     void NetworkModeComposition::DiscardTravelEntries(std::array<Entry, 5> &prepared, std::size_t count) noexcept {
+        // Detach the entire batch before any service can call back into Shutdown. Keep it alive until all callbacks return.
+        auto retiring = std::move(prepared);
         while (count != 0) {
-            auto &entry = prepared[--count];
+            auto &entry = retiring[--count];
             if (entry.service != nullptr)
                 entry.service->Shutdown();
         }
@@ -59,19 +97,9 @@ namespace Horo::Network {
                 return Result<std::size_t>::Failure(added.ErrorValue());
             }
         }
-        for (std::size_t index = 0; index < count; ++index) {
-            auto result = prepared[index].service->Prepare();
-            if (result.HasError()) {
-                DiscardTravelEntries(prepared, count);
-                return Result<std::size_t>::Failure(result.ErrorValue());
-            }
-        }
-        for (std::size_t index = 0; index < count; ++index) {
-            auto result = prepared[index].service->Activate();
-            if (result.HasError()) {
-                DiscardTravelEntries(prepared, count);
-                return Result<std::size_t>::Failure(result.ErrorValue());
-            }
+        if (auto activated = ActivateServices(std::span{prepared}.first(count)); activated.HasError()) {
+            DiscardTravelEntries(prepared, count);
+            return Result<std::size_t>::Failure(std::move(activated).ErrorValue());
         }
         return Result<std::size_t>::Success(count);
     }
@@ -95,36 +123,46 @@ namespace Horo::Network {
         std::ranges::copy(replacements, plan_.worlds.begin());
         for (std::size_t index = count; index != 0; --index)
             oldServices[index - 1]->Shutdown();
-        started_ = true;
+        started_ = !stopped_;
     }
 
-    /** @copydoc NetworkModeComposition::Travel */
-    Result<void> NetworkModeComposition::Travel(const std::span<const NetworkModeWorld> replacements, const Runtime::RuntimePhase phase,
-                                                const std::optional<NetworkOperationGeneration> admittedClientSession) {
+    /** @copydoc NetworkModeComposition::ValidateTravel */
+    Result<void> NetworkModeComposition::ValidateTravel(const std::span<const NetworkModeWorld> requested,
+                                                        const Runtime::RuntimePhase phase,
+                                                        const std::optional<NetworkOperationGeneration> admittedClientSession) const {
         if (!started_ || stopped_)
             return Unavailable("Mode worlds are not published.");
-        if (phase != Runtime::RuntimePhase::CommitDeferredLifecycleChanges || !WorldShapeMatches(plan_.mode, replacements))
+        if (phase != Runtime::RuntimePhase::CommitDeferredLifecycleChanges || !WorldShapeMatches(plan_.mode, requested))
             return Invalid("Travel must replace the entire mode world set at the canonical lifecycle safe point.");
-        for (std::size_t index = 0; index < plan_.worldCount; ++index) {
-            if (!replacements[index].scene.IsValid() || replacements[index].scene.value <= plan_.worlds[index].scene.value ||
-
-                (index != 0 && replacements[0].scene == replacements[index].scene))
-                return Invalid("Travel must supply fresh distinct local Scene generations.");
-        }
+        if (!FreshScenes(plan_, requested))
+            return Invalid("Travel must supply fresh distinct local Scene generations.");
         if (const auto clientIndex = WorldIndex(NetworkModeWorldKind::Client);
             clientIndex != plan_.worldCount && (!admittedClientSession.has_value() || sessions_[clientIndex] != admittedClientSession))
             return Stale("Client travel requires the current admitted session generation.");
-        if (travelPending_ || travelFailure_)
+        if (preparingTravel_ || travelPending_ || travelFailure_)
             return Unavailable("A travel candidate or unconsumed travel failure already exists.");
+        return Result<void>::Success();
+    }
+
+    /** @copydoc NetworkModeComposition::Travel */
+    Result<void> NetworkModeComposition::Travel(const std::span<const NetworkModeWorld> requested, const Runtime::RuntimePhase phase,
+                                                const std::optional<NetworkOperationGeneration> admittedClientSession) {
+        if (auto valid = ValidateTravel(requested, phase, admittedClientSession); valid.HasError())
+            return valid;
+        // Factories can edit the caller's next travel request. All participants must use this validated cut.
+        auto frozen = plan_.worlds;
+        std::ranges::copy(requested, frozen.begin());
+        const auto replacements = std::span<const NetworkModeWorld>{frozen}.first(requested.size());
+        const TravelPreparation preparation{preparingTravel_};
         std::array<Entry, 5> prepared{};
         auto ready = PrepareTravelEntries(replacements, prepared);
         if (ready.HasError())
             return Result<void>::Failure(ready.ErrorValue());
         if (binding_) {
             auto staged = StageBoundWorlds({prepared.data(), ready.Value()}, replacements);
-            if (staged.HasError()) {
+            if (staged.HasError() || stopped_) {
                 DiscardTravelEntries(prepared, ready.Value());
-                return staged;
+                return stopped_ ? Result<void>::Failure(TravelStopped()) : staged;
             }
             travelEntries_ = std::move(prepared);
             travelEntryCount_ = ready.Value();

@@ -43,7 +43,8 @@ namespace Horo::XR {
 
     /** @copydoc XRPlaneSnapshot::RetainsObservation */
     bool XRPlaneSnapshot::RetainsObservation(const XRRuntimeTime sampledAt) const noexcept {
-        return sampledAt.IsValid() && sampledAt <= sampledAt_ && RetainsSample(authority_.get(), sampledAt);
+        return sampledAt.IsValid() && sampledAt <= sampledAt_ && sampledAt_ <= readAt_ &&
+               readAt_.Nanoseconds() - sampledAt.Nanoseconds() <= maximumAge_.ToNanoseconds() && RetainsSample(authority_.get(), sampledAt);
     }
 
     /** @copydoc XRPlaneSnapshot::GrantActive */

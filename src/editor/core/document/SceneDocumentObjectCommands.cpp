@@ -1,9 +1,9 @@
 #include "Horo/Gameplay/GameplayErrors.h"
+#include "Horo/Math/SceneMath.h"
 #include "Horo/Runtime/Scene/PrimitiveCatalog.h"
 #include "editor/core/document/SceneDocumentDuplicateIdentities.h"
 #include "editor/core/document/SceneDocumentInternal.h"
 
-#include "Horo/Math/SceneMath.h"
 #include <type_traits>
 
 namespace Horo::Editor {
@@ -139,8 +139,8 @@ namespace Horo::Editor {
             for (std::size_t depth = 0; id; ++depth) {
                 const auto node = FindObject(objects, *id);
                 if (node == objects.end() || *id == excluded || depth >= objects.size())
-                    return Result<Math::Mat4>::Failure(MakeDocumentError(SceneDocumentErrors::ParentNotFound,
-                                                                         "Missing or cyclic hierarchy parent."));
+                    return Result<Math::Mat4>::Failure(
+                        MakeDocumentError(SceneDocumentErrors::ParentNotFound, "Missing or cyclic hierarchy parent."));
                 const auto local = node->localTransform.TryToMatrix();
                 if (local.HasError())
                     return Result<Math::Mat4>::Failure(local.ErrorValue());

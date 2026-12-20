@@ -3,6 +3,9 @@
 #include "Horo/Runtime/Ui/UiErrors.h"
 #include "UiBindingInternal.h"
 
+#include <algorithm>
+#include <new>
+#include <numeric>
 #include <utility>
 
 namespace Horo::Runtime::Ui {
@@ -171,6 +174,82 @@ namespace Horo::Runtime::Ui {
                                                      std::vector<UiBindingPropertyDescriptor> properties) noexcept
         : type_(std::move(type)), ownerModule_(std::move(ownerModule)), version_(version), allowedScopes_(allowedScopes), flags_(flags),
           properties_(std::move(properties)) {}
+
+    /** @copydoc UiBindingWindow::Create */
+    Result<UiBindingWindow> UiBindingWindow::Create(const std::span<const UiElementId> elements) {
+        if (elements.empty())
+            return Failure<UiBindingWindow>(UiErrors::BindingDescriptorInvalid);
+        if (elements.size() > MaximumUiBindingDescriptors)
+            return Failure<UiBindingWindow>(UiErrors::BindingCapacityExceeded);
+        try {
+            UiBindingWindow window;
+            window.rows_.reserve(elements.size());
+            window.visible_.reserve(elements.size());
+            window.keyOrder_.reserve(elements.size());
+            for (const auto element : elements) {
+                if (!element.IsValid())
+                    return Failure<UiBindingWindow>(UiErrors::BindingDescriptorInvalid);
+                if (std::ranges::find(window.rows_, element, &UiBindingRow::element) != window.rows_.end())
+                    return Failure<UiBindingWindow>(UiErrors::BindingDescriptorConflict);
+                window.rows_.push_back({element, {}, std::nullopt, false});
+            }
+            return Result<UiBindingWindow>::Success(std::move(window));
+        } catch (const std::bad_alloc &) {
+            return Failure<UiBindingWindow>(UiErrors::BindingCapacityExceeded);
+        }
+    }
+
+    /** @copydoc UiBindingWindow::Reconcile */
+    Result<std::size_t> UiBindingWindow::Reconcile(const std::span<const UiBindingItemId> items) {
+        if (rows_.empty())
+            return Failure<std::size_t>(UiErrors::BindingLifecycleUnavailable);
+        if (items.size() > rows_.size())
+            return Failure<std::size_t>(UiErrors::BindingCapacityExceeded);
+        if (std::ranges::any_of(items, [](const UiBindingItemId item) {
+            return !item.IsValid();
+        }))
+            return Failure<std::size_t>(UiErrors::BindingValueInvalid);
+
+        keyOrder_.resize(items.size());
+        std::iota(keyOrder_.begin(), keyOrder_.end(), std::size_t{});
+        const auto key = [items](std::size_t index) {
+            return items[index];
+        };
+        std::ranges::sort(keyOrder_, {}, key);
+        if (std::ranges::adjacent_find(keyOrder_, {}, key) != keyOrder_.end())
+            return Failure<std::size_t>(UiErrors::BindingValueInvalid);
+
+        // Claim all surviving rows before recycling any, even when a new item precedes a survivor.
+        visible_.assign(items.size(), UiElementId{});
+        for (auto &row : rows_) {
+            const auto found = std::ranges::lower_bound(keyOrder_, row.item, {}, key);
+            if (found != keyOrder_.end() && items[*found] == row.item) {
+                visible_[*found] = row.element;
+                row.changed = row.position != *found;
+                row.position = *found;
+            } else {
+                row.changed = row.position.has_value();
+                row.position.reset();
+                row.item = {};
+            }
+        }
+        std::size_t next{};
+        std::size_t changed{};
+        for (auto &row : rows_) {
+            if (!row.position) {
+                while (next < items.size() && visible_[next].IsValid())
+                    ++next;
+                if (next < items.size()) {
+                    row.item = items[next];
+                    row.position = next;
+                    row.changed = true;
+                    visible_[next++] = row.element;
+                }
+            }
+            changed += row.changed;
+        }
+        return Result<std::size_t>::Success(changed);
+    }
 
     /** @copydoc UiBindingProviderSchema::Type */
     const UiBindingProviderTypeId &UiBindingProviderSchema::Type() const noexcept {

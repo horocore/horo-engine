@@ -5,11 +5,22 @@
 #include <new>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 namespace Horo::TerrainVirtualTexture {
     namespace {
         namespace Vtx = VirtualTexture;
         using CaptureResult = Result<Vtx::TextureCookInput::Lease>;
+
+        /** @brief Reject incomplete producer evidence and incompatible mask semantics before decoding Terrain bytes. */
+        Result<void> ValidateCaptureRequest(const LayerCookInput &input) {
+            if (!input.operation || !input.layer.IsValid() || input.materialDependencies == Sha256Digest{})
+                return Result<void>::Failure(
+                    MakeError(Vtx::ImportErrors::InvalidSource, "Provide a layer, material closure and operation."));
+            if (input.settings.semantic != Vtx::Semantic::Mask || input.reference.semantic != Vtx::Semantic::Mask)
+                return Result<void>::Failure(MakeError(Vtx::ImportErrors::Unsupported, "Terrain weights require a mask reference."));
+            return Result<void>::Success();
+        }
 
         /** @brief Match the complete canonical file, including its integrity trailer, against independent Assets evidence. */
         Result<void> CheckSourceDigest(const LayerCookInput &input, const CancellationToken &stop) {
@@ -33,8 +44,10 @@ namespace Horo::TerrainVirtualTexture {
             using Return = Result<std::size_t>;
             if (!source.layers)
                 return Return::Failure(MakeError(Vtx::ImportErrors::Unsupported, "The Terrain source has no semantic weight layers."));
-            if (input.reference.asset == source.layers->asset || input.reference.asset == input.sourceAsset)
-                return Return::Failure(MakeError(Vtx::ImportErrors::InvalidSource, "Select a separate derived mask asset."));
+            if (source.layers->asset == input.sourceAsset || input.reference.asset == source.layers->asset ||
+                input.reference.asset == input.sourceAsset)
+                return Return::Failure(
+                    MakeError(Vtx::ImportErrors::InvalidSource, "Use distinct Terrain source, layer-set and mask assets."));
             const auto layers = Terrain::DecodeTerrainAuthoringLayerSet(input.layerSetBytes, source.layers->asset, input.configuration);
             if (layers.HasError())
                 return Return::Failure(layers.ErrorValue());
@@ -82,7 +95,8 @@ namespace Horo::TerrainVirtualTexture {
             const Vtx::ImportRequest request{revision.asset,         revision.sourceRevision, input.profile.target,
                                              input.profile.revision, input.settings,          source.width,
                                              source.height,          Vtx::PixelFormat::R8,    mask};
-            return Vtx::TextureCookInput::Capture(request, input.reference, input.admitted, input.profile, revision, stop);
+            return Vtx::TextureCookInput::Capture(request, input.reference, input.admitted, input.profile, revision, stop,
+                                                  Vtx::TextureCookInput::EditPolicy::RecaptureOnly);
         }
     }  // namespace
 
@@ -91,10 +105,8 @@ namespace Horo::TerrainVirtualTexture {
                                                                      const CancellationToken &cancellation) try {
         if (cancellation.IsCancellationRequested())
             return CaptureResult::Failure(MakeError(Vtx::ExtractionCancelled));
-        if (!input.operation || !input.layer.IsValid() || input.materialDependencies == Sha256Digest{})
-            return CaptureResult::Failure(MakeError(Vtx::ImportErrors::InvalidSource, "Provide a layer, material closure and operation."));
-        if (input.settings.semantic != Vtx::Semantic::Mask || input.reference.semantic != Vtx::Semantic::Mask)
-            return CaptureResult::Failure(MakeError(Vtx::ImportErrors::Unsupported, "Terrain weights require a mask reference."));
+        if (auto valid = ValidateCaptureRequest(input); valid.HasError())
+            return CaptureResult::Failure(std::move(valid).ErrorValue());
         const auto decoded = Terrain::DecodeTerrainAuthoringSource(input.sourceBytes, input.sourceAsset,
                                                                    input.configuration.Data().capability, input.limits, cancellation);
         if (decoded.HasError())
@@ -102,6 +114,8 @@ namespace Horo::TerrainVirtualTexture {
         const auto &source = decoded.Value().source;
         if (source.dataset != input.dataset || source.revision != input.sourceRevision)
             return CaptureResult::Failure(MakeError(Vtx::ImportErrors::Stale, "Refresh the Terrain dataset and source revision."));
+        if (std::max(source.width, source.height) > input.configuration.Data().limits.maximumSamplesPerAxis)
+            return CaptureResult::Failure(MakeError(Vtx::ImportErrors::Capacity, "The surface exceeds the Terrain sample limit per axis."));
         if (auto match = CheckSourceDigest(input, cancellation); match.HasError())
             return CaptureResult::Failure(match.ErrorValue());
         const auto channel = ResolveChannel(input, decoded.Value());

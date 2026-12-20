@@ -312,14 +312,23 @@ namespace Horo::Network {
         [[nodiscard]] static bool WorldShapeMatches(NetworkProjectRole mode, std::span<const NetworkModeWorld> worlds) noexcept;
         [[nodiscard]] NetworkModeServiceRequest Request(const NetworkModePlan &plan, NetworkModeServiceKind service,
                                                         const NetworkModeWorld *world = nullptr) const noexcept;
+        /** @brief Retain even a late factory result for rollback, stopping before the next service on shutdown. */
+        [[nodiscard]] Result<void> AppendEntry(const NetworkModeServiceRequest &request);
         [[nodiscard]] Result<void> BuildEntries();
         /** @brief Selects the exact authority Scene service from a complete, activated set. */
         [[nodiscard]] static Result<NetworkAuthoredSceneProjection> CaptureAuthoredScene(std::span<const Entry> entries,
                                                                                          NetworkModeWorldKind kind);
         /** @brief Captures both admitted projections before staging the associated local world or travel candidates. */
         [[nodiscard]] Result<void> StageBoundWorlds(std::span<const Entry> entries, std::span<const NetworkModeWorld> replacements = {});
+        /** @brief Drain after any executing startup callback has returned, including partial startup failure. */
+        void FinishShutdown() noexcept;
         void ReleaseEntries() noexcept;
         [[nodiscard]] std::size_t WorldIndex(NetworkModeWorldKind kind) const noexcept;
+        /** @brief Check topology, generations and session before invoking any service callback. */
+        [[nodiscard]] Result<void> ValidateTravel(std::span<const NetworkModeWorld> requested, Runtime::RuntimePhase phase,
+                                                  std::optional<NetworkOperationGeneration> admittedClientSession) const;
+        /** @brief Complete both service phases in order and stop before the next callback on shutdown. */
+        [[nodiscard]] Result<void> ActivateServices(std::span<Entry> entries);
         [[nodiscard]] Result<void> AppendTravelEntry(std::array<Entry, 5> &prepared, std::size_t &count,
                                                      const NetworkModeServiceRequest &request);
         [[nodiscard]] Result<std::size_t> PrepareTravelEntries(std::span<const NetworkModeWorld> replacements,
@@ -340,9 +349,11 @@ namespace Horo::Network {
         std::array<NetworkModeWorld, 2> travelWorlds_{};
         std::size_t travelEntryCount_{};
         std::optional<Error> travelFailure_;
+        bool preparingTravel_{}; /**< Synchronous factory and activation callbacks are in progress. */
         bool travelPending_{};
         std::array<std::optional<NetworkOperationGeneration>, 2> sessions_{};
         std::array<std::optional<NetworkOperationGeneration>, 2> lastSessions_{};
+        bool starting_{}; /**< Startup owns service lifetimes until its callbacks unwind. */
         bool started_{};
         bool stopped_{};
     };

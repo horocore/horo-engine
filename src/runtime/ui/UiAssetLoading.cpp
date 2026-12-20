@@ -187,9 +187,18 @@ namespace Horo::Runtime::Ui {
             request.state.store(UiRuntimeAssetLoadState::LoadingDependencies);
         }
 
+        [[nodiscard]] Error MissingDependency(const UiAssetDependency &dependency) {
+            return MakeError(UiErrors::AssetMissing, "Required Runtime UI asset " + dependency.asset.ToString() + " (" +
+                                                         dependency.expectedType.Value() + ") is unavailable.");
+        }
+
         [[nodiscard]] bool HandleDependencyError(UiRuntimeAssetLoadHandle::Request &request,
                                                  UiRuntimeAssetLoadHandle::Request::DependencyEntry &entry, const Error &error) {
-            if (!entry.dependency.required && IsError(error, "asset.provider.not_found")) {
+            if (IsError(error, "asset.provider.not_found")) {
+                if (entry.dependency.required) {
+                    CompleteFailure(request, MissingDependency(entry.dependency));
+                    return false;
+                }
                 entry.skipped = true;
                 return true;
             }
@@ -213,7 +222,7 @@ namespace Horo::Runtime::Ui {
                     entry.skipped = true;
                     return true;
                 }
-                CompleteFailure(request, MakeError(UiErrors::AssetMissing));
+                CompleteFailure(request, MissingDependency(entry.dependency));
                 return false;
             }
             Assets::AssetCookLimits artifactLimits;
@@ -276,7 +285,7 @@ namespace Horo::Runtime::Ui {
                 const auto *record = request.snapshot.Find(entry.dependency.asset);
                 if (record == nullptr) {
                     if (entry.dependency.required) {
-                        CompleteFailure(request, MakeError(UiErrors::AssetMissing));
+                        CompleteFailure(request, MissingDependency(entry.dependency));
                         return;
                     }
                     entry.skipped = true;
@@ -290,12 +299,8 @@ namespace Horo::Runtime::Ui {
                     break;
                 auto submitted = state.loads.LoadAsync(request.snapshot, entry.dependency.asset, request.parentCancellation);
                 if (submitted.HasError()) {
-                    const Error error = submitted.ErrorValue();
-                    if (!entry.dependency.required && IsError(error, "asset.provider.not_found")) {
-                        entry.skipped = true;
+                    if (HandleDependencyError(request, entry, submitted.ErrorValue()))
                         continue;
-                    }
-                    CompleteFailure(request, TranslateLoadError(error));
                     return;
                 }
                 Assets::AssetLoadHandle dependencyLoad = std::move(submitted).Value();
@@ -362,15 +367,6 @@ namespace Horo::Runtime::Ui {
                 request.state.store(UiRuntimeAssetLoadState::Failed);
             }
         }
-
-        void DrainRequestInternal(const std::shared_ptr<UiRuntimeAssetLoadHandle::Request> &request) noexcept {
-            // The terminal state publishes the last child handle set. Never hold the request lock across a join.
-            if (request->rootLoad)
-                static_cast<void>(request->rootLoad->Wait());
-            for (const auto &entry : request->dependencies)
-                if (entry.load)
-                    static_cast<void>(entry.load->Wait());
-        }
     }  // namespace
 
     namespace UiAssetLoadingDetail {
@@ -417,8 +413,18 @@ namespace Horo::Runtime::Ui {
         }
 
         /** @copydoc DrainRequest */
-        void DrainRequest(const std::shared_ptr<UiRuntimeAssetLoadHandle::Request> &request) noexcept {
-            DrainRequestInternal(request);
+        Result<void> DrainRequest(const std::shared_ptr<UiRuntimeAssetLoadHandle::Request> &request) noexcept {
+            // The terminal state publishes the last child handle set. Never hold the request lock across a join.
+            auto result = Result<void>::Success();
+            if (request->rootLoad)
+                result = request->rootLoad->Wait();
+            for (const auto &entry : request->dependencies) {
+                if (!entry.load)
+                    continue;
+                if (auto waited = entry.load->Wait(); waited.HasError() && result.HasValue())
+                    result = std::move(waited);
+            }
+            return result;
         }
     }  // namespace UiAssetLoadingDetail
 }  // namespace Horo::Runtime::Ui

@@ -583,6 +583,33 @@ namespace Horo::Editor {
         CHECK(fixture.document->Snapshot().externalConflict);
     }
 
+    TEST_CASE("Mismatched prefab checkpoints cannot replace the last durable recovery", "[editor][prefab][session][recovery]") {
+        Fixture fixture;
+        DocumentRecoveryService recovery(fixture.project.directory.path, fixture.project.mutations, fixture.project.files);
+        fixture.Rename("Durable");
+        const auto first = fixture.document->CaptureRecovery().Value().value();
+        const auto saved = WritePrefabRecovery(first, recovery, {});
+        REQUIRE(saved.HasValue());
+        fixture.Rename("Current");
+        const auto next = fixture.document->CaptureRecovery().Value().value();
+        auto mixed = next;
+        SECTION("missing draft") {
+            mixed.source.reset();
+        }
+        SECTION("foreign asset") {
+            mixed.record.asset = Assets::AssetId::FromBytes({99});
+        }
+        SECTION("previous draft paired with the newer revision") {
+            mixed.source = first.source;
+        }
+        REQUIRE(WritePrefabRecovery(mixed, recovery, {}).HasError());
+        const auto persisted = recovery.Inspect(first.record.asset, first.record.document);
+        REQUIRE(persisted.HasValue());
+        REQUIRE(persisted.Value());
+        CHECK(*persisted.Value() == *saved.Value());
+        CHECK(WritePrefabRecovery(next, recovery, {}).HasValue());
+    }
+
     TEST_CASE("Detached prefab recovery checkpoints retain the captured state while the owner continues editing",
               "[editor][prefab][session]") {
         Fixture fixture;
@@ -676,6 +703,55 @@ namespace Horo::Editor {
             CHECK(recovery.ReplaceAccepted(*original.Value(), *original.Value()).HasError());
             CHECK(recovery.Discard(*receipt.Value()).HasValue());
         }
+    }
+
+    TEST_CASE("Only successful same-source reload retires pending prefab recovery", "[editor][prefab][session][recovery]") {
+        Fixture fixture;
+        fixture.Rename("Pending intent");
+        DocumentRecoveryService recovery(fixture.project.directory.path, fixture.project.mutations, fixture.project.files);
+        const auto checkpoint = fixture.document->CaptureRecovery().Value().value();
+        REQUIRE(WritePrefabRecovery(checkpoint, recovery).HasValue());
+        const auto fence = fixture.document->Snapshot().fence;
+        SECTION("dirty reload refused") {
+            REQUIRE(fixture.document->Reload(fence, false).HasError());
+            CHECK(fixture.document->AcknowledgeRecovery(checkpoint));
+            CHECK(fixture.document->Snapshot().recoveryRevision == fence.revision);
+        }
+        SECTION("draft discarded with unchanged disk identity") {
+            REQUIRE(fixture.document->Reload(fence, true).HasValue());
+            CHECK_FALSE(fixture.document->AcknowledgeRecovery(checkpoint));
+            CHECK(fixture.document->Snapshot().recoveryRevision == 0);
+        }
+    }
+
+    TEST_CASE("Late prefab recovery success cannot resurrect a discarded checkpoint", "[editor][prefab][session][recovery]") {
+        Fixture fixture;
+        fixture.Rename("Pending intent");
+        DocumentRecoveryService recovery(fixture.project.directory.path, fixture.project.mutations, fixture.project.files);
+        const auto checkpoint = fixture.document->CaptureRecovery().Value().value();
+        const auto written = WritePrefabRecovery(checkpoint, recovery);
+        REQUIRE(written.HasValue());
+        const auto draft = fixture.document->Snapshot();
+        SECTION("discard the displayed record") {
+            REQUIRE(
+                fixture.document->DiscardRecoveryCandidate(draft.fence, *written.Value(), fixture.project.mutations, fixture.project.files)
+                    .HasValue());
+        }
+        SECTION("retire the owned recovery slot") {
+            REQUIRE(fixture.document->DiscardOwnedRecovery(fixture.project.mutations, fixture.project.files).HasValue());
+        }
+        CHECK_FALSE(fixture.document->AcknowledgeRecovery(checkpoint));
+        CHECK(fixture.document->Snapshot().recoveryRevision == 0);
+        CHECK(fixture.document->Snapshot().fence.revision == draft.fence.revision);
+        CHECK_FALSE(recovery.Inspect(checkpoint.record.asset, checkpoint.record.document).Value());
+        // Retrying the identical draft must recreate the file even though its revision did not advance.
+        const auto retry = fixture.document->CaptureRecovery();
+        REQUIRE(retry.HasValue());
+        REQUIRE(retry.Value());
+        REQUIRE(WritePrefabRecovery(*retry.Value(), recovery).HasValue());
+        CHECK(fixture.document->AcknowledgeRecovery(*retry.Value()));
+        CHECK_FALSE(fixture.document->AcknowledgeRecovery(checkpoint));
+        CHECK(fixture.document->Snapshot().recoveryRevision == draft.fence.revision);
     }
 
     TEST_CASE("Explicit prefab recovery discard preserves edits and refuses a replaced candidate", "[editor][prefab][session]") {

@@ -105,6 +105,39 @@ namespace Horo::Mcp {
         REQUIRE(manager->ActiveSessions() == 2);
     }
 
+    TEST_CASE("Both MCP adapters preserve a failed tool call and release its request ID", "[mcp][session]") {
+        auto controller = std::make_shared<Controller>();
+        auto manager = Manager(controller);
+        auto embedded = McpInProcessAdapter::Start(manager, Admission());
+        auto local = McpLocalTransport::Start(manager, Admission());
+        REQUIRE(embedded.HasValue());
+        REQUIRE(local.HasValue());
+        const McpRequest request{.id = 7, .method = "tools/call", .params = {{"name", "project.inspect"}}};
+        const auto callLocal = [&] {
+            auto replies = local.Value()->Feed(R"({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"project.inspect"}})"
+                                               "\n");
+            REQUIRE(replies.HasValue());
+            REQUIRE(replies.Value().size() == 1);
+            auto reply = nlohmann::json::parse(replies.Value().front());
+            REQUIRE(reply.at("id") == request.id);
+            return reply;
+        };
+        controller->action = [](const McpRequest &, const McpRequestContext &) {
+            return Result<nlohmann::json>::Failure(MakeError(McpErrors::ControllerFailed, "private controller context"));
+        };
+        const auto direct = embedded.Value()->Call(request);
+        REQUIRE(direct.HasError());
+        RequireCode(direct.ErrorValue(), McpErrors::ControllerFailed);
+        const auto failed = callLocal();
+        CHECK(failed.at("error").at("data") == SafeErrorData(direct.ErrorValue()));
+        CHECK(failed.dump().find("private controller context") == std::string::npos);
+
+        controller->action = {};
+        const auto retry = embedded.Value()->Call(request);
+        REQUIRE(retry.HasValue());
+        CHECK(callLocal().at("result") == retry.Value());
+    }
+
     TEST_CASE("MCP admission and request budgets are finite and typed", "[mcp][session]") {
         McpSessionLimits limits;
         limits.maximumSessions = 1;

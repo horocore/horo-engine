@@ -264,8 +264,8 @@ namespace Horo::Application::PrefabCookDetail {
                                                          const Assets::CookerCatalogSnapshot &catalog, const AssetCookTargetId &target,
                                                          const std::size_t maximumInputs, const CancellationToken &cancellation,
                                                          const std::span<const Assets::AssetId> sceneResources) {
-        if (maximumInputs == 0 || maximumInputs > 16U * 1024U || graph.RegistryRevision() != inputs.Registry().Revision() ||
-            resolver.RegistryRevision() != inputs.Registry().Revision())
+        if (maximumInputs == 0 || maximumInputs > 16U * 1024U || !graph.SharesPublication(inputs.Registry()) ||
+            !resolver.DependencyGraph().SharesPublication(inputs.Registry()))
             return Result<SemanticCookInputs>::Failure(MakeError(PrefabSceneCookErrors::Invalid));
         try {
             Closure closure{inputs, graph, resolver, catalog, target, maximumInputs, cancellation, root, sceneResources};

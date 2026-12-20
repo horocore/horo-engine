@@ -6,6 +6,7 @@
 #include "Horo/Foundation/Paths.h"
 #include "Horo/Gameplay/GameplayErrors.h"
 #include "Horo/Gameplay/LuaDecisionNode.h"
+#include "editor/gameplay/ReplicationInspectorProjection.h"
 
 #include <algorithm>
 #include <array>
@@ -21,6 +22,12 @@
 
 namespace Horo::Editor {
     namespace {
+        /** @brief Mixed reloads use last-good programs for other failing sources and cannot describe one rejected candidate. */
+        bool AmbiguousLuaCandidate(const std::shared_ptr<const ReplicationInspectorProjection> &projection, bool unavailable,
+                                   const std::vector<bool> &rejected) {
+            return projection && projection->rejectedLuaCandidate && (unavailable || std::ranges::count(rejected, true) != 1);
+        }
+
         constexpr std::size_t MaximumDiscoveredScripts = 1024;
         constexpr std::uintmax_t MaximumGameplayManifestBytes = 64U * 1024U;
         constexpr std::size_t MaximumDecisionScriptBytes = 256U * 1024U;
@@ -606,6 +613,8 @@ namespace Horo::Editor {
             auto candidate = Gameplay::LuaBehaviorProgram::LoadFiles(luaSources_[index], LuaMetadataPath(luaSources_[index]));
             if (candidate.HasError()) {
                 rejectedLuaReplication_[index] = true;
+                // This revision never reached declaration assessment. It supersedes any earlier candidate.
+                replicationProjection_ = unavailableProjection_;
                 diagnostics.emplace_back(luaSources_[index], candidate.ErrorValue());
                 continue;
             }
@@ -614,6 +623,8 @@ namespace Horo::Editor {
             if (replaced.HasError())
                 diagnostics.emplace_back(luaSources_[index], replaced.ErrorValue());
         }
+        if (AmbiguousLuaCandidate(replicationProjection_, replicationSourceUnavailable_, rejectedLuaReplication_))
+            replicationProjection_ = unavailableProjection_;
         ReloadChangedDecisionSources(diagnostics);
         return diagnostics;
     }

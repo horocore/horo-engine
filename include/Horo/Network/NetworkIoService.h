@@ -8,6 +8,7 @@
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Network/NetworkFailure.h"
+#include "Horo/Network/NetworkTrace.h"
 #include "Horo/Network/PacketBuffer.h"
 #include "Horo/Network/TransportCapabilities.h"
 
@@ -17,6 +18,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <utility>
 
 namespace Horo::Network {
     class NetworkMetrics;
@@ -41,6 +43,7 @@ namespace Horo::Network {
         std::size_t maximumQueuedCompletions{};   /**< Positive prepared queue capacity. */
         std::size_t maximumCompletionsPerPoll{};  /**< Positive maximum records one backend poll may publish. */
         std::size_t maximumCompletionsPerDrain{}; /**< Positive maximum callbacks one owner drain may invoke. */
+        bool traceEnabled{};                      /**< Allocate per-slot contexts and a bounded profiler only when explicitly selected. */
     };
 
     /** @brief Move-only immutable completion whose payload and failure evidence own their storage. */
@@ -158,6 +161,15 @@ namespace Horo::Network {
         virtual ~INetworkIoCompletionConsumer() = default;
         /** @brief Consumes one ordered immutable completion without retaining service state. */
         virtual void Consume(NetworkIoCompletion completion) noexcept = 0;
+
+        /** @brief Receive a traced handoff. The default preserves ordinary delivery.
+         * @param completion Owned completion, delivered exactly once.
+         * @param context Copyable context for subsequent session, replication or Gameplay jobs.
+         */
+        virtual void ConsumeTraced(NetworkIoCompletion completion, const NetworkTraceContext &context) noexcept {
+            (void)context;
+            Consume(std::move(completion));
+        }
     };
 
     /**
@@ -194,6 +206,19 @@ namespace Horo::Network {
          * @return Success or typed invalid, cancelled, busy, shutdown, or backend failure.
          */
         [[nodiscard]] Result<void> PollBackend(std::size_t maximumCompletions, const CancellationToken &cancellation = {});
+        /** @brief Poll with a network tick for optional correlation across the completion queue.
+         * @param tick Positive admission tick. Zero disables tracing for this poll.
+         * @param maximumCompletions Usual bounded poll budget.
+         * @param cancellation Job lifetime for polling and trace descendants.
+         * @return The same network result as PollBackend.
+         */
+        [[nodiscard]] Result<void> PollBackendAtTick(std::uint64_t tick, std::size_t maximumCompletions,
+                                                     const CancellationToken &cancellation = {});
+        /** @brief Drain completed trace measurements, including after shutdown.
+         * @param output Destination for records in completion order.
+         * @return Empty counts for disabled instrumentation.
+         */
+        [[nodiscard]] NetworkTraceDrain DrainTrace(std::span<NetworkTraceRecord> output) const noexcept;
         /**
          * @brief Drains ordered completions on the thread that created this service.
          * @param consumer Borrowed callback target retained only for each synchronous call.

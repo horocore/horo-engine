@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <ranges>
 #include <utility>
@@ -328,7 +329,11 @@ namespace Horo::Audio {
 
     /** @copydoc CoreStereoSpatialRenderer::EmitStereo */
     void CoreStereoSpatialRenderer::EmitStereo(const AudioResamplerOutput output, AudioResamplerProgress &progress) noexcept {
-        if (remaining_ != 0) {
+        if (remaining_ == 1) {
+            // Subtracting the previous gain can round away a quiet endpoint.
+            matrix_ = target_.matrix;
+            remaining_ = 0;
+        } else if (remaining_ > 1) {
             const auto remaining = static_cast<float>(remaining_);
             for (std::size_t coefficient = 0; coefficient < matrix_.size(); ++coefficient)
                 matrix_[coefficient] += (target_.matrix[coefficient] - matrix_[coefficient]) / remaining;
@@ -418,13 +423,34 @@ namespace Horo::Audio {
             return match;
         }
 
+        /** @brief Check the selected prefix on control without repeating scene selection or reordering listeners. */
+        bool ValidListenerSelection(const AudioSpatialFrame &frame) noexcept {
+            const auto listeners = frame.Listeners();
+            if (std::ranges::any_of(listeners, [](const AudioSpatialListener &listener) {
+                return listener.view > MaximumSpatialAudioViews;
+            }))
+                return false;
+            const auto strictlyOrdered = [listeners](const auto field) {
+                return std::ranges::adjacent_find(listeners, std::greater_equal<>{}, field) == listeners.end();
+            };
+            switch (frame.policy) {
+                case AudioListenerPolicy::Primary:
+                    return listeners.size() <= 1;
+                case AudioListenerPolicy::PerView:
+                    return strictlyOrdered(&AudioSpatialListener::view);
+                case AudioListenerPolicy::WeightedAll:
+                    return strictlyOrdered(&AudioSpatialListener::identity);
+            }
+            return false;
+        }
+
         /** @brief Reject oversized prefixes before constructing a frame span. */
         bool ValidDebugFrame(const AudioSpatialFrame &frame, const SpatialVoiceDebugRequest &request,
                              const SpatialVoiceDebugSnapshot *previous) noexcept {
             if (frame.sequence == 0 || frame.sourceCount > frame.sources.size() || frame.listenerCount > frame.listeners.size())
                 return false;
-            if (!request.source.IsValid() || !request.listener.IsValid() || request.source.context != frame.context ||
-                request.listener.context != frame.context)
+            if (!ValidListenerSelection(frame) || !request.source.IsValid() || !request.listener.IsValid() ||
+                request.source.context != frame.context || request.listener.context != frame.context)
                 return false;
             return !previous || (previous->sequence < frame.sequence && previous->request.source.context == frame.context &&
                                  previous->request.listener.context == frame.context);

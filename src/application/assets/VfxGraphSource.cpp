@@ -63,14 +63,22 @@ namespace Horo::Application {
             return Order::Failure(GraphError(std::format("Break the synchronous cycle at node {}.", id), id, nodes.at(id).source.line));
         }
 
+        /** @brief Chooses the lowest missing required port ID independently of registration order. */
+        std::optional<std::uint32_t> MissingRequiredInput(const Node &node) {
+            std::optional<std::uint32_t> missing;
+            for (const auto &port : node.schema.inputs)
+                if (port.required && !node.writers.contains(port.id) && (!missing || port.id < *missing))
+                    missing = port.id;
+            return missing;
+        }
+
         /** @brief Ensures every chain terminates at an output and emits a stable order without recursion. */
         Order Schedule(Nodes &nodes, const CancellationToken &stop) {
             std::set<std::pair<EffectGraphContext, std::uint32_t>> ready;
             for (const auto &[id, node] : nodes) {
-                for (const auto &port : node.schema.inputs)
-                    if (port.required && !node.writers.contains(port.id))
-                        return Order::Failure(
-                            GraphError(std::format("Connect required input {} on node {}.", port.id, id), id, node.source.line));
+                if (const auto missing = MissingRequiredInput(node))
+                    return Order::Failure(
+                        GraphError(std::format("Connect required input {} on node {}.", *missing, id), id, node.source.line));
                 if (node.source.context != EffectGraphContext::Output && node.readers.empty())
                     return Order::Failure(GraphError(std::format("Connect node {} to an output.", id), id, node.source.line));
                 if (!node.pending)
@@ -95,12 +103,30 @@ namespace Horo::Application {
             return Order::Success(std::move(order));
         }
 
+        /** @brief Points to the surviving endpoint or the graph root when neither node exists. */
+        Error MissingEndpoint(const EffectGraphConnection &edge, bool hasSource, bool hasTarget) {
+            const char *missing = "source and target nodes";
+            std::uint32_t location{};
+            if (hasSource) {
+                missing = "target node";
+                location = edge.sourceNode;
+            } else if (hasTarget) {
+                missing = "source node";
+                location = edge.targetNode;
+            }
+            return GraphError(std::format("Restore the missing {} for the connection from {}:{} to {}:{}.", missing, edge.sourceNode,
+                                          edge.sourcePort, edge.targetNode, edge.targetPort),
+                              location, edge.line);
+        }
+
         /** @brief Validates and stages one connection without consulting mutable provider state. */
         std::optional<Error> Connect(Nodes &nodes, const EffectGraphConnection &edge) {
             const auto from = nodes.find(edge.sourceNode);
             const auto to = nodes.find(edge.targetNode);
-            if (!edge.line || edge.line > std::numeric_limits<int>::max() || from == nodes.end() || to == nodes.end())
-                return GraphError("Supply a valid source line and two existing node IDs.", edge.targetNode, edge.line);
+            if (from == nodes.end() || to == nodes.end())
+                return MissingEndpoint(edge, from != nodes.end(), to != nodes.end());
+            if (!edge.line || edge.line > std::numeric_limits<int>::max())
+                return GraphError("Supply a valid connection source line.", edge.targetNode, edge.line);
             auto &source = from->second;
             auto &target = to->second;
             const auto &outputs = source.schema.outputs;

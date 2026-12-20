@@ -100,7 +100,7 @@ namespace Horo::Assets {
             const auto *strategy = catalog.Find(slot.record.type, target);
 
             if (!strategy)
-                return Result<void>::Failure(Error{CookErrors::CookerMissing.code});
+                return Result<void>::Failure(MakeError(CookErrors::CookerMissing));
 
             const CookSourceView sourceView{
                 .id = slot.record.id,
@@ -155,9 +155,8 @@ namespace Horo::Assets {
                 Result<void> cooked = CookAndEncodeSlot(catalog, slot, request, jobCancellation);
                 if (cooked.HasError())
                     slot.cookError = cooked.ErrorValue();
-                if (cooked.HasError() &&
-                    (IsJobCancelled(cooked.ErrorValue()) ||
-                     (cooked.ErrorValue().code.Value() == CookErrors::Cancelled.code.Value() && jobCancellation.IsCancellationRequested())))
+                if (cooked.HasError() && (IsJobCancelled(cooked.ErrorValue()) ||
+                                          (Detail::IsCookCancellation(cooked.ErrorValue()) && jobCancellation.IsCancellationRequested())))
                     return JobCancelled(cooked.ErrorValue());
                 return cooked;
             } catch (...) {
@@ -176,8 +175,7 @@ namespace Horo::Assets {
         /** @brief Projects owned domain findings and one asset failure without parsing human text. */
         void PublishAssetFailure(const AssetCookRequest &request, const AssetRecord &record, const CookOperationScope &operation,
                                  const std::string_view stage, const Error &error) {
-            const bool cancelled = IsJobCancelled(error) || error.code.Value() == CookErrors::Cancelled.code.Value() ||
-                                   ErrorChainContains(error, FileStorageErrors::Cancelled.domain, FileStorageErrors::Cancelled.code);
+            const bool cancelled = Detail::IsCancelledCookOutcome(error);
             for (const Diagnostic &finding : error.diagnostics) {
                 operation.Publish(BuildOutputRecord{
                     .timestampUtc = std::chrono::system_clock::now(),
@@ -284,6 +282,12 @@ namespace Horo::Assets {
             });
         }
 
+        /** @brief A cache hit is usable only for this exact source, type, target and producer key. */
+        [[nodiscard]] bool MatchesSlot(const AssetCookArtifact &artifact, const CookSlot &slot, const AssetCookRequest &request) {
+            return artifact.id == slot.record.id && artifact.type == slot.record.type && artifact.target == request.target &&
+                   artifact.sourceDigest == slot.sourceDigest && artifact.cacheKeyDigest == slot.cacheKey.digest;
+        }
+
         /** @brief Verifies exact generic and domain identity before an existing cache entry can be admitted. */
         Result<void> ValidateCachedSlot(const AssetCookRequest &request, const CookerCatalogSnapshot &catalog, const CookSlot &slot,
                                         const std::span<const std::uint8_t> bytes) {
@@ -291,8 +295,7 @@ namespace Horo::Assets {
             if (decoded.HasError())
                 return Result<void>::Failure(decoded.ErrorValue());
             const auto &artifact = decoded.Value();
-            if (artifact.id != slot.record.id || artifact.type != slot.record.type || artifact.target != request.target ||
-                artifact.sourceDigest != slot.sourceDigest || artifact.cacheKeyDigest != slot.cacheKey.digest)
+            if (!MatchesSlot(artifact, slot, request))
                 return Result<void>::Failure(MakeError(CookErrors::MalformedArtifact));
             const auto *strategy = catalog.Find(slot.record.type, request.target);
             if (strategy == nullptr)
@@ -305,7 +308,12 @@ namespace Horo::Assets {
                 .bytes = slot.sourceBytes,
                 .sourceContext = slot.record.sourcePath.String(),
             };
-            return strategy->ValidateCookedPayload(sourceView, artifact.payload);
+            // Cache hits validate on the control thread, outside the cook worker's exception boundary.
+            try {
+                return strategy->ValidateCookedPayload(sourceView, artifact.payload);
+            } catch (...) {
+                return Result<void>::Failure(MakeError(CookErrors::CookerFailed));
+            }
         }
 
         Result<std::size_t> ResolveCacheHits(const AssetCookRequest &request, const CookerCatalogSnapshot &catalog,

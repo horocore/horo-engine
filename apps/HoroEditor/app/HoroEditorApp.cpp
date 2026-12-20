@@ -576,9 +576,8 @@ namespace Horo::Editor {
                 std::error_code error;
                 if (std::filesystem::is_regular_file(directory / "segoeui.ttf", error)) {
                     regular = (directory / "segoeui.ttf").string();
-                    emphasis = std::filesystem::is_regular_file(directory / "seguisb.ttf", error)
-                                   ? (directory / "seguisb.ttf").string()
-                                   : regular;
+                    emphasis =
+                        std::filesystem::is_regular_file(directory / "seguisb.ttf", error) ? (directory / "seguisb.ttf").string() : regular;
                 }
             }
 #endif

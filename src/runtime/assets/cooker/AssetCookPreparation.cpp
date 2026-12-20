@@ -125,7 +125,7 @@ namespace Horo::Assets::Detail {
         for (const auto &record : records) {
             const auto *contribution = catalog.FindContribution(record.type, request.target);
             if (!contribution)
-                return PreparationFailure(request, record, operation, Error{CookErrors::CookerMissing.code});
+                return PreparationFailure(request, record, operation, MakeError(CookErrors::CookerMissing));
             const auto *pinned = request.pinnedInputs ? request.pinnedInputs->Find(record.id) : nullptr;
             auto source = ReadCookInput(request, record, pinned);
             if (source.HasError()) {

@@ -115,6 +115,8 @@ namespace Horo::Audio {
         /** @brief Own one immutable generation and its optional replacement pitch bank before queue admission. */
         Result<VoiceRenderSlot> PrepareSlot(const AudioVoiceRenderRequest &request, const MixerRenderPlan &graph,
                                             const AudioStereoSpatialTarget &target, std::uint32_t bus, std::int32_t index) const;
+        /** @brief Apply a bounded gain only while the registry still owns the addressed generation. */
+        const ErrorCodeDescriptor *ApplyGain(const AudioSetParameterCommand &command) noexcept;
         /** @brief Resolve an exact retained publication on callback, acknowledging success or rejection without reclamation. */
         const ErrorCodeDescriptor *ApplyPublication(const AudioPublishVoiceStateCommand &publication, std::uint64_t sequence) noexcept;
         /** @brief Apply resident or stream lifecycle without reclamation or worker cancellation on callback. */
@@ -151,6 +153,8 @@ namespace Horo::Audio {
         void AdvanceStream(double sourceAdvance, std::uint32_t outputFrames) noexcept;
         /** @brief Silence-only virtual work and bounded catch-up of a worker-positioned ring. */
         AudioVoiceMixRenderResult RenderVirtualStream(std::uint32_t frames) noexcept;
+        /** @brief Report terminal state or stream revocation before the voice owns a mixer route. */
+        AudioVoiceMixRenderResult RenderUnrouted(std::uint32_t frames) noexcept;
         /** @brief Render owned resident PCM once, then apply the prepared spatial matrix without double rate conversion. */
         AudioVoiceMixRenderResult RenderResident(std::uint32_t frames) noexcept;
         /** @brief Feed retained stream PCM to its sole spatial converter, retaining every unconsumed input frame. */

@@ -78,6 +78,12 @@ namespace Horo::Editor {
             std::uint64_t challenge{};
         };
 
+        /** @brief Keep polling an approved operation even if the user has moved to another draft. */
+        struct PendingCommand {
+            std::uint64_t id;
+            bool showFeedback{true};
+        };
+
         /** @brief Authenticated, editor-local client and explicit per-request approval surface. */
         class CommandPanel final : public EditorMcpCommandPanel {
         public:
@@ -165,7 +171,10 @@ namespace Horo::Editor {
             /** @brief Draws a stable, translated action using the shared editor control. */
             bool Button(const ILocalizationService &locale, const char *key, const bool enabled = true) const {
                 const auto label = LocalizedText(locale, key) + "###" + key;
-                return Ui::Button({.label = label.c_str(), .variant = Ui::ButtonVariant::Secondary, .enabled = enabled, .style = {.width = Ui::StyleWidth::FillAvailable}});
+                return Ui::Button({.label = label.c_str(),
+                                   .variant = Ui::ButtonVariant::Secondary,
+                                   .enabled = enabled,
+                                   .style = {.width = Ui::StyleWidth::FillAvailable}});
             }
 
             /** @brief Opens only the capability group explicitly chosen by the operator. */
@@ -224,8 +233,15 @@ namespace Horo::Editor {
                 selected_.clear();
                 arguments_.clear();
                 operation_.reset();
+                ClearFeedback();
+            }
+
+            /** @brief A different tool or argument edit retires only the previous draft's feedback. */
+            void ClearFeedback() {
                 result_.clear();
                 message_ = nullptr;
+                if (operation_)
+                    operation_->showFeedback = false;
             }
 
             /** @brief Renders either the exact pending request or the editable command draft. */
@@ -251,9 +267,20 @@ namespace Horo::Editor {
                         ImGui::SetClipboardText(address_.c_str());
                     return;
                 }
-                for (const auto &tool : tools_)
-                    if (Ui::Button({.label = tool.c_str(), .variant = Ui::ButtonVariant::Secondary, .style = {.width = Ui::StyleWidth::FillAvailable}}))
+                DrawDraft(locale, fonts);
+            }
+
+            /** @brief Keeps a completed reply visible only while its command draft is unchanged. */
+            void DrawDraft(const ILocalizationService &locale, const Theme::Fonts &fonts) {
+                for (const auto &tool : tools_) {
+                    if (Ui::Button({.label = tool.c_str(),
+                                    .variant = Ui::ButtonVariant::Secondary,
+                                    .style = {.width = Ui::StyleWidth::FillAvailable}}) &&
+                        selected_ != tool) {
                         selected_ = tool;
+                        ClearFeedback();
+                    }
+                }
                 if (!selected_.empty()) {
                     Describe(fonts, selected_);
                     DrawArguments(locale, fonts);
@@ -263,7 +290,8 @@ namespace Horo::Editor {
             /** @brief Captures bounded JSON and holds the text keyboard context only while the widget is active. */
             void DrawArguments(const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 ImGui::TextUnformatted(LocalizedText(locale, "arguments").c_str());
-                static_cast<void>(Ui::InputTextControl("##CommandArguments", arguments_, 4096, fonts));
+                if (Ui::InputTextControl("##CommandArguments", arguments_, 4096, fonts))
+                    ClearFeedback();
                 if (!ImGui::IsItemActive())
                     inputFocus_.Reset();
                 else if (input_ && !inputFocus_.IsActive())
@@ -297,8 +325,7 @@ namespace Horo::Editor {
                 Mcp::McpRequest request{.id = ++requestId_,
                                         .method = "tools/call",
                                         .params = {{"name", tool}, {"arguments", std::move(arguments)}}};
-                result_.clear();
-                message_ = nullptr;
+                ClearFeedback();
                 inputFocus_.Reset();
                 if (effect.Value() == Mcp::McpToolEffect::Query) {
                     Submit(request);
@@ -321,7 +348,7 @@ namespace Horo::Editor {
                     ReplyToExternal(false);
                     return;
                 }
-                operation_ = accepted.Value().at("operationId").get<std::uint64_t>();
+                operation_ = PendingCommand{accepted.Value().at("operationId").get<std::uint64_t>()};
                 message_ = "queued";
             }
 
@@ -348,20 +375,27 @@ namespace Horo::Editor {
             void PollOperation() {
                 if (!operation_)
                     return;
-                const auto status = client_->Call({.id = "read", .method = "operations/get", .params = {{"operationId", *operation_}}});
+                const auto status = client_->Call({.id = "read", .method = "operations/get", .params = {{"operationId", operation_->id}}});
                 if (status.HasError()) {
-                    message_ = "rejected";
-                    ReplyToExternal(false);
-                    operation_.reset();
+                    FinishOperation(false, Json{});
                     return;
                 }
                 const auto &view = status.Value();
                 const auto &state = view.at("status").get_ref<const std::string &>();
                 if (state == "queued" || state == "running")
                     return;
-                message_ = state == "succeeded" ? "completed" : "rejected";
-                result_ = (state == "succeeded" ? view.at("result") : view.at("error")).dump();
-                ReplyToExternal(state == "succeeded", state == "succeeded" ? view.at("result") : Json{});
+                const bool succeeded = state == "succeeded";
+                FinishOperation(succeeded, view.at(succeeded ? "result" : "error"));
+            }
+
+            /** @brief Finish delivery independently of whether the local draft still shows this response. */
+            void FinishOperation(const bool succeeded, const Json &payload) {
+                if (operation_->showFeedback) {
+                    message_ = succeeded ? "completed" : "rejected";
+                    if (!payload.is_null())
+                        result_ = payload.dump();
+                }
+                ReplyToExternal(succeeded, payload);
                 operation_.reset();
             }
 
@@ -396,7 +430,7 @@ namespace Horo::Editor {
                 Decide(false);
                 if (operation_) {
                     if (auto *session = host_.ActiveSession())
-                        static_cast<void>(session->CancelRequest(*operation_));
+                        static_cast<void>(session->CancelRequest(operation_->id));
                     operation_.reset();
                 }
             }
@@ -423,7 +457,7 @@ namespace Horo::Editor {
             std::string arguments_;
             std::string result_;
             std::optional<Review> review_;
-            std::optional<std::uint64_t> operation_;
+            std::optional<PendingCommand> operation_;
             enum class ExternalPhase {
                 Waiting,
                 InFlight,

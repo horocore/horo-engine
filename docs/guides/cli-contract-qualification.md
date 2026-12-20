@@ -70,6 +70,8 @@ own their partial initialization through setup and launch failures.
 | Bounded progress retention with a stalled consumer, output capacity, interrupts and timeout translation | CLI progress, dispatcher and presenter suites |
 | Live presentation during synchronous dispatch, slow writer isolation and writer-failure shutdown | `HoroCliHostLifecycleTests` |
 | Headless transitive dependency rejection, aliases and LINK_ONLY edges | `HoroCliHeadlessDependencyPolicy`, production configure guard |
+| MCP cancellation after input, application work or a response write | `HoroCliMcpServeTests` checks that pending tool calls never reach the owner after a stop |
+| MCP deadlines with a stalled reader | `HoroCliMcpStdioContract` fills a POSIX pipe, keeps both ends open and checks that a 500 ms invocation limit produces exit 8 before the five-second write timeout |
 | MCP protocol channel isolation and bounded disconnect/shutdown | `HoroCliMcpServeTests`, `HoroCliMcpStdioContract` |
 | Equivalent real navigation publications and exactly one approved MCP mutation | `HoroNavigationBakeAdapterTests` |
 | Native project capture, cache publication and MCP approval barriers | `HoroNavigationNativeCliTests`, `cli_navigation_mcp_contract.py` |

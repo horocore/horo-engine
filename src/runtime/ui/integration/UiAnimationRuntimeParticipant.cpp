@@ -53,6 +53,7 @@ namespace Horo::Runtime {
             for (auto index = static_cast<std::size_t>(Ui::UiTimeDomain::EditorPreview); index < Ui::UiTimeDomainCount; ++index) {
                 controls->domains[index].available = enabled[index];
                 controls->domains[index].clock = clocks.domains[index].clock;
+                controls->domains[index].publishedPosition = clocks.domains[index].elapsed;
             }
             auto storage =
                 std::make_unique<Storage>(std::move(owner), std::move(source), std::move(config), std::move(ledger).Value(), controls);

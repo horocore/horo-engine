@@ -44,43 +44,50 @@ namespace Horo::Network {
                    left.supportedVersions.Contains(selected) && right.supportedVersions.Contains(selected);
         }
 
-        bool ValidManifest(const NetworkProductCapabilityManifest &product) {
-            if (product.contractVersion != NetworkProductCapabilityManifest::CurrentContractVersion || !product.build.IsValid() ||
-                !product.revision.IsValid() || product.platform >= NetworkTargetPlatform::Count || !ValidRoles(product.supportedRoles) ||
-                !product.profile.IsValid() || !product.profileRevision.IsValid() || product.providerCount > MaximumNetworkTargetProviders)
+        /** @brief Validate the active prefix before indexing either package record. */
+        bool ValidProviders(const std::array<NetworkPackagedTransport, MaximumNetworkTargetProviders> &providers, std::size_t count) {
+            if (count > providers.size())
                 return false;
-            if ((HasNetworkRoles(product.supportedRoles) && !product.includesNetworkRuntime) ||
-                (product.includesNetworkRuntime && !ValidProtocol(product.protocol)) ||
-                (!product.includesNetworkRuntime && product.providerCount != 0))
-                return false;
-            for (std::size_t index = 0; index < product.providerCount; ++index) {
-                const auto &provider = product.providers[index];
+            for (std::size_t index = 0; index < count; ++index) {
+                const auto &provider = providers[index];
                 if (!provider.id.IsValid() || provider.allowedPlatforms == 0 || (provider.allowedPlatforms & ~AllPlatforms) != 0 ||
                     !ValidateTransportCapabilities(provider.capabilities))
                     return false;
                 for (std::size_t earlier = 0; earlier < index; ++earlier) {
-                    if (product.providers[earlier].id == provider.id)
+                    if (providers[earlier].id == provider.id)
                         return false;
                 }
             }
             return true;
         }
 
+        /** @brief An excluded runtime cannot publish a protocol or a provider. */
+        bool ValidRuntimePolicy(const NetworkProductCapabilityManifest &product) {
+            if (product.includesNetworkRuntime)
+                return ValidProtocol(product.protocol);
+            return !HasNetworkRoles(product.supportedRoles) && product.providerCount == 0 &&
+                   product.protocol == NetworkProjectProtocolPolicy{};
+        }
+
+        bool ValidManifest(const NetworkProductCapabilityManifest &product) {
+            return product.contractVersion == NetworkProductCapabilityManifest::CurrentContractVersion && product.build.IsValid() &&
+                   product.revision.IsValid() && product.platform < NetworkTargetPlatform::Count && ValidRoles(product.supportedRoles) &&
+                   product.profile.IsValid() && product.profileRevision.IsValid() && ValidRuntimePolicy(product) &&
+                   ValidProviders(product.providers, product.providerCount);
+        }
+
         bool ValidInventory(const NetworkTargetPackageInventory &inventory) {
-            if (!inventory.build.IsValid() || inventory.platform >= NetworkTargetPlatform::Count || !ValidRoles(inventory.supportedRoles) ||
-                inventory.providerCount > MaximumNetworkTargetProviders)
+            return inventory.build.IsValid() && inventory.platform < NetworkTargetPlatform::Count && ValidRoles(inventory.supportedRoles) &&
+                   ValidProviders(inventory.providers, inventory.providerCount);
+        }
+
+        /** @brief Validate inert host facts without treating temporary lack of an owner pump as malformed evidence. */
+        bool ValidHostProvider(const NetworkHostTransportFact &provider) {
+            if (!provider.id.IsValid() || (provider.installed && !ValidateTransportCapabilities(provider.capabilities)) ||
+                (provider.hostSupported && !provider.installed) || (provider.configured && !provider.installed))
                 return false;
-            for (std::size_t index = 0; index < inventory.providerCount; ++index) {
-                if (!inventory.providers[index].id.IsValid() || inventory.providers[index].allowedPlatforms == 0 ||
-                    (inventory.providers[index].allowedPlatforms & ~AllPlatforms) != 0 ||
-                    !ValidateTransportCapabilities(inventory.providers[index].capabilities))
-                    return false;
-                for (std::size_t earlier = 0; earlier < index; ++earlier) {
-                    if (inventory.providers[earlier].id == inventory.providers[index].id)
-                        return false;
-                }
-            }
-            return true;
+            const auto &stream = provider.cooperativeStream;
+            return !stream || (stream->protocol.IsValid() && stream->versions.IsValid());
         }
 
         bool ValidHost(const NetworkTargetHostFacts &host) {
@@ -90,8 +97,7 @@ namespace Horo::Network {
                 return false;
             for (std::size_t index = 0; index < host.providerCount; ++index) {
                 const auto &provider = host.providers[index];
-                if (!provider.id.IsValid() || (provider.installed && !ValidateTransportCapabilities(provider.capabilities)) ||
-                    (provider.hostSupported && !provider.installed) || (provider.configured && !provider.installed))
+                if (!ValidHostProvider(provider))
                     return false;
                 for (std::size_t earlier = 0; earlier < index; ++earlier) {
                     if (host.providers[earlier].id == provider.id)
@@ -239,9 +245,8 @@ namespace Horo::Network {
             return std::nullopt;
         }
 
-        Rejection CheckRequirements(const NetworkTargetAssessment &assessment, const NetworkProjectSettings &project,
-                                    const NetworkProductCapabilityManifest &product, const NetworkTargetHostFacts &host,
-                                    const NetworkTargetRequirements &requirements) {
+        /** @brief Validate every mandatory role before considering provider-specific restrictions. */
+        Rejection CheckRequiredRoles(const NetworkTargetAssessment &assessment, const NetworkProjectSettings &project) {
             for (const auto &role : assessment.matrix.roles) {
                 if (!role.projectRequired)
                     continue;
@@ -252,6 +257,14 @@ namespace Horo::Network {
                 if (!role.hostSupported)
                     return Reject(assessment, {Role, HostUnsupported, ChooseSupportedHost, role.role});
             }
+            return std::nullopt;
+        }
+
+        Rejection CheckRequirements(const NetworkTargetAssessment &assessment, const NetworkProjectSettings &project,
+                                    const NetworkProductCapabilityManifest &product, const NetworkTargetHostFacts &host,
+                                    const NetworkTargetRequirements &requirements) {
+            if (const auto failed = CheckRequiredRoles(assessment, project))
+                return failed;
             if (!requirements.requiredProvider.IsValid())
                 return std::nullopt;
             if (!FindProduct(product, requirements.requiredProvider))
@@ -264,6 +277,12 @@ namespace Horo::Network {
             if (!requiredHost->hostSupported)
                 return Reject(assessment,
                               {Provider, HostUnsupported, ChooseSupportedHost, NetworkProjectRole::Count, requirements.requiredProvider});
+            if (requiredHost->cooperativeStream) {
+                for (const auto role : {NetworkProjectRole::ListenServer, NetworkProjectRole::DedicatedServer}) {
+                    if (ContainsNetworkProjectRole(requirements.requiredRoles, role))
+                        return Reject(assessment, {Provider, HostUnsupported, ChooseSupportedHost, role, requirements.requiredProvider});
+                }
+            }
             return std::nullopt;
         }
 
@@ -280,6 +299,45 @@ namespace Horo::Network {
             return std::nullopt;
         }
 
+        /** @brief Only ordered reliable messages are usable on this profile. A send cannot promise an independent deadline. */
+        bool OrderedStreamOnly(const TransportCapabilities &capabilities) {
+            return capabilities.delivery[static_cast<std::size_t>(DeliveryPolicy::ReliableOrdered)] == TransportSupport::Available &&
+                   std::ranges::count(capabilities.delivery, TransportSupport::Available) == 1 &&
+                   capabilities.deadlines != TransportSupport::Available;
+        }
+
+        /** @brief Apply explicit restrictions for this provider in addition to the product-wide protocol and project policy. */
+        Rejection CheckCooperativeStream(const NetworkTargetAssessment &assessment, const NetworkPackagedTransport &packaged,
+                                         const NetworkHostTransportFact &installed, const NetworkTargetSelection &selection,
+                                         ProtocolId protocol) {
+            if (!installed.cooperativeStream)
+                return std::nullopt;
+            const auto &stream = *installed.cooperativeStream;
+            if (selection.role != NetworkProjectRole::Client || !stream.ownerPumpAvailable)
+                return Reject(assessment, {Provider, HostUnsupported, ChooseSupportedHost, selection.role, selection.provider});
+            if (stream.protocol != protocol || !stream.versions.Contains(selection.protocolVersion))
+                return Reject(assessment, {Protocol, Incompatible, UpgradeProtocol, selection.role, selection.provider, protocol});
+            if (!OrderedStreamOnly(packaged.capabilities))
+                return Reject(assessment, {Provider, Incompatible, RebuildPackage, selection.role, selection.provider});
+            if (!OrderedStreamOnly(installed.capabilities))
+                return Reject(assessment, {Provider, Incompatible, SelectAvailableCapability, selection.role, selection.provider});
+            return std::nullopt;
+        }
+
+        /** @brief Check both provider descriptions against the same explicit project requirements before activation. */
+        Rejection CheckProviderCapabilities(const NetworkTargetAssessment &assessment, const NetworkProjectSettings &project,
+                                            const NetworkPackagedTransport &packaged, const NetworkHostTransportFact &installed,
+                                            const NetworkTargetSelection &selection) {
+            const auto role = selection.role;
+            if (!installed.configured || project.Transport().requirement != NetworkProjectTransportRequirement::Required)
+                return Reject(assessment, {Provider, ProjectUnavailable, ConfigureProject, role, selection.provider});
+            if (!Detail::TransportMeetsProject(packaged.capabilities, project))
+                return Reject(assessment, {Provider, Incompatible, RebuildPackage, role, selection.provider});
+            if (!Detail::TransportMeetsProject(installed.capabilities, project))
+                return Reject(assessment, {Provider, Incompatible, SelectAvailableCapability, role, selection.provider});
+            return CheckCooperativeStream(assessment, packaged, installed, selection, project.Protocol().protocol);
+        }
+
         Rejection CheckSelectedTransport(const NetworkTargetAssessment &assessment, const NetworkProjectSettings &project,
                                          const NetworkProductCapabilityManifest &product, const NetworkTargetHostFacts &host,
                                          const NetworkTargetSelection &selection) {
@@ -294,12 +352,28 @@ namespace Horo::Network {
                 return Reject(assessment, {Provider, NotInstalled, InstallTarget, role, selection.provider});
             if (!installed->hostSupported)
                 return Reject(assessment, {Provider, HostUnsupported, ChooseSupportedHost, role, selection.provider});
-            if (!installed->configured)
-                return Reject(assessment, {Provider, ProjectUnavailable, ConfigureProject, role, selection.provider});
-            if (!Detail::TransportMeetsProject(packaged->capabilities, project))
-                return Reject(assessment, {Provider, Incompatible, RebuildPackage, role, selection.provider});
-            if (!Detail::TransportMeetsProject(installed->capabilities, project))
-                return Reject(assessment, {Provider, Incompatible, SelectAvailableCapability, role, selection.provider});
+            return CheckProviderCapabilities(assessment, project, *packaged, *installed, selection);
+        }
+
+        /** @brief Reject unknown roles and lifecycle states before indexing the capability matrix. */
+        bool ValidRequest(const NetworkTargetRequirements &requirements, const NetworkTargetSelection &selection) {
+            return ValidRoles(requirements.requiredRoles) && selection.role < NetworkProjectRole::Count &&
+                   selection.lifecycle < NetworkTargetLifecycle::Count;
+        }
+
+        /** @brief Require an installed network runtime and an explicit provider before transport lookup. */
+        Rejection CheckRuntimeSelection(const NetworkTargetAssessment &assessment, const NetworkTargetPackageInventory &inventory,
+                                        const NetworkTargetHostFacts &host, const NetworkTargetRequirements &requirements,
+                                        const NetworkTargetSelection &selection) {
+            if (!inventory.includesNetworkRuntime)
+                return Reject(assessment, {NetworkRuntime, NotPackaged, RebuildPackage});
+            if (!host.networkRuntimeInstalled)
+                return Reject(assessment, {NetworkRuntime, NotInstalled, InstallTarget});
+            if (!selection.provider.IsValid() || !selection.protocolVersion.IsValid())
+                return Reject(assessment, {Input, Invalid, CorrectInput});
+            if (requirements.requiredProvider.IsValid() && requirements.requiredProvider != selection.provider)
+                return Reject(assessment,
+                              {Provider, NotSelected, SelectAvailableCapability, selection.role, requirements.requiredProvider});
             return std::nullopt;
         }
 
@@ -327,8 +401,7 @@ namespace Horo::Network {
                                                 const NetworkTargetPackageInventory &inventory, const NetworkTargetHostFacts &host,
                                                 const NetworkTargetRequirements &requirements, const NetworkTargetSelection &selection) {
         NetworkTargetAssessment assessment{};
-        if (!ValidManifest(product) || !ValidInventory(inventory) || !ValidHost(host) || !ValidRoles(requirements.requiredRoles) ||
-            selection.role >= NetworkProjectRole::Count || selection.lifecycle >= NetworkTargetLifecycle::Count)
+        if (!ValidManifest(product) || !ValidInventory(inventory) || !ValidHost(host) || !ValidRequest(requirements, selection))
             return Reject(assessment, {Input, Invalid, CorrectInput});
 
         assessment.matrix = MakeMatrix(project, product, inventory, host, requirements, selection);
@@ -339,19 +412,13 @@ namespace Horo::Network {
         if (const auto failed = CheckSelectedRole(assessment, project, product, host, selection))
             return *failed;
         if (selection.role == NetworkProjectRole::Standalone) {
-            if (selection.provider.IsValid() || selection.protocolVersion.IsValid())
+            if (selection.provider.IsValid() || selection.protocolVersion != ProtocolVersion{})
                 return Reject(assessment, {Input, Invalid, CorrectInput});
             assessment.diagnostic.reason = NetworkTargetFailureReason::None;
             return assessment;
         }
-        if (!inventory.includesNetworkRuntime)
-            return Reject(assessment, {NetworkRuntime, NotPackaged, RebuildPackage});
-        if (!host.networkRuntimeInstalled)
-            return Reject(assessment, {NetworkRuntime, NotInstalled, InstallTarget});
-        if (!selection.provider.IsValid() || !selection.protocolVersion.IsValid())
-            return Reject(assessment, {Input, Invalid, CorrectInput});
-        if (requirements.requiredProvider.IsValid() && requirements.requiredProvider != selection.provider)
-            return Reject(assessment, {Provider, NotSelected, SelectAvailableCapability, selection.role, requirements.requiredProvider});
+        if (const auto failed = CheckRuntimeSelection(assessment, inventory, host, requirements, selection))
+            return *failed;
         if (const auto failed = CheckSelectedTransport(assessment, project, product, host, selection))
             return *failed;
         if (const auto failed = CheckSelectedProtocol(assessment, project, product, host, selection))

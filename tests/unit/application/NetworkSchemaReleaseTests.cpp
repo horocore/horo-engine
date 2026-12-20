@@ -10,6 +10,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <utility>
 
 namespace Horo::Application {
@@ -21,9 +22,11 @@ namespace Horo::Application {
         using Network::TestSupport::RequireError;
 
         /** @brief Build one exact registered field so a cross-profile mismatch can identify its source. */
-        NetworkWireSchema FieldSchema(WireFixture &wire, ReplicationCondition condition) {
+        NetworkWireSchema FieldSchema(WireFixture &wire, ReplicationCondition condition, std::optional<FieldId> retired = {}) {
             auto schema = Network::TestSupport::Schema();
             schema.fields.front().condition = condition;
+            if (retired)
+                schema.tombstonedFields = {*retired};
             wire.inventory.declarations = {{schema}};
             wire.capture = ReplicationMetadataCapture::Build(wire.inventory, std::array{schema}, std::array{schema.owner}).Value();
             const std::array adapters{ReplicationSerializerDescriptor{.valueType = schema.fields.front().valueType,
@@ -43,8 +46,9 @@ namespace Horo::Application {
             Fixture target;
             ReleaseArtifactManifestData data;
 
-            explicit Package(NetworkProjectRole role, ReplicationCondition condition = ReplicationCondition::Always)
-                : schema(FieldSchema(wire, condition)), target(schema.HandshakeFingerprint()) {
+            explicit Package(NetworkProjectRole role, ReplicationCondition condition = ReplicationCondition::Always,
+                             std::optional<FieldId> retired = {})
+                : schema(FieldSchema(wire, condition, retired)), target(schema.HandshakeFingerprint()) {
                 const bool client = role == NetworkProjectRole::Client;
                 const bool dedicated = role == NetworkProjectRole::DedicatedServer;
                 auto settings = ParseNetworkProjectSettings(SerializeNetworkProjectSettings(target.project)).Value();
@@ -250,10 +254,22 @@ namespace Horo::Application {
             REQUIRE(std::filesystem::create_directory(tree.root / "notices"));
             tree.Write(tree.root / "notices/runtime.txt", "note");
             tree.Write(tree.root / ReleaseManifestFilename, tree.manifest.CanonicalJson());
+#if defined(__linux__) || defined(__APPLE__)
+            const auto launcher = tree.root / input.executable.path;
+            using std::filesystem::perms;
+            std::filesystem::permissions(launcher, perms::owner_exec, std::filesystem::perm_options::add);
+#endif
             ArchiveCheck archive;
             const auto verified = tree.Verify(archive);
             REQUIRE(verified.HasValue());
             REQUIRE(VerifyNetworkServerArtifact(input, verified.Value()).HasValue());
+#if defined(__linux__) || defined(__APPLE__)
+            SECTION("launcher lost its executable mode after verification") {
+                std::filesystem::permissions(launcher, perms::owner_exec | perms::group_exec | perms::others_exec,
+                                             std::filesystem::perm_options::remove);
+                REQUIRE(verified.Value().RevalidateTree(tree.manifest).HasValue());
+            }
+#endif
             SECTION("scene declaration changed") {
                 input.scene.canonicalJson = R"({"entry":72})";
             }
@@ -349,6 +365,142 @@ namespace Horo::Application {
             REQUIRE(result.HasValue());
             CHECK(result.Value().Data().signing == input.signing);
             CHECK(result.Value().Artifacts().size() == 4);
+        }
+
+        TEST_CASE("Offline automation checks both verified trees in canonical role order", "[network][schema][release][automation]") {
+            using enum NetworkReleasePhase;
+            using enum NetworkReleaseOutcome;
+            using Side = NetworkReleaseSide;
+
+            struct Progress final : INetworkReleaseProgress {
+                CancellationSource cancellation;
+                std::array<NetworkReleasePhase, 3> phases{};
+                std::size_t count{};
+                std::optional<NetworkReleasePhase> stop;
+                std::array<Side, 2> trees{};
+                std::size_t treeCount{};
+                Side stopTree{};
+
+                void CheckingTree(Side side) noexcept override {
+                    if (treeCount < trees.size())
+                        trees[treeCount] = side;
+                    ++treeCount;
+                    if (side == stopTree)
+                        cancellation.RequestCancellation();
+                }
+
+                void Started(NetworkReleasePhase phase) noexcept override {
+                    if (count < phases.size())
+                        phases[count] = phase;
+                    ++count;
+                    if (phase == stop)
+                        cancellation.RequestCancellation();
+                }
+            } progress;
+
+            Package client(NetworkProjectRole::Client);
+            Package server(NetworkProjectRole::DedicatedServer);
+            StagedPackage left(client);
+            StagedPackage right(server);
+            ArchiveCheck archive;
+            const auto checkedClient = left.Verify(archive);
+            const auto checkedServer = right.Verify(archive);
+            REQUIRE(checkedClient.HasValue());
+            REQUIRE(checkedServer.HasValue());
+            const NetworkReleaseArtifact first{client.Input(), left.manifest, checkedClient.Value()};
+            const NetworkReleaseArtifact second{server.Input(), right.manifest, checkedServer.Value()};
+            const auto verify = [&] {
+                return CheckNetworkReleasePair(first, second, progress.cancellation.Token(), &progress);
+            };
+
+            SECTION("entry point order and observation do not change terminal identity") {
+                const auto report = verify();
+                CHECK(report.outcome == Compatible);
+                CHECK(report.difference.kind == NetworkSchemaMismatch::None);
+                CHECK(report.client == NetworkArtifactIdentity{left.manifest.Data().candidate, left.manifest.Digest()});
+                CHECK(report.server == NetworkArtifactIdentity{right.manifest.Data().candidate, right.manifest.Digest()});
+                CHECK(report == CheckNetworkReleasePair(second, first));
+                CHECK(report.failedTree == Side::None);
+                Progress reversed;
+                CHECK(report == CheckNetworkReleasePair(second, first, {}, &reversed));
+                CHECK(progress.treeCount == 2);
+                CHECK(progress.trees == std::array{Side::Client, Side::Server});
+                CHECK(reversed.treeCount == progress.treeCount);
+                CHECK(reversed.trees == progress.trees);
+                REQUIRE(progress.count == 3);
+                CHECK(progress.phases == std::array{ResolveRoles, CompareSchemas, VerifyTrees});
+            }
+            SECTION("closed role set requires one client and one server") {
+                CHECK(CheckNetworkReleasePair(first, first) == NetworkReleaseReport{InvalidEvidence, ResolveRoles});
+                CHECK(CheckNetworkReleasePair(second, second) == NetworkReleaseReport{InvalidEvidence, ResolveRoles});
+            }
+            SECTION("pre-cancelled check does not publish progress") {
+                progress.cancellation.RequestCancellation();
+                CHECK(verify() == NetworkReleaseReport{Cancelled, ResolveRoles});
+                CHECK(progress.count == 0);
+            }
+            SECTION("cancellation at every phase suppresses remaining work and receipt identities") {
+                constexpr std::array phases{ResolveRoles, CompareSchemas, VerifyTrees};
+                for (std::size_t index = 0; index < phases.size(); ++index) {
+                    Progress step;
+                    step.stop = phases[index];
+                    const auto report = CheckNetworkReleasePair(second, first, step.cancellation.Token(), &step);
+                    CHECK(report == NetworkReleaseReport{Cancelled, phases[index]});
+                    CHECK(step.count == index + 1);
+                    CHECK(step.treeCount == 0);
+                }
+            }
+            SECTION("stale host selection fails before tree admission") {
+                auto stale = first;
+                stale.input.selection.expectedBuild = second.input.selection.expectedBuild;
+                CHECK(CheckNetworkReleasePair(stale, second) == NetworkReleaseReport{InvalidEvidence, CompareSchemas});
+            }
+            SECTION("a host can cancel before either tree without exposing the stale receipt") {
+                SECTION("before client verification") {
+                    progress.stopTree = Side::Client;
+                    StagedPackage::Write(left.root / "bin/game", "changed");
+                }
+                SECTION("between client and server verification") {
+                    progress.stopTree = Side::Server;
+                    StagedPackage::Write(right.root / "assets.horo", "changed");
+                }
+                const auto report = CheckNetworkReleasePair(second, first, progress.cancellation.Token(), &progress);
+                CHECK(report == NetworkReleaseReport{Cancelled, VerifyTrees});
+                CHECK(progress.treeCount == (progress.stopTree == Side::Client ? 1u : 2u));
+                CHECK(progress.cancellation.Token().IsCancellationRequested());
+            }
+            SECTION("a stale receipt for either artifact suppresses promotion") {
+                Side failed{};
+                SECTION("server archive changed") {
+                    failed = Side::Server;
+                    StagedPackage::Write(right.root / "assets.horo", "changed");
+                }
+                SECTION("client executable changed") {
+                    failed = Side::Client;
+                    StagedPackage::Write(left.root / "bin/game", "changed");
+                }
+                const NetworkReleaseReport expected{InvalidEvidence, VerifyTrees, {}, {}, {}, failed};
+                CHECK(verify() == expected);
+                CHECK(CheckNetworkReleasePair(second, first) == expected);
+                CHECK(progress.treeCount == (failed == Side::Client ? 1u : 2u));
+            }
+            SECTION("foreign receipt with valid declarations cannot be relabelled") {
+                NetworkReleaseArtifact wrong{server.Input(), right.manifest, checkedClient.Value()};
+                CHECK(CheckNetworkReleasePair(first, wrong) ==
+                      NetworkReleaseReport{InvalidEvidence, VerifyTrees, {}, {}, {}, Side::Server});
+            }
+            SECTION("listen server and client preserve exact incompatible member without leaking metadata") {
+                Package other(NetworkProjectRole::ListenServer, ReplicationCondition::OwnerOnly);
+                StagedPackage tree(other);
+                const auto receipt = tree.Verify(archive);
+                REQUIRE(receipt.HasValue());
+                const NetworkReleaseArtifact listen{other.Input(), tree.manifest, receipt.Value()};
+                const auto report = CheckNetworkReleasePair(listen, first);
+                CHECK(report.outcome == Incompatible);
+                CHECK(report.difference == NetworkSchemaDifference{NetworkSchemaMismatch::Field, 10, 1});
+                CHECK(report.server.manifest == tree.manifest.Digest());
+                CHECK(report == CheckNetworkReleasePair(first, listen));
+            }
         }
 
         TEST_CASE("Network compatibility smoke pins both artifact trees across verification order", "[network][schema][release][pair]") {
@@ -519,6 +671,10 @@ namespace Horo::Application {
             Package client(NetworkProjectRole::Client);
             Package server(NetworkProjectRole::DedicatedServer);
             NetworkSchemaDifference expected{};
+            SECTION("retired field identity") {
+                server = Package(NetworkProjectRole::DedicatedServer, ReplicationCondition::Always, FieldId::Create(41).Value());
+                expected = {NetworkSchemaMismatch::Field, 10, 41};
+            }
             SECTION("field condition") {
                 server = Package(NetworkProjectRole::DedicatedServer, ReplicationCondition::OwnerOnly);
                 expected = {NetworkSchemaMismatch::Field, 10, 1};
@@ -546,6 +702,48 @@ namespace Horo::Application {
             const auto difference = CompareNetworkSchemaReleases(client.Input(), left, server.Input(), right);
             REQUIRE(difference.HasValue());
             CHECK(difference.Value() == expected);
+        }
+
+        TEST_CASE("Dedicated server directories keep one portable spelling across nested siblings", "[network][release][server]") {
+            Package server(NetworkProjectRole::DedicatedServer);
+            const auto plan = ServerPlan();
+            auto input = ServerInput(server, plan);
+            input.libraries = {{"bin/Runtime/Net/a.so", ReleaseArtifactRole::Binary, 3, Sha256Digest{{2}}},
+                               {"bin/Runtime/Other/net/b.so", ReleaseArtifactRole::Binary, 4, Sha256Digest{{3}}},
+                               {"bin/Runtime/Net/Codec/c.so", ReleaseArtifactRole::Binary, 5, Sha256Digest{{4}}}};
+            REQUIRE(AssembleNetworkServerManifest(input).HasValue());
+            SECTION("nonadjacent libraries disagree on a nested directory") {
+                input.libraries.back().path = "bin/Runtime/net/Codec/c.so";
+            }
+            SECTION("different subtrees disagree on their common parent") {
+                input.libraries.back().path = "bin/runtime/Audio/c.so";
+            }
+            RequireError(AssembleNetworkServerManifest(input), NetworkErrors::NetworkTargetManifestInvalid);
+            std::ranges::reverse(input.libraries);
+            RequireError(AssembleNetworkServerManifest(input), NetworkErrors::NetworkTargetManifestInvalid);
+        }
+
+        TEST_CASE("Dedicated server files cannot also be portable package directories", "[network][release][server]") {
+            Package server(NetworkProjectRole::DedicatedServer);
+            const auto plan = ServerPlan();
+            auto input = ServerInput(server, plan);
+            input.libraries = {{"bin/game.helper", ReleaseArtifactRole::Binary, 3, Sha256Digest{{2}}},
+                               {"bin/game-assets/modules/transport.so", ReleaseArtifactRole::Binary, 4, Sha256Digest{{3}}}};
+            REQUIRE(AssembleNetworkServerManifest(input).HasValue());
+            SECTION("launcher becomes a parent despite intervening siblings in sort order") {
+                input.libraries.back().path = "bin/Game/modules/transport.so";
+            }
+            SECTION("launcher requires a directory occupied by a library") {
+                input.executable.path = "bin/GAME.helper/server";
+            }
+            SECTION("library becomes a parent of another library listed first") {
+                input.libraries.front().path = "bin/game-assets";
+                std::ranges::reverse(input.libraries);
+            }
+            SECTION("notice becomes a directory") {
+                input.notices.push_back({"notices/RUNTIME.txt/license", ReleaseArtifactRole::Notice, 2, Sha256Digest{{4}}});
+            }
+            RequireError(AssembleNetworkServerManifest(input), NetworkErrors::NetworkTargetManifestInvalid);
         }
     }  // namespace
 }  // namespace Horo::Application

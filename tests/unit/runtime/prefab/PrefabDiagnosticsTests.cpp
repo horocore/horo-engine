@@ -233,6 +233,25 @@ namespace Horo::Prefab {
             CHECK(retained.Value().DependencyChain().front().revision->projectVersion == version.Value());
         }
 
+        TEST_CASE("Prefab navigation paths cannot conceal a second source behind a path delimiter", "[prefab][diagnostics][navigation]") {
+            const auto error = MakeError(PrefabErrors::DocumentInvalid);
+            auto context = Context();
+            auto &path = context.source->absolutePath;
+            path.resize(MaximumPrefabDiagnosticSourcePathBytes, 'a');
+            const auto valid = MakePrefabDiagnosticRecord(PrefabDiagnosticCategory::Source, error, context);
+            REQUIRE(valid.HasValue());
+            const auto output = MakePrefabBuildOutputRecord(valid.Value());
+            REQUIRE(output.source.has_value());
+            CHECK(output.source->absolutePath == path);
+            for (const char delimiter : {'\0', '\r', '\n'}) {
+                path = "/project/assets/prefabs/player.prefab";
+                path.push_back(delimiter);
+                path += "/project/assets/prefabs/other.prefab";
+                RequireFailure(MakePrefabDiagnosticRecord(PrefabDiagnosticCategory::Source, error, context),
+                               PrefabErrors::DiagnosticInvalid);
+            }
+        }
+
         TEST_CASE("Prefab diagnostic construction rejects malformed identity, target and source context transactionally",
                   "[prefab][diagnostics]") {
             const auto error = MakeError(PrefabErrors::DocumentInvalid);

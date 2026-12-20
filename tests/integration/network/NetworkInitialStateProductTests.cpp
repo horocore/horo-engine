@@ -302,9 +302,11 @@ namespace Horo::Network {
         replacement.kind = NetworkWorldBindingKind::CommitTravel;
         const auto commit = EncodeNetworkWorldBinding(replacement).Value();
         control.payload.assign(commit.begin(), commit.end());
-        REQUIRE(binding->HandleAdmitted(context, control).HasValue());
+        control.sequence = Outgoing().sequence.Next().Value();
+        wire.Dispatch(EncodeMessageEnvelope(control, *setup.codecs).Value());
         manifest.payload = EncodeNetworkInitialStateManifest({replacement.worldSession, replacement.remoteEpoch, 24, {}}).Value();
-        REQUIRE(binding->HandleAdmitted(context, manifest).HasValue());
+        manifest.sequence = control.sequence.Next().Value();
+        wire.Dispatch(EncodeMessageEnvelope(manifest, *setup.codecs).Value());
         CHECK(admitted(22));  // Only the confirmed world can dispatch until the local safe point.
         SECTION("cancel discards only the candidate and its deadline") {
             SECTION("explicit request") {

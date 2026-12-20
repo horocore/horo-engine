@@ -317,6 +317,10 @@ namespace Horo::Runtime::Ui::BindingWriteTests {
         auto authority = fixture.Authority(0);
         authority->disposition = UiBindingWriteDisposition::Pending;
         fixture.Admit(fixture.store, 10, authority);
+        auto replacement = fixture.Store();
+        fixture.Admit(replacement, 10, authority);
+        const auto element = Stable<UiElementId>(2);
+        REQUIRE(replacement.ReloadCompatible(fixture.store, fixture.tree, fixture.tree, element));
         fixture.QueueCurrentChange();
         CHECK(Process(fixture.store, fixture.tree, fixture.layout).disposition == UiBindingWriteDisposition::Pending);
         authority->Revoke();
@@ -324,6 +328,8 @@ namespace Horo::Runtime::Ui::BindingWriteTests {
         REQUIRE(fixture.store.Find(fixture.tree, Stable<UiBindingId>(10)));
         authority->active = true;
         authority->disposition = UiBindingWriteDisposition::Ready;
+        CHECK_FALSE(replacement.ReloadCompatible(fixture.store, fixture.tree, fixture.tree, element));
+        CHECK_FALSE(fixture.store.ReloadCompatible(replacement, fixture.tree, fixture.tree, element));
         ErrorIs(fixture.store.BeginEdit(fixture.tree, Stable<UiBindingId>(10), fixture.Source(2)), UiErrors::BindingLifecycleUnavailable);
         CHECK_FALSE(Take(fixture.store.ProcessWrite(fixture.tree, fixture.layout)).has_value());
         CHECK(fixture.state->commits == 0);

@@ -19,7 +19,7 @@ horo_register_catch_test(HoroVirtualTextureArtifactTests LABELS "unit;assets;hea
 add_executable(HoroTerrainVirtualTextureTests unit/runtime/virtual_texture/LayerCookInputTests.cpp)
 target_compile_features(HoroTerrainVirtualTextureTests PRIVATE cxx_std_20)
 target_include_directories(HoroTerrainVirtualTextureTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
-target_link_libraries(HoroTerrainVirtualTextureTests PRIVATE HoroEngine::TerrainVirtualTexture)
+target_link_libraries(HoroTerrainVirtualTextureTests PRIVATE HoroEngine::TerrainVirtualTexture HoroEngine::VirtualTextureProvider)
 horo_register_catch_test(HoroTerrainVirtualTextureTests LABELS "unit;terrain;assets;headless")
 
 add_executable(HoroVirtualTexturePublicationTests unit/runtime/virtual_texture/PagePublicationTests.cpp)
@@ -30,6 +30,14 @@ target_link_libraries(HoroVirtualTexturePublicationTests PRIVATE
 horo_register_catch_test(HoroVirtualTexturePublicationTests LABELS "unit;assets;headless")
 
 add_executable(HoroVirtualTextureDemandTests
+        unit/runtime/virtual_texture/PageEvictionTests.cpp
+        support/AllocationProbe.cpp
+        unit/runtime/virtual_texture/PageDemandBudgetTests.cpp
+        unit/runtime/virtual_texture/PageDemandTests.cpp
+        unit/runtime/virtual_texture/PageHintTests.cpp
+        unit/runtime/virtual_texture/PagePriorityTests.cpp
+        unit/runtime/virtual_texture/PageFeedbackQualificationTests.cpp
+        unit/runtime/virtual_texture/PageFeedbackTests.cpp
         unit/runtime/virtual_texture/PageReadAdmissionTests.cpp
         unit/runtime/virtual_texture/PageReadGroupTests.cpp
 )
@@ -39,6 +47,7 @@ target_link_libraries(HoroVirtualTextureDemandTests PRIVATE HoroEngine::VirtualT
 horo_register_catch_test(HoroVirtualTextureDemandTests LABELS "unit;assets;headless")
 
 add_executable(HoroVirtualTextureProviderTests
+        support/AllocationProbe.cpp
         unit/runtime/virtual_texture/PageProviderTests.cpp
         unit/runtime/virtual_texture/PageReadJobTests.cpp
         unit/runtime/virtual_texture/PageReplayTests.cpp

@@ -60,9 +60,21 @@ namespace Horo::Network {
         const auto first = link.Predict(6);
         const auto bytes = link.Bytes();
         link.Predict(7);
-        const NetworkPhysicsCorrection correction{link.scope, link.Missing(6), first.hash, bytes};
+        NetworkPhysicsCorrection correction{link.scope, link.Missing(6), first.hash, bytes};
         const auto before = world.PublishedTick();
+        std::array<Physics::PhysicsStateSnapshotLease, 2> scratch;
+        SECTION("complete correction") {}
+        SECTION("no scratch slots remain for decoding") {
+            for (auto &lease : scratch)
+                lease = link.fixture.Capture();
+            REQUIRE(world.CaptureState().HasError());
+        }
+        SECTION("the old payload is incomplete") {
+            correction.canonical = correction.canonical.first(bytes.size() - 1);
+            correction.hash = ComputeSha256(correction.canonical);
+        }
         RequireError(link.history->RestoreCurrent(link.scope, world, correction), NetworkErrors::MessageDeliveryOutOfOrder);
+        CHECK(Take(link.history->Inspect(link.scope, 6)).hash == first.hash);
         CHECK(Physics::StateTest::SamePublication(before, world.PublishedTick()));
     }
 
@@ -220,7 +232,9 @@ namespace Horo::Network {
         RequireError(link.history->Inspect(link.scope, 7), NetworkErrors::MessageDeliveryExpired);
         RequireError(link.history->Reconcile(link.scope, world, 3, correction), NetworkErrors::MessageDeliveryDuplicate);
         correction = {link.scope, link.Missing(7), ComputeSha256(second), second};
-        report = Take(link.history->Reconcile(link.scope, world, 4, correction));
+        // The rejected duplicate must not consume this frame's one admitted replay.
+        report = Take(link.history->Reconcile(link.scope, world, 3, correction));
+        CHECK(report.outcome == NetworkPhysicsRecovery::Published);
         CHECK(report.commands == 1);
         CHECK(link.Bytes() == expected);
         correction = {link.scope, link.Missing(8), ComputeSha256(expected), expected};
@@ -263,6 +277,48 @@ namespace Horo::Network {
         CHECK(Physics::StateTest::SamePublication(before, world.PublishedTick()));
         CHECK(link.history->Reconcile(link.scope, world, 2, correction).HasError());
         CHECK(link.history->Inspect(link.scope, 8).HasError());
+    }
+
+    TEST_CASE("Replay budget recovery needs no free decoder slot", "[network][prediction]") {
+        auto limits = ReplayLimits();
+        limits.replay->totalCommands = 1;
+        auto reason = NetworkPhysicsRecovery::CommandLimit;
+        SECTION("tick limit") {
+            limits.replay->ticks = 1;
+            reason = NetworkPhysicsRecovery::TickLimit;
+        }
+        SECTION("aggregate command limit") {}
+        PredictionWorld link(limits);
+        auto &world = *link.fixture.world;
+        link.Predict(6);
+        const auto first = link.Bytes();
+        PredictMovement(link, 7);
+        PredictMovement(link, 8);
+        const auto before = world.PublishedTick();
+        const auto expected = link.Bytes();
+        const auto scratch = link.fixture.Capture();
+        REQUIRE(world.CaptureState().HasError());
+
+        const NetworkPhysicsCorrection correction{link.scope, link.Missing(6), ComputeSha256(first), first};
+        auto invalid = correction;
+        invalid.hash = {};
+        RequireError(link.history->Reconcile(link.scope, world, 1, invalid), NetworkErrors::MessageEnvelopeInvalid);
+        RequireError(link.history->Reconcile(link.scope, world, 1, correction), NetworkErrors::TransportBudgetCapacityExceeded);
+        CancellationSource stop;
+        stop.RequestCancellation();
+        RequireError(link.history->Reconcile(link.scope, world, 2, correction, stop.Token()), NetworkErrors::ReplicationWorldCancelled);
+        REQUIRE(link.history->Inspect(link.scope, 8).HasValue());
+
+        const auto result = link.history->Reconcile(link.scope, world, 3, correction);
+        REQUIRE(result.HasValue());
+        CHECK(result.Value().outcome == reason);
+        CHECK(result.Value().authoritative == 6);
+        CHECK(result.Value().target == 8);
+        CHECK(result.Value().commands == 0);
+        CHECK(Physics::StateTest::SamePublication(before, world.PublishedTick()));
+        CHECK(link.history->Inspect(link.scope, 8).HasError());
+        REQUIRE(scratch.IsValid());
+        CHECK(link.Bytes() == expected);
     }
 
     TEST_CASE("Replay admission bounds command storage and rejects a different fixed quantum", "[network][prediction]") {

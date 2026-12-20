@@ -7,6 +7,26 @@ namespace Horo::WorldStreaming {
     using SourcePlanning::Failure;
 
     namespace {
+        /** @brief Check canonical cell order and the last accepted generation for each reported cell. */
+        Result<void> ValidateResidencyFacts(const StreamingSourcePlannerState &state, const StreamingSourceOwnerToken &source,
+                                            std::span<const StreamingTravelResidencyFact> facts) {
+            std::optional<StreamingCellId> previous;
+            for (const auto &fact : facts) {
+                if (!fact.fence.IsValid() || fact.state > StreamingCellState::Failed ||
+                    (previous && !StreamingCellCanonicalLess{}(*previous, fact.fence.cell)))
+                    return Failure<void>(WorldStreamingErrors::SourceDescriptorInvalid);
+                if (fact.fence.partition != source.partition || fact.fence.epoch != source.epoch)
+                    return Failure<void>(WorldStreamingErrors::PartitionRegistryStale);
+                const auto membership = state.partition.Find(fact.fence.cell);
+                if (membership.HasError())
+                    return Result<void>::Failure(membership.ErrorValue());
+                if (fact.fence.generation.Value() < state.lookup[membership.Value().slot].latestResidencyGeneration)
+                    return Failure<void>(WorldStreamingErrors::PartitionRegistryStale);
+                previous = fact.fence.cell;
+            }
+            return Result<void>::Success();
+        }
+
         /** @brief Validates one bounded canonical projection before reading destination facts. */
         Result<void> ValidateEvidence(const StreamingSourcePlannerState &state, const StreamingSourceOwnerToken &source,
                                       const StreamingTravelResidencyEvidence &evidence, const std::uint64_t serviceTimeMilliseconds,
@@ -17,23 +37,11 @@ namespace Horo::WorldStreaming {
                 return Failure<void>(WorldStreamingErrors::SourceDescriptorInvalid);
             if (evidence.revision < state.latestResidencyRevision)
                 return Failure<void>(WorldStreamingErrors::PartitionRegistryStale);
-            // Polling an older clock must not revive a preload whose published plan already expired during staging.
-            if (serviceTimeMilliseconds < std::max(state.lastServiceTime, state.lastTravelPollTime) ||
-                evidence.sampledAtServiceMilliseconds > serviceTimeMilliseconds ||
+            // Service and travel polling share one clock for plan expiry.
+            if (serviceTimeMilliseconds < state.lastServiceTime || evidence.sampledAtServiceMilliseconds > serviceTimeMilliseconds ||
                 serviceTimeMilliseconds - evidence.sampledAtServiceMilliseconds > maximumEvidenceAgeMilliseconds)
                 return Failure<void>(WorldStreamingErrors::PartitionRegistryStale);
-            std::optional<StreamingCellId> previous;
-            for (const auto &fact : evidence.cells) {
-                if (!fact.fence.IsValid() || fact.state > StreamingCellState::Failed ||
-                    (previous && !StreamingCellCanonicalLess{}(*previous, fact.fence.cell)))
-                    return Failure<void>(WorldStreamingErrors::SourceDescriptorInvalid);
-                if (fact.fence.partition != source.partition || fact.fence.epoch != source.epoch)
-                    return Failure<void>(WorldStreamingErrors::PartitionRegistryStale);
-                if (const auto membership = state.partition.Find(fact.fence.cell); membership.HasError())
-                    return Result<void>::Failure(membership.ErrorValue());
-                previous = fact.fence.cell;
-            }
-            return Result<void>::Success();
+            return ValidateResidencyFacts(state, source, evidence.cells);
         }
 
         /** @brief Rank actual cell outcomes from least to most restrictive for the entire destination. */
@@ -85,6 +93,17 @@ namespace Horo::WorldStreaming {
             return result;
         }
 
+        /** @brief Advance cell generations, publication and clock together only after destination validation succeeds. */
+        void CommitResidencyEvidence(StreamingSourcePlannerState &state, const StreamingTravelResidencyEvidence &evidence,
+                                     const std::uint64_t serviceTimeMilliseconds) {
+            for (const auto &fact : evidence.cells) {
+                const auto slot = state.partition.Find(fact.fence.cell).Value().slot;
+                state.lookup[slot].latestResidencyGeneration = fact.fence.generation.Value();
+            }
+            state.latestResidencyRevision = evidence.revision;
+            state.lastServiceTime = serviceTimeMilliseconds;
+        }
+
         /** @brief A deadline changes only incomplete outcomes, never actual success or failure. */
         StreamingTravelReadiness TravelOutcome(DestinationState state, bool expired) noexcept {
             using enum StreamingTravelReadiness;
@@ -124,9 +143,7 @@ namespace Horo::WorldStreaming {
         if (!destination)
             return Failure<StreamingTravelReadiness>(WorldStreamingErrors::PartitionRegistryUnavailable);
 
-        // A failed validation must never supersede the last accepted residency publication.
-        state_->latestResidencyRevision = evidence.revision;
-        state_->lastTravelPollTime = serviceTimeMilliseconds;
+        CommitResidencyEvidence(*state_, evidence, serviceTimeMilliseconds);
         const bool expired = deadlineMilliseconds && serviceTimeMilliseconds >= *deadlineMilliseconds;
         return Result<StreamingTravelReadiness>::Success(TravelOutcome(*destination, expired));
     }

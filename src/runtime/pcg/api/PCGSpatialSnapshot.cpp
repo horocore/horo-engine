@@ -259,6 +259,11 @@ namespace Horo::PCG {
                 return Result<std::size_t>::Failure(Failure(PCGErrors::SpatialCapacityExceeded));
             return residentBytes;
         }
+
+        /** @brief Require a complete provider identity and epoch before comparing captured revisions. */
+        [[nodiscard]] bool HasSpatialIdentity(const PCGSpatialCurrentness &current) noexcept {
+            return current.provider.IsValid() && current.source.IsValid() && current.revision.IsValid() && current.originEpoch != 0;
+        }
     }  // namespace
 
     /** @copydoc PCGSpatialSnapshot::Id */
@@ -326,15 +331,16 @@ namespace Horo::PCG {
 
     /** @copydoc ReplacePCGSpatialSnapshot */
     Result<PCGSpatialSnapshot> ReplacePCGSpatialSnapshot(const PCGSpatialSnapshot &current, PCGSpatialSnapshotCandidate candidate) {
-        if (candidate.provenance.provider != current.Provenance().provider || candidate.provenance.source != current.Provenance().source ||
-            candidate.snapshot == current.Id() || candidate.provenance.revision <= current.Provenance().revision)
+        if (!current.IsValid() || candidate.provenance.provider != current.Provenance().provider ||
+            candidate.provenance.source != current.Provenance().source || candidate.snapshot == current.Id() ||
+            candidate.provenance.revision <= current.Provenance().revision)
             return Result<PCGSpatialSnapshot>::Failure(Failure(PCGErrors::SpatialReplacementInvalid));
         return CapturePCGSpatialSnapshot(std::move(candidate));
     }
 
     /** @copydoc ValidatePCGSpatialSnapshotCurrent */
     Result<void> ValidatePCGSpatialSnapshotCurrent(const PCGSpatialSnapshot &snapshot, const PCGSpatialCurrentness &current) {
-        if (!current.provider.IsValid() || !current.source.IsValid() || !current.revision.IsValid() || current.originEpoch == 0)
+        if (!snapshot.IsValid() || !HasSpatialIdentity(current))
             return Result<void>::Failure(Failure(PCGErrors::SpatialInputInvalid));
         if (snapshot.Provenance().provider != current.provider || snapshot.Provenance().source != current.source)
             return Result<void>::Failure(Failure(PCGErrors::IdentityUnknown));

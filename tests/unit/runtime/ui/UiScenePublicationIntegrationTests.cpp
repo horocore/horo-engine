@@ -446,6 +446,55 @@ TEST_CASE("Animated render extraction independent source with equal numeric line
     CHECK(snapshot.IsValid());
 }
 
+TEST_CASE("Animated render extraction measures each frame admission and publication as one attempt",
+          "[runtime_ui][animation][scene][publication][render_lifetime]") {
+    AnimatedExtraction setup;
+    for (const bool enabled : {false, true}) {
+        auto extractor = Take(UiRenderExtractor::Create({setup.view, setup.limits, 1, enabled}));
+        const auto invalid = extractor.Extract(setup.tree, setup.descriptor, setup.projection, UiAnimationFrameLease{});
+        REQUIRE(invalid.HasError());
+        CHECK(invalid.ErrorValue().code.Value() == UiErrors::HandleOwnerMismatch.code.Value());
+
+        auto descriptor = setup.descriptor;
+        ++descriptor.view.generation;
+        const auto missing = extractor.Extract(setup.tree, descriptor, setup.projection, setup.frame);
+        REQUIRE(missing.HasError());
+        CHECK(missing.ErrorValue().code.Value() == UiErrors::HandleOwnerMismatch.code.Value());
+
+        descriptor = setup.descriptor;
+        descriptor.interactionRevision = {};
+        const auto stale = extractor.Extract(setup.tree, descriptor, setup.projection, setup.frame);
+        REQUIRE(stale.HasError());
+        CHECK(stale.ErrorValue().code.Value() == UiErrors::RevisionStale.code.Value());
+        CHECK(extractor.CpuWorkStatistics().attempts == (enabled ? 3 : 0));
+        CHECK(extractor.CpuWorkStatistics().succeeded == 0);
+
+        REQUIRE(extractor.Extract(setup.tree, setup.descriptor, setup.projection, setup.frame).HasValue());
+        CHECK(extractor.CpuWorkStatistics().attempts == (enabled ? 4 : 0));
+        CHECK(extractor.CpuWorkStatistics().succeeded == (enabled ? 1 : 0));
+    }
+}
+
+TEST_CASE("Animated render extraction requires the exact view generation in the leased frame",
+          "[runtime_ui][animation][scene][publication][render_lifetime]") {
+    AnimatedExtraction setup;
+    auto descriptor = setup.descriptor;
+    descriptor.view = {Owner(), setup.view.slot, setup.view.generation + 1};
+    auto extractor = Take(UiRenderExtractor::Create({descriptor.view, setup.limits, 1}));
+    REQUIRE(setup.participant->Attach(descriptor.view, Config().viewport).HasValue());
+    REQUIRE(setup.host->RunFrame().HasValue());
+    const auto published = Take(setup.participant->Acquire());
+    const auto geometry = published.FindViewGeometry(descriptor.view);
+    REQUIRE(geometry.has_value());
+    const auto missing = extractor.Extract(setup.tree, descriptor, setup.projection, setup.frame);
+    REQUIRE(missing.HasError());
+    CHECK(missing.ErrorValue().code.Value() == UiErrors::HandleOwnerMismatch.code.Value());
+    CHECK(extractor.IsDrained());
+    descriptor.interactionRevision = geometry->layout.Descriptor().interaction;
+    const auto snapshot = Take(extractor.Extract(setup.tree, descriptor, setup.projection, published));
+    CHECK(snapshot.Descriptor().view == descriptor.view);
+}
+
 TEST_CASE("Animated render extraction same-issued frame copies extract and build without success allocations",
           "[runtime_ui][animation][scene][publication][render_lifetime]") {
     AnimatedExtraction setup;

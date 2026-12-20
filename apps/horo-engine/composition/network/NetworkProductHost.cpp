@@ -69,6 +69,11 @@ namespace Horo::Application::Internal {
             return mode_;
         }
 
+        /** @brief A queued or staged world migration cannot be advertised as a stable ready generation. */
+        bool ChangingWorlds() const noexcept {
+            return pending_ || mode_.TravelInProgress();
+        }
+
         Result<void> RequestTravel(const std::span<const Network::NetworkModeWorld> worlds,
                                    const std::optional<Network::NetworkOperationGeneration> session) {
             if (auto reconciled = sessions_->Reconcile(); reconciled.HasError())
@@ -76,7 +81,7 @@ namespace Horo::Application::Internal {
             if (!mode_.Active())
                 return Result<void>::Failure(
                     MakeError(Network::NetworkErrors::NetworkModeUnavailable, "A stopped product cannot request travel."));
-            if (mode_.TravelInProgress() || pending_ || travelFailure_ || worlds.empty() || worlds.size() > nextWorlds_.size())
+            if (ChangingWorlds() || travelFailure_ || worlds.empty() || worlds.size() > nextWorlds_.size())
                 return Result<void>::Failure(
                     MakeError(Network::NetworkErrors::NetworkModeInvalid, "Invalid or overlapping travel request."));
             std::ranges::copy(worlds, nextWorlds_.begin());
@@ -263,7 +268,8 @@ namespace Horo::Application::Internal {
                                            std::shared_ptr<NetworkDebuggerService> debugger, NetworkNativeRetirementPoll retirement,
                                            NetworkAiHealthSource aiHealth) noexcept
         : pollRetirement_(std::move(retirement)), aiHealth_(std::move(aiHealth)), debugger_(std::move(debugger)),
-          runtime_(std::move(runtime)), mode_(mode) {}
+          diagnosticSource_(debugger_ ? debugger_->Producer().Source() : Network::NetworkDiagnosticSource{}), runtime_(std::move(runtime)),
+          mode_(mode) {}
 
     NetworkProductHost::~NetworkProductHost() noexcept {
         try {
@@ -310,26 +316,103 @@ namespace Horo::Application::Internal {
                                                  inputs.pollRetirement, inputs.aiHealth));
     }
 
+    /** @copydoc NetworkProductHost::ServerHealth */
+    std::optional<NetworkServerHealth> NetworkProductHost::ServerHealth(Runtime::SceneRuntimeId scene) const {
+        if (std::this_thread::get_id() != owner_)
+            return std::nullopt;
+        using enum Runtime::RuntimeLifecycleState;
+        const auto state = runtime_->State();
+        const auto &sessions = mode_->Sessions();
+        NetworkServerHealth report;
+        report.deadline = drainDeadline_;
+        report.forced = forced_;
+        report.alive = state != Stopped;
+        report.unhealthy = failed_ || sessions.listenerFailed_;
+        report.draining = report.alive && (sessions.stopRequested_.load() || state == Stopping);
+        const auto server = sessions.server_.lock();
+        if (!server || state != Running)
+            return report;
+        const auto admission = server->ServerAdmission();
+        report.peers = admission.peers;
+        if (!admission.available || !sessions.listening_ || report.unhealthy || report.draining || mode_->ChangingWorlds())
+            return report;
+        const auto role = mode_->Mode().Role(Network::NetworkModeWorldKind::AuthorityServer, scene);
+        if (role.HasValue()) {
+            report.authority = role.Value();
+            report.ready = true;
+            report.accepting = admission.accepting;
+        }
+        return report;
+    }
+
+    /** @copydoc NetworkProductHost::BeginServerDrain */
+    bool NetworkProductHost::BeginServerDrain(const Network::NetworkModeRoleView &authority, std::uint64_t deadline) {
+        const auto report = ServerHealth(authority.scene);
+        if (!report || !report->ready || authority.role != Network::ReplicationExecutionRole::AuthorityServer ||
+            mode_->Mode().ValidateRole(authority).HasError())
+            return false;
+        auto &sessions = mode_->Sessions();
+        const auto now = sessions.Sample(false);
+        if (now.HasError()) {
+            // The admission clock latches failure. Withdraw readiness before another supervisor can sample it.
+            failed_ = true;
+            sessions.StopAccepting();
+            return false;
+        }
+        if (deadline < now.Value())
+            return false;
+        sessions.StopAccepting();
+        drainDeadline_ = deadline;
+        return true;
+    }
+
+    /** @copydoc NetworkProductHost::DrainComplete */
+    bool NetworkProductHost::DrainComplete() {
+        auto &sessions = mode_->Sessions();
+        const auto server = sessions.server_.lock();
+        const auto load = server ? server->ServerAdmission() : Network::NetworkServerAdmission{};
+        if (!load.peers)
+            return true;
+        const auto now = sessions.Sample(false);
+        if (now.HasValue() && now.Value() < drainDeadline_)
+            return false;
+        failed_ |= now.HasError();
+        forced_ = load.peers;
+        return true;
+    }
+
     Result<void> NetworkProductHost::Startup() {
+        const bool initializing = runtime_->State() == Runtime::RuntimeLifecycleState::Created && !mode_->Sessions().stopRequested_.load();
         auto started = runtime_->Startup();
+        if (started.HasError() && initializing)
+            failed_ = true;
         if (debugger_ && started.HasValue())
-            (void)debugger_->Publish(debugger_->Producer().Source());
+            (void)debugger_->Publish(diagnosticSource_);
         return started;
     }
 
     Result<void> NetworkProductHost::RunFrame() {
+        if (drainDeadline_ && DrainComplete()) {
+            Shutdown();
+            return Result<void>::Failure(MakeError(Network::NetworkErrors::SessionShuttingDown));
+        }
+        const bool requested = mode_->Sessions().stopRequested_.load();
         auto advanced = runtime_->RunFrame();
+        if (advanced.HasError() && !requested)
+            failed_ = true;
         if (debugger_ && advanced.HasValue())
-            (void)debugger_->Publish(debugger_->Producer().Source());
+            (void)debugger_->Publish(diagnosticSource_);
         return advanced;
     }
 
     Result<void> NetworkProductHost::RequestTravel(const std::span<const Network::NetworkModeWorld> worlds,
                                                    const std::optional<Network::NetworkOperationGeneration> session) {
+        if (mode_->Sessions().stopRequested_.load())
+            return Result<void>::Failure(MakeError(Network::NetworkErrors::NetworkModeShuttingDown));
         auto requested = mode_->RequestTravel(worlds, session);
         // Travel revokes the old scene publication before any replacement scene is exposed.
-        if (debugger_ && requested.HasValue())
-            debugger_->Producer().Detach();
+        if (requested.HasValue())
+            DetachDebugger();
         return requested;
     }
 
@@ -382,6 +465,7 @@ namespace Horo::Application::Internal {
     }
 
     void NetworkProductHost::RequestShutdown() const noexcept {
+        mode_->Sessions().stopRequested_.store(true);
         if (runtime_)
             runtime_->RequestShutdown();
     }
@@ -396,9 +480,15 @@ namespace Horo::Application::Internal {
         return pollRetirement_(maximumNativeRecords);
     }
 
-    void NetworkProductHost::Shutdown() noexcept {
-        if (debugger_)
+    /** @copydoc NetworkProductHost::DetachDebugger */
+    void NetworkProductHost::DetachDebugger() noexcept {
+        if (debugger_ && debugger_->Producer().Source() == diagnosticSource_)
             debugger_->Producer().Detach();
+    }
+
+    void NetworkProductHost::Shutdown() noexcept {
+        mode_->Sessions().StopAccepting();
+        DetachDebugger();
         if (runtime_ != nullptr)
             runtime_->Shutdown();
     }

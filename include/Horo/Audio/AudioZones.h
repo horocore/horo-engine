@@ -27,6 +27,11 @@ namespace Horo::Audio {
     struct AudioZoneTarget final {
         AudioParameterAddress address;
         float value{};
+
+        /** @brief Check address shape and zone units. @return True for a bounded send gain or a finite DSP value.
+         * The prepared graph binding supplies any narrower parameter range.
+         */
+        [[nodiscard]] bool IsValid() const noexcept;
     };
 
     /** @brief Per-generation region. Geometry and intersections remain with the extraction owner. */

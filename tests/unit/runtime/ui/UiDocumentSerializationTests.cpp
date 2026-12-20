@@ -4,6 +4,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
+#include <limits>
 #include <nlohmann/json.hpp>
 #include <ranges>
 #include <string>
@@ -227,6 +228,118 @@ namespace Horo::Runtime::Ui {
             REQUIRE(decoded.Value().LocalizedAssets()[1].FallbackPolicy() == UiLocalizedAssetFallbackPolicy::Omit);
             REQUIRE_FALSE(decoded.Value().LocalizedAssets()[1].NeutralAsset().has_value());
             REQUIRE(SerializeUiDocument(decoded.Value()).Value() == encoded.Value());
+        }
+
+        TEST_CASE("Runtime UI reference metadata must match its declared kind", "[runtime_ui][document][serialization][fuzz]") {
+            const auto original = MakeTypedValueDocument();
+            const auto bytes = SerializeUiDocument(original).Value();
+            auto document = nlohmann::json::parse(bytes);
+            auto &element = document.at("elements").at(0);
+            const auto reject = [&] {
+                const auto decoded = DeserializeUiDocument(document.dump());
+                REQUIRE(decoded.HasError());
+                CHECK(decoded.ErrorValue().code.Value() == UiErrors::DocumentReferenceInvalid.code.Value());
+            };
+            for (auto &reference : element.at("references")) {
+                CAPTURE(reference.at("kind"));
+                const auto saved = reference;
+                if (reference.at("kind") == "asset")
+                    reference.erase("expectedType");
+                else
+                    reference["expectedType"] = "core.texture";
+                reject();
+                reference = saved;
+            }
+
+            auto &property = element.at("properties").at(3);
+            REQUIRE(property.at("key") == "reference");
+            auto &nested = property.at("value").at("value");
+            nested["expectedType"] = nlohmann::json::object();
+            reject();
+            nested.erase("expectedType");
+            CHECK(SerializeUiDocument(original).Value() == bytes);
+            const auto retry = DeserializeUiDocument(document.dump());
+            REQUIRE(retry.HasValue());
+            CHECK(SerializeUiDocument(retry.Value()).Value() == bytes);
+        }
+
+        TEST_CASE("Signed UI properties preserve integer boundaries and reject unsigned overflow",
+                  "[runtime_ui][document][serialization][fuzz]") {
+            auto document = nlohmann::json::parse(SerializeUiDocument(MakeTypedValueDocument()).Value());
+            auto &property = document.at("elements").at(0).at("properties").at(1);
+            REQUIRE(property.at("key") == "integer");
+            auto &value = property.at("value").at("value");
+            constexpr auto maximum = std::numeric_limits<std::int64_t>::max();
+            for (const auto boundary : {std::numeric_limits<std::int64_t>::min(), maximum}) {
+                CAPTURE(boundary);
+                value = boundary;
+                const auto decoded = DeserializeUiDocument(document.dump());
+                REQUIRE(decoded.HasValue());
+                CHECK(nlohmann::json::parse(SerializeUiDocument(decoded.Value()).Value()) == document);
+            }
+            for (const auto overflow : {static_cast<std::uint64_t>(maximum) + 1, std::numeric_limits<std::uint64_t>::max()}) {
+                CAPTURE(overflow);
+                value = overflow;
+                const auto decoded = DeserializeUiDocument(document.dump());
+                REQUIRE(decoded.HasError());
+                CHECK(decoded.ErrorValue().code.Value() == UiErrors::DocumentSerializationInvalid.code.Value());
+            }
+        }
+
+        TEST_CASE("Localized integer arguments reject unsigned overflow before formatting",
+                  "[runtime_ui][document][serialization][localization]") {
+            constexpr auto maximum = std::numeric_limits<std::int64_t>::max();
+            auto document = nlohmann::json::parse(SerializeUiDocument(MakeDocument()).Value());
+            auto &argument = document.at("localizedTexts").at(0).at("arguments").at(0).at("value");
+            for (const auto *type : {"int", "dateTime", "duration"}) {
+                CAPTURE(type);
+                argument["type"] = type;
+                argument["value"] = maximum;
+                const auto valid = DeserializeUiDocument(document.dump());
+                REQUIRE(valid.HasValue());
+                const auto roundTrip = nlohmann::json::parse(SerializeUiDocument(valid.Value()).Value());
+                CHECK(roundTrip.at("localizedTexts").at(0).at("arguments").at(0).at("value") == argument);
+
+                argument["value"] = static_cast<std::uint64_t>(maximum) + 1;
+                const auto overflow = DeserializeUiDocument(document.dump());
+                REQUIRE(overflow.HasError());
+                CHECK(overflow.ErrorValue().code.Value() == UiErrors::LocalizedArgumentInvalid.code.Value());
+            }
+        }
+
+        TEST_CASE("Localized source fields share the configured text bound across serialization and migration",
+                  "[runtime_ui][document][serialization][localization]") {
+            constexpr UiDocumentSchemaVersion legacy{1, 0};
+            const std::array steps{UiDocumentMigrationStep{legacy, CurrentUiDocumentSchemaVersion, &UpgradeToCurrent}};
+            auto wire = nlohmann::json::parse(SerializeUiDocument(MakeDocument(legacy)).Value());
+            auto &message = wire.at("localizedTexts").at(0);
+            std::size_t bytes = 65;
+            SECTION("fallback") {
+                message["fallback"] = std::string(bytes, 'x');
+            }
+            SECTION("typed text argument") {
+                message.at("arguments").at(0)["value"] = {{"type", "text"}, {"value", std::string(bytes, 'x')}};
+            }
+            SECTION("localization key") {
+                message["localKey"] = std::string(bytes, 'a');
+            }
+            SECTION("localized asset UUID") {
+                bytes = Asset(6).ToString().size();
+            }
+            const auto payload = wire.dump();
+            UiDocumentSerializationLimits limits;
+            limits.maximumTextBytes = bytes;
+            const auto source = DeserializeUiDocument(payload, limits);
+            REQUIRE(source.HasValue());
+            const auto original = SerializeUiDocument(source.Value(), limits);
+            REQUIRE(original.HasValue());
+            REQUIRE(MigrateUiDocument(source.Value(), CurrentUiDocumentSchemaVersion, steps, limits).HasValue());
+
+            --limits.maximumTextBytes;
+            CHECK(DeserializeUiDocument(payload, limits).HasError());
+            CHECK(SerializeUiDocument(source.Value(), limits).HasError());
+            CHECK(MigrateUiDocument(source.Value(), CurrentUiDocumentSchemaVersion, steps, limits).HasError());
+            CHECK(SerializeUiDocument(source.Value()).Value() == original.Value());
         }
 
         TEST_CASE("Runtime UI localized document serialization rejects invalid policy and typed argument payloads",

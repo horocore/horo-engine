@@ -14,6 +14,7 @@ namespace Horo::Tests::OpenXR {
         bool advertisesQuad{};
         bool invalidQuadView{};
         bool duplicateQuadBlend{};
+        std::span<const XrEnvironmentBlendMode> stereoBlendModes;
         std::uint32_t spaces{2};
         std::uint32_t formats{2};
         std::span<const std::int64_t> formatPublication;
@@ -168,10 +169,15 @@ namespace Horo::Tests::OpenXR {
                                                          const std::uint32_t capacity, std::uint32_t *count,
                                                          XrEnvironmentBlendMode *values) {
             const bool quad = type == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO_WITH_FOVEATED_INSET;
-            *count = quad ? 2 : 1;
+            const auto stereo = active->stereoBlendModes;
+            *count = quad ? 2U : (stereo.empty() ? 1U : static_cast<std::uint32_t>(stereo.size()));
             const std::string_view phase = quad ? "quad-blend-modes" : "blend-modes";
             if (capacity < *count)
                 return capacity == 0 ? Record(phase) : XR_ERROR_SIZE_INSUFFICIENT;
+            if (!quad && !stereo.empty()) {
+                std::ranges::copy(stereo, values);
+                return Record(phase);
+            }
             values[0] = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
             if (quad)
                 values[1] = active->duplicateQuadBlend ? XR_ENVIRONMENT_BLEND_MODE_OPAQUE : XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND;

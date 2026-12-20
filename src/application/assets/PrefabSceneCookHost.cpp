@@ -36,6 +36,21 @@ namespace Horo::Application {
                 return verified;
             return request.assets.validateHostInputs ? request.assets.validateHostInputs() : Result<void>::Success();
         }
+
+        /** @brief Pin bounded cook inputs before the first progress callback can change the caller's request. */
+        Result<PrefabSceneCookRequest> CaptureCookRequest(const PrefabSceneCookRequest &request, bool hasCatalog,
+                                                          const CancellationToken &cancellation) {
+            if (cancellation.IsCancellationRequested())
+                return Result<PrefabSceneCookRequest>::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
+            if (!request.assets.target.IsValid())
+                return Result<PrefabSceneCookRequest>::Failure(MakeError(AssetCookTargetErrors::Invalid));
+            if (!hasCatalog || !request.assets.publicationFiles || !request.assets.newPublicationOperationId ||
+                request.runtimePrefabRoots.size() > request.assets.limits.maximumAssets)
+                return Result<PrefabSceneCookRequest>::Failure(MakeError(PrefabSceneCookErrors::Invalid));
+            if (const auto limits = Prefab::PrefabLimitProfile::Create(request.prefabPolicy); limits.HasError())
+                return Result<PrefabSceneCookRequest>::Failure(limits.ErrorValue());
+            return Result<PrefabSceneCookRequest>::Success(request);
+        }
     }  // namespace
 
     /** @brief Owns redacted prefab preparation evidence until the same activity transfers to AssetCook. */
@@ -123,10 +138,12 @@ namespace Horo::Application {
 
     /** @copydoc PrefabSceneCookHost::CookImpl */
     Result<Assets::AssetCookReport> PrefabSceneCookHost::CookImpl(const PrefabSceneCookRequest &request,
-                                                                  const CancellationToken &cancellation,
+                                                                  const CancellationToken cancellation,
                                                                   const Release::ReleaseExecutionPlan *releasePlan) {
-        if (request.failedSource)
-            request.failedSource->reset();
+        auto *const failedSource = request.failedSource;
+        if (failedSource)
+            failedSource->reset();
+        auto captured = CaptureCookRequest(request, catalog_ != nullptr, cancellation);
         auto activity = Assets::AssetCookActivity::Begin(request.assets, cancellation, "Cook prefabs and scenes", "prefab.preflight");
         if (activity.HasError())
             return Result<Assets::AssetCookReport>::Failure(activity.ErrorValue());
@@ -134,41 +151,36 @@ namespace Horo::Application {
         auto result = [&]() -> Result<Assets::AssetCookReport> {
             if (cancellation.IsCancellationRequested())
                 return Result<Assets::AssetCookReport>::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
-            if (!request.assets.target.IsValid())
-                return Result<Assets::AssetCookReport>::Failure(MakeError(AssetCookTargetErrors::Invalid));
-            if (!catalog_ || !request.assets.publicationFiles || !request.assets.newPublicationOperationId ||
-                request.runtimePrefabRoots.size() > request.assets.limits.maximumAssets)
-                return Result<Assets::AssetCookReport>::Failure(MakeError(PrefabSceneCookErrors::Invalid));
-            if (const auto limits = Prefab::PrefabLimitProfile::Create(request.prefabPolicy); limits.HasError())
-                return Result<Assets::AssetCookReport>::Failure(limits.ErrorValue());
-            auto attempt = request.assets.newPublicationOperationId();
+            if (captured.HasError())
+                return Result<Assets::AssetCookReport>::Failure(captured.ErrorValue());
+            auto effective = std::move(captured).Value();
+            auto attempt = effective.assets.newPublicationOperationId();
             if (attempt.HasError())
                 return Result<Assets::AssetCookReport>::Failure(attempt.ErrorValue());
-            if (auto projectLease =
-                    mutations_.TryAcquire({request.assets.sourceRoot, Editor::ProjectMutationOwner::Asset, attempt.Value().ToString()});
-                projectLease.HasError())
+            if (cancellation.IsCancellationRequested())
+                return Result<Assets::AssetCookReport>::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
+            auto projectLease =
+                mutations_.TryAcquire({effective.assets.sourceRoot, Editor::ProjectMutationOwner::Asset, attempt.Value().ToString()});
+            if (projectLease.HasError())
                 return Result<Assets::AssetCookReport>::Failure(projectLease.ErrorValue());
-            else {
-                const auto settings = LoadPrefabProjectSettings(request.assets.sourceRoot);
-                if (settings.HasError())
-                    return Result<Assets::AssetCookReport>::Failure(settings.ErrorValue());
-                auto values = PrefabPolicyFieldValues(request.prefabPolicy);
-                const auto projectValues = PrefabPolicyFieldValues(settings.Value().settings->Limits().Policy());
-                for (std::size_t index = 0; index < values.size(); ++index)
-                    values[index] = std::min(values[index], projectValues[index]);
-                const auto validated = ValidatePrefabPolicyValues(values);
-                if (!validated.profile)
-                    return Result<Assets::AssetCookReport>::Failure(MakeError(Prefab::PrefabErrors::LimitProfileInvalid));
-                auto effective = request;
-                effective.prefabPolicy = validated.profile->Policy();
-                return CookWithProjectLease(effective, *validated.profile, settings.Value().identity, cancellation, releasePlan,
-                                            diagnostics, std::move(projectLease).Value());
-            }
+            const auto settings = LoadPrefabProjectSettings(effective.assets.sourceRoot);
+            if (settings.HasError())
+                return Result<Assets::AssetCookReport>::Failure(settings.ErrorValue());
+            auto values = PrefabPolicyFieldValues(effective.prefabPolicy);
+            const auto projectValues = PrefabPolicyFieldValues(settings.Value().settings->Limits().Policy());
+            for (std::size_t index = 0; index < values.size(); ++index)
+                values[index] = std::min(values[index], projectValues[index]);
+            const auto validated = ValidatePrefabPolicyValues(values);
+            if (!validated.profile)
+                return Result<Assets::AssetCookReport>::Failure(MakeError(Prefab::PrefabErrors::LimitProfileInvalid));
+            effective.prefabPolicy = validated.profile->Policy();
+            return CookWithProjectLease(effective, *validated.profile, settings.Value().identity, cancellation, releasePlan, diagnostics,
+                                        std::move(projectLease).Value());
         }();
         if (result.HasError()) {
             diagnostics.Fail(result.ErrorValue());
-            if (request.failedSource && diagnostics.failedSource)
-                *request.failedSource = std::move(diagnostics.failedSource);
+            if (failedSource && diagnostics.failedSource)
+                *failedSource = std::move(diagnostics.failedSource);
         }
         return result;
     }
@@ -230,13 +242,13 @@ namespace Horo::Application {
         if (request.assets.sourceRoot != plan.ProjectRoot())
             return Result<Release::ReleaseCookedPayload>::Failure(MakeError(PrefabSceneCookErrors::Invalid));
         PrefabSceneCookRequest releaseRequest = request;
-        releaseRequest.assets.validateHostInputs = [&plan, &facts, &request] {
+        releaseRequest.assets.validateHostInputs = [&plan, &facts, validate = std::move(releaseRequest.assets.validateHostInputs)] {
             auto current = facts.Capture(plan);
             if (current.HasError())
                 return Result<void>::Failure(current.ErrorValue());
             if (!Release::ValidateReleaseInputFreeze(plan, current.Value()).empty())
                 return Result<void>::Failure(MakeError(PrefabSceneCookErrors::Stale));
-            return request.assets.validateHostInputs ? request.assets.validateHostInputs() : Result<void>::Success();
+            return validate ? validate() : Result<void>::Success();
         };
         auto cooked = CookImpl(releaseRequest, cancellation, &plan);
         if (cooked.HasError())

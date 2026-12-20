@@ -126,22 +126,26 @@ namespace Horo::Editor {
                 .clipped = depthClipped || bounds.minimum != cropped.minimum || bounds.maximum != cropped.maximum};
     }
 
-    /** @brief Compares positive projected area against each other explicitly requested visible target. */
-    inline void MeasureInspectionViewportOverlaps(std::span<InspectedVisualIssues> rows) {
-        for (auto &source : rows) {
-            if (!source.regionBounds)
+    /** @brief Selects the largest positive visible intersection, retaining request order on ties. */
+    inline std::optional<InspectionViewportOverlap> LargestInspectionOverlap(const InspectedVisualIssues &source,
+                                                                             std::span<const InspectedVisualIssues> rows) {
+        if (!source.regionBounds)
+            return std::nullopt;
+        InspectionViewportOverlap strongest{};
+        for (const auto &peer : rows) {
+            if (peer.object == source.object || !peer.regionBounds)
                 continue;
-            double strongest{};
-            for (const auto &peer : rows) {
-                if (peer.object == source.object || !peer.regionBounds)
-                    continue;
-                const auto area = InspectionRectArea(IntersectInspectionRect(*source.regionBounds, *peer.regionBounds));
-                if (area > strongest) {
-                    strongest = area;
-                    source.largestOverlap = InspectionViewportOverlap{peer.object, area};
-                }
-            }
+            const auto area = InspectionRectArea(IntersectInspectionRect(*source.regionBounds, *peer.regionBounds));
+            if (area > strongest.area)
+                strongest = {peer.object, area};
         }
+        return strongest.area > 0.0 ? std::optional{strongest} : std::nullopt;
+    }
+
+    /** @brief Replaces each overlap with the measurement from this viewport sample. */
+    inline void MeasureInspectionViewportOverlaps(std::span<InspectedVisualIssues> rows) {
+        for (auto &source : rows)
+            source.largestOverlap = LargestInspectionOverlap(source, rows);
     }
 
     /** @brief Measures finite world AABBs. For an overlapping axis, both nearest points use the same shared coordinate. */

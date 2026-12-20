@@ -4,6 +4,7 @@
 
 #include <array>
 #include <limits>
+#include <utility>
 
 namespace Horo::Runtime::Ui::ReloadTests {
     namespace {
@@ -188,6 +189,50 @@ namespace Horo::Runtime::Ui::ReloadTests {
             CHECK_FALSE(rig.Layer(first).focus->CurrentFocus().Value());
             rig.ExpectEligibleDefault(second);
             REQUIRE(rig.owner.Dismiss(local).HasValue());
+            rig.ExpectEligibleDefault(first);
+            rig.ExpectEligibleDefault(second);
+        }
+
+        TEST_CASE("Split-screen overlays refuse foreign focus and geometry after admission", "[runtime_ui][overlay][split_screen]") {
+            OverlayRig rig;
+            const auto left = Options(1);
+            auto right = Options(2);
+            right.view = {Owner(), 99, 1};
+            bool swapLayout = false;
+            SECTION("Different players exchange focus graphs") {
+                right.player = UiFocusPlayerId{Owner(), 99, 1};
+            }
+            SECTION("The same player exchanges focus graphs across views") {}
+            SECTION("The same player exchanges layout snapshots with equal interaction revisions") {
+                swapLayout = true;
+            }
+            const auto first = rig.Show(left);
+            const auto second = rig.Show(right, UiModalExclusivity::None, {Owner(), 501, 1});
+            rig.Present(first, left);
+            rig.Present(second, right);
+            auto leftCapture = rig.Capture(first, left);
+            auto rightCapture = rig.Capture(second, right);
+            const auto exchange = [&] {
+                if (swapLayout)
+                    std::swap(rig.Layer(first).layout, rig.Layer(second).layout);
+                else
+                    std::swap(rig.Layer(first).focus, rig.Layer(second).focus);
+            };
+            exchange();
+            CHECK(rig.owner.InputStatus(first) == UiOverlayInputStatus::Retired);
+            CHECK(rig.owner.InputStatus(second) == UiOverlayInputStatus::Retired);
+            std::array<UiOverlayLayerSnapshot, 2> snapshot{};
+            snapshot[0].order = 777;
+            REQUIRE(rig.owner.Snapshot(snapshot).HasError());
+            CHECK(snapshot[0].order == 777);
+
+            const auto modal = rig.Show(Options(3, UiPresentationBand::Modal), UiModalExclusivity::Viewport);
+            CHECK_FALSE(leftCapture.IsActive());
+            CHECK(rightCapture.IsActive());
+            CHECK(rig.Layer(first).focus->CurrentFocus().Value().has_value());
+            CHECK(rig.Layer(second).focus->CurrentFocus().Value().has_value());
+            REQUIRE(rig.owner.Dismiss(modal).HasValue());
+            exchange();
             rig.ExpectEligibleDefault(first);
             rig.ExpectEligibleDefault(second);
         }

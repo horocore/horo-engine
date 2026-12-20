@@ -42,6 +42,35 @@ TEST_CASE("All hosts preserve the same application error across stable presentat
     }
 }
 
+TEST_CASE("MCP and CLI retain only the approved outer message through nested host failures", "[hosts][errors][mcp]") {
+    auto mappings = Mappings();
+    mappings[3].discloseRootDetail = true;
+    SECTION("only the nested error has a disclosure mapping") {}
+    SECTION("the outer error also permits disclosure") {
+        mappings[0].discloseRootDetail = true;
+    }
+    const auto translator = ErrorTranslator::Create(Registry(), mappings);
+    REQUIRE(translator);
+    const auto outer = WithCause(MakeError(Descriptors[0], "Tool request stopped"), FullCauseChain());
+    const auto translated = translator->Translate(outer, ErrorDetail::HostPolicy);
+    REQUIRE(translated);
+    const auto wire = TranslateMcpError(*translated);
+    const auto mcp = nlohmann::json::parse(wire);
+    const auto cli = TranslateCliError(*translated);
+    CHECK(mcp.at("message") == Descriptors[0].summary);
+    const auto expected = mappings[0].discloseRootDetail ? "Tool request stopped" : Descriptors[0].summary;
+    CHECK(mcp.at("data").at("message") == expected);
+    CHECK(mcp.at("data") == nlohmann::json::parse(cli.json).at("error"));
+    CHECK(wire.find("Private") == std::string::npos);
+    CHECK(wire.find("private/project") == std::string::npos);
+    const auto *node = &mcp.at("data");
+    for (int level = 1; level < 16; ++level) {
+        node = &node->at("cause");
+        REQUIRE(node->at("code") == Descriptors[3].code.Value());
+    }
+    CHECK(node->at("cause").is_null());
+}
+
 TEST_CASE("Trusted local details preserve operation text and typed diagnostic locations", "[hosts][errors][headless]") {
     const auto translator = ErrorTranslator::Create(Registry(), Mappings());
     REQUIRE(translator);

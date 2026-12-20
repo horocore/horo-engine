@@ -140,6 +140,74 @@ TEST_CASE("AssetCookService keeps cook cancellation separate from concurrent fai
     }
 }
 
+TEST_CASE("Foreign cooker failures sharing the cancellation code stay failed in both histories", "[native][assets][cook][diagnostics]") {
+    struct ForeignCooker final : ICookerStrategy {
+        CancellationSource stop;
+        bool cancel{};
+
+        Result<CookOutputSink> Cook(const CookSourceView &, const CancellationToken &) const override {
+            if (cancel)
+                stop.RequestCancellation();
+            return Result<CookOutputSink>::Failure(Error{.code = ErrorCode{"asset.cook.cancelled"},
+                                                         .domain = ErrorDomainId{"test.provider"},
+                                                         .severity = ErrorSeverity::Error,
+                                                         .message = "Provider failed"});
+        }
+    };
+
+    auto cooker = std::make_shared<ForeignCooker>();
+    SECTION("provider failure alone") {}
+    SECTION("concurrent stop request") {
+        cooker->cancel = true;
+    }
+    TestProject project;
+    TempDir cache, cooked;
+    JobSystem jobs;
+    AssetRegistry registry;
+    REQUIRE(registry.Publish({TestMeshRecord()}).status == AssetRegistryBuildStatus::Complete);
+    const auto target = Target("headless-null");
+    CookerCatalog catalog;
+    REQUIRE(catalog.Register({"test.foreign", Type("core.mesh"), {target}, cooker}).HasValue());
+    AssetCookService service{jobs, catalog.Publish().Value()};
+    BuildOutputStore output{8};
+    OperationStore operations{1, 4};
+    AssetCookRequest request{.sourceRoot = project.dir.path,
+                             .cacheFiles = Horo::TestSupport::NativeCacheFiles(cache.path),
+                             .cookedRoot = cooked.path,
+                             .registry = registry.Snapshot(),
+                             .target = target,
+                             .buildOutputStore = &output,
+                             .operationStore = &operations};
+    CookPublicationTestSupport::ConfigureNativeCookPublication(request);
+
+    const auto result = service.Cook(request, cooker->stop.Token());
+    REQUIRE(result.HasError());
+    CHECK(result.ErrorValue().domain.Value() == "test.provider");
+    CHECK(result.ErrorValue().code.Value() == "asset.cook.cancelled");
+    CHECK_FALSE(std::filesystem::exists(cooked.path / "current.json"));
+    const auto history = operations.SnapshotIfChanged(0);
+    REQUIRE(history);
+    REQUIRE(history->operations.size() == 1);
+    const auto &operation = history->operations.front();
+    CHECK(operation.state == OperationState::Failed);
+    const auto records = output.SnapshotIfChanged(0);
+    REQUIRE(records);
+    REQUIRE_FALSE(records->records.empty());
+    const auto &terminal = records->records.back();
+    CHECK(terminal.result == BuildOutputResult::Failed);
+    CHECK(terminal.operationId == operation.id);
+    const auto finding = std::ranges::find_if(records->records, [](const BuildOutputRecord &record) {
+        return record.source.has_value();
+    });
+    REQUIRE(finding != records->records.end());
+    CHECK(finding->operationId == operation.id);
+    CHECK(finding->sessionId == terminal.sessionId);
+    CHECK(finding->source->absolutePath == project.sourceFile.string());
+    CHECK(finding->result == BuildOutputResult::Failed);
+    CHECK(finding->severity == DiagnosticSeverity::Error);
+    CHECK(finding->code.Value() == "asset.cook.cancelled");
+}
+
 TEST_CASE("AssetCookService rejects missing host publication authority before writing", "[native]") {
     for (const bool missingFiles : {false, true}) {
         EmptyCookPublicationFixture fixture;

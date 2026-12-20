@@ -268,6 +268,54 @@ namespace {
                                                    "Vibration"};
     constexpr NativeHapticVibration Pulse{0.5F, Duration::FromNanoseconds(40'000'000)};
 
+    TEST_CASE("OpenXR validates localized UTF-8 before creating action sets or actions", "[xr][openxr][actions][haptics]") {
+        ActionFixture fixture;
+        constexpr std::string_view truncated{"Se\xC3"};
+        std::array labels{NativeActionLabel{Input::ActionId{"select"}, "Select"}};
+        std::array sets{NativeActionSetLabel{{1}, "Gameplay"}};
+        std::array haptics{LeftVibration};
+        const std::array poses{NativePoseActionPath{{1},
+                                                    {1},
+                                                    XRTrackedDeviceRole::LeftController,
+                                                    XRTrackedPoseKind::Grip,
+                                                    "/user/hand/left/input/grip/pose",
+                                                    truncated}};
+        const XRActionBindingSchema schema{1, fixture.actions, fixture.suggestions, {}, {1}, fixture.registered};
+        NativeActionBindingRequest request{&ActionScript::GetProc, schema,        fixture.controls, {}, fixture.profilePaths,
+                                           fixture.controlPaths,   {labels, sets}};
+        SECTION("scalar action") {
+            labels.front().label = truncated;
+        }
+        SECTION("action set") {
+            sets.front().label = truncated;
+        }
+        SECTION("vibration output") {
+            haptics.front().label = truncated;
+            request.hapticPaths = haptics;
+        }
+        SECTION("tracked pose") {
+            request.tracking = NativeTrackingSpaceRequest{.origin = XRWorldOriginRevision::Create(1).Value()};
+            request.posePaths = poses;
+        }
+        const auto session = fixture.session.Request().candidate;
+        const auto rejected = fixture.owner.Create(session, request);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::OperationInvalid.code.Value());
+        CHECK(fixture.script.paths.empty());
+        CHECK(fixture.script.actionNames.empty());
+        CHECK(fixture.script.attaches == 0);
+
+        request.posePaths = {};
+        request.tracking.reset();
+        request.hapticPaths = {};
+        sets.front().label = "Gameplay";
+        fixture.script.firstScalarLabel = "Se\xC3\xA7";
+        labels.front().label = fixture.script.firstScalarLabel;
+        REQUIRE(fixture.owner.Create(session, request).HasValue());
+        CHECK(fixture.script.attaches == 1);
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR resolves SteamVR controller input and haptics through the active profile", "[xr][openxr][actions][haptics]") {
         ActionFixture fixture;
         SECTION("Valve Index controller") {

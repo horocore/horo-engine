@@ -69,6 +69,8 @@ namespace Horo::Network {
         Executed,
         Cancelled,
         HandlerFailed,
+        Submitted, /**< Accepted locally by the transport. No remote delivery is implied. */
+        TransportFailed,
         Count
     };
 
@@ -77,6 +79,7 @@ namespace Horo::Network {
         Receive,
         Execute,
         Retired,
+        Send,
         Count
     };
 
@@ -93,12 +96,21 @@ namespace Horo::Network {
         std::uint64_t invocation{};
         NetworkRpcPhase phase{};
         NetworkRpcOutcome outcome{};
+        RpcTarget target{RpcTarget::Count}; /**< Descriptor route after live validation. Count denotes missing evidence. */
+        NetworkPeerId recipient{}; /**< Host-confirmed peer for a validated client destination. Never copied from rejected input. */
+
+        /** @brief Check the event identity, route and lifecycle together. @return True for coherent metadata only. */
+        [[nodiscard]] bool IsValid() const noexcept;
+        bool operator==(const NetworkRpcEvent &) const = default;
     };
 
     /** @brief Measured timing projection; does not claim rollback or replay is implemented. */
     struct NetworkPredictionRecord final {
         std::uint64_t localTick{}, serverTick{}, sampleAgeTicks{};
-        bool hasMapping{}, stale{}; /**< Mapping evidence requires a retained sample from the current clock epoch. */
+        bool hasMapping{}, stale{};            /**< Mapping evidence requires a retained sample from the current clock epoch. */
+        ConnectionHandle connection{};         /**< Timing source, absent only when both generation fields are zero. */
+        std::uint64_t peerSessionGeneration{}; /**< Admitted session on that transport generation. */
+        std::uint64_t clockEpoch{};            /**< Sample epoch, renewed on pause, suspension and session replacement. */
     };
 
     /** @brief Closed semantic state owners. No user labels or component data enter the debugger. */
@@ -137,6 +149,7 @@ namespace Horo::Network {
         std::uint64_t inputStream{};
         std::uint64_t firstSequence{}, lastSequence{}; /**< Inclusive newly retired range, at most one input window. */
         std::uint64_t latestMissingTick{};             /**< Most recent neutral server decision, zero if none. */
+        NetworkPeerId recipient{};                     /**< Autonomous client from the accepted grant, invalid when unavailable. */
 
         bool operator==(const NetworkPredictionDivergence &) const noexcept = default;
     };
@@ -280,7 +293,9 @@ namespace Horo::Network {
          * This redacted copy does not participate in duplicate suppression or retain an input receipt.
          */
         std::optional<NetworkPredictionDivergence> firstDivergence;
-        std::uint64_t lastClearRevision{}; /**< Publication that last cleared histories for this source, or zero before any clear. */
+        std::uint64_t lastClearRevision{};  /**< Publication that last cleared histories for this source, or zero before any clear. */
+        NetworkTrafficWindow recentTraffic; /**< Sum of up to eight consecutive valid session transport intervals. */
+        std::size_t recentIntervals{};      /**< Number of intervals in recentTraffic. Zero means unavailable. */
     };
     /** @brief Typed command stamped with the immutable projection the user acted on. */
     enum class NetworkCaptureAction : std::uint8_t {
@@ -309,6 +324,11 @@ namespace Horo::Network {
                                  NetworkDiagnosticProvider provider = NetworkDiagnosticProvider::Other);
         /** @brief Returns the bound source on the owner thread. @return Exact source or absent on another thread. */
         [[nodiscard]] NetworkDiagnosticSource Source() const noexcept;
+        /** @brief Check the collection gate before requesting optional provider measurements.
+         * @param source Lifetime captured when the producer was attached.
+         * @return True only for that enabled, attached source on its owner thread.
+         */
+        [[nodiscard]] bool Admits(const NetworkDiagnosticSource &source) const noexcept;
         /** @brief Records a sanitized actual transport event. @param source Cached producer identity.
          * @param record Actual event evidence. @return Whether admitted by the generation/collection gate. */
         [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkConnectionRecord &record) noexcept;
@@ -365,7 +385,6 @@ namespace Horo::Network {
             NetworkCaptureAction action;
         };
 
-        [[nodiscard]] bool Admits(const NetworkDiagnosticSource &source) const noexcept;
         void Capture(NetworkCaptureKind kind, ConnectionHandle connection = {}, std::uint64_t amount = 0) noexcept;
         const std::thread::id owner_;
         NetworkDebuggerSnapshot current_;
@@ -375,6 +394,7 @@ namespace Horo::Network {
         std::size_t commandCount_{};
         std::size_t objectOffset_{};
         std::uint64_t sequence_{};
+        NetworkDiagnosticHistory<NetworkTrafficWindow, 8> trafficIntervals_;
     };
 
     /** @brief Optional borrowed observation for one pinned recipient and occurrence. Rebind on activation change. */

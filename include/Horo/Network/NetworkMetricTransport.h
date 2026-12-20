@@ -6,12 +6,26 @@
  */
 
 #include "Horo/Network/NetworkDebugger.h"
+#include "Horo/Network/NetworkLifecycle.h"
 #include "Horo/Network/NetworkMetrics.h"
 #include "Horo/Network/NetworkTransport.h"
 
 #include <memory>
 
 namespace Horo::Network {
+    /** @brief Host-supplied diagnostic identity of one already authorized, encoded RPC at NetworkFlush. */
+    struct NetworkRpcSubmission final {
+        NetworkOperationGeneration session;
+        std::uint64_t tick{};
+        NetworkPeerId sender;
+        RpcDirection direction{RpcDirection::Count};
+        RpcId id;
+        NetworkObjectId object;
+        std::uint64_t invocation{};
+        RpcTarget target{RpcTarget::Count};
+        NetworkPeerId recipient; /**< Exact client recipient, empty for an authority destination. */
+    };
+
     /**
      * @brief Backend-neutral transport decorator that records actual admitted wire traffic.
      * @details The host owns metrics longer than this transport. No backend or sink is selected here.
@@ -35,6 +49,19 @@ namespace Horo::Network {
         /** @copydoc INetworkTransport::Send */
         [[nodiscard]] Result<void> Send(ConnectionHandle connection, ChannelId channel, std::span<const std::byte> payload,
                                         DeliveryPolicy delivery) override;
+        /**
+         * @brief Send once and observe the local submission result without inspecting the payload.
+         * @details The host validates the grant, descriptor and envelope before calling. Metadata has no authority
+         * over routing. Missing, stale or invalid diagnostics never suppress or retry a send.
+         * @param connection Exact transport lifetime.
+         * @param channel Admitted command channel.
+         * @param payload Complete encoded envelope for one invocation.
+         * @param delivery Host-selected delivery policy for this declaration.
+         * @param submission Copied metadata from that same invocation.
+         * @return Original transport result, independent of diagnostic admission.
+         */
+        [[nodiscard]] Result<void> SendRpc(ConnectionHandle connection, ChannelId channel, std::span<const std::byte> payload,
+                                           DeliveryPolicy delivery, NetworkRpcSubmission submission);
         /** @copydoc INetworkTransport::Close */
         [[nodiscard]] Result<void> Close(ConnectionHandle connection) override;
         /** @copydoc INetworkTransport::CloseListener */

@@ -315,6 +315,38 @@ TEST_CASE("Visual gestures preserve canonical presentation and exact fixed point
     CHECK(PrepareUiCanvasLayoutGesture(panel, box, {1, 1}, {}, state).HasError());
 }
 
+TEST_CASE("Single-axis canvas drags preserve the other authored axis", "[ui_canvas][manipulation]") {
+    const bool horizontal = GENERATE(true, false);
+    CAPTURE(horizontal);
+    auto panel = Document().Elements().back();
+    auto &layout = panel.presentation->layout;
+    layout.width = UiLength::Percent(32);
+    layout.height = UiLength::Auto();
+    const UiLogicalRect box{{20 * 64, 30 * 64}, {100 * 64, 60 * 64}};
+    const UiLogicalPoint delta = horizontal ? UiLogicalPoint{8 * 64, 0} : UiLogicalPoint{0, 8 * 64};
+    UiCanvasPreviewState state;
+    state.tool = UiCanvasLayoutTool::Move;
+    const auto move = PrepareUiCanvasLayoutGesture(panel, box, delta, {}, state);
+    REQUIRE(move.HasValue());
+    const auto &offsets = move.Value().presentation->layout.offsets;
+    CHECK(offsets.left == (horizontal ? 32 * 64 : layout.offsets.left));
+    CHECK(offsets.top == (horizontal ? layout.offsets.top : 40 * 64));
+
+    state.tool = UiCanvasLayoutTool::Resize;
+    const auto resize = PrepareUiCanvasLayoutGesture(panel, box, delta, {}, state);
+    REQUIRE(resize.HasValue());
+    const auto &resized = resize.Value().presentation->layout;
+    CHECK(resized.width == (horizontal ? UiLength::Dip(108 * 64) : layout.width));
+    CHECK(resized.height == (horizontal ? layout.height : UiLength::Dip(66 * 64)));
+
+    state.tool = UiCanvasLayoutTool::Anchors;
+    const auto anchor = PrepareUiCanvasLayoutGesture(panel, box, delta, {256 * 64, 256 * 64}, state);
+    REQUIRE(anchor.HasValue());
+    const auto &anchors = anchor.Value().presentation->layout.anchors;
+    CHECK((horizontal ? anchors.horizontal : anchors.vertical).start == 2);
+    CHECK_FALSE((horizontal ? anchors.vertical : anchors.horizontal).start.has_value());
+}
+
 TEST_CASE("Visual snapping is deterministic and bounded guides override the closest grid point", "[ui_canvas][manipulation]") {
     const auto source = Document();
     const auto &panel = source.Elements().back();
@@ -520,6 +552,35 @@ TEST_CASE("Canvas preview retains the exact failing authored override from an ac
     CHECK_FALSE(rejected.IsValid());
 }
 
+TEST_CASE("Canvas preview locates the panel rejected during theme surface projection", "[ui_canvas][preview][styles]") {
+    const auto opacity = CoreUiStylePropertyId(UiCoreStyleProperty::Opacity);
+    // The registry accepts this scalar, but the projected paint surface requires opacity in [0, 1].
+    UiStyleRegistryDefinition definition;
+    definition.properties.push_back(
+        {.id = opacity, .category = UiStyleValueCategory::Scalar, .defaultValue = UiStyleScalar{1.0F}, .maximumScalar = 2.0F});
+    auto registry = RuntimeStyleRegistry::Create(std::move(definition), RuntimeStyleGeneration::Create(1).Value());
+    REQUIRE(registry.HasValue());
+    UiInspectorResourceSnapshot resources;
+    resources.styles = std::make_shared<RuntimeStyleRegistry>(std::move(registry).Value());
+    resources.publication = 1;
+    auto presentation = *Document().Elements().back().presentation;
+    presentation.inlineStyle = {{opacity, UiStyleValueSource::Literal(UiStyleScalar{1.5F}), false}};
+    const auto document = Document(false, &presentation);
+    std::optional<UiDiagnosticRecord> problem;
+    UiStylePropertyId rejected = opacity;
+    const auto preview = BuildUiCanvasPreview(document, {}, Instance(), &resources, &problem, &rejected);
+    REQUIRE(preview.HasError());
+    CHECK(preview.ErrorValue().code.Value() == UiErrors::StyleInvalid.code.Value());
+    REQUIRE(problem);
+    CHECK(problem->category == UiDiagnosticCategory::Render);
+    REQUIRE(problem->correlationCount == 3);
+    CHECK(problem->correlation[1].key == UiDiagnosticCorrelationKey::Element);
+    CHECK(std::get<UiElementId>(problem->correlation[1].value) == document.Elements().back().id);
+    CHECK_FALSE(rejected.IsValid());
+    REQUIRE(BuildUiCanvasPreview(Document(), {}, Instance(), &resources, &problem, &rejected).HasValue());
+    CHECK_FALSE(problem);
+}
+
 TEST_CASE("Preview preserves typed missing style and intrinsic capability failures", "[ui_canvas][preview][capabilities]") {
     auto presentation = *Document().Elements().back().presentation;
     presentation.styleAsset = Id<RuntimeStyleAssetId>(8);
@@ -579,7 +640,7 @@ TEST_CASE("Canvas preview resolves only the simulated locale against the pinned 
     const auto preview = BuildUiCanvasPreview(document, state, instance, &pinned, &problem);
     REQUIRE(preview.HasValue());
     REQUIRE(preview.Value().localizedAssets.size() == 1);
-    CHECK(preview.Value().localizedAssets.front() == selected);
+    CHECK(preview.Value().localizedAssets.front().asset == selected);
     state.assetLocales = std::make_shared<const UiLocaleFallbackChain>(UiLocaleFallbackChain::Create({german}).Value());
     REQUIRE(BuildUiCanvasPreview(document, state, instance, &pinned, &problem).HasError());
     REQUIRE(problem);
@@ -598,6 +659,40 @@ TEST_CASE("Canvas preview resolves only the simulated locale against the pinned 
     registry.reset();
     CHECK(BuildUiCanvasPreview(document, state, instance, &pinned, &problem).HasValue());
     CHECK_FALSE(problem);
+}
+
+TEST_CASE("Canvas localized preview retains the route when a variant shares its neutral asset", "[ui_canvas][preview][localization]") {
+    const auto shared = Assets::AssetId::FromBytes(Id<UiDocumentId>(7).Bytes());
+    const auto evaluate = [&](std::vector<UiLocaleTag> chain) {
+        const auto type = Assets::AssetTypeId::Parse("game.ui.image").Value();
+        const auto reference = UiLocalizedAssetReference::Create(type, UiLocalizedAssetFallbackPolicy::UseNeutral,
+                                                                 {{UiLocaleTag::Parse("fr").Value(), shared}}, shared)
+                                   .Value();
+        UiCanvasPreviewState state;
+        state.assetLocales = std::make_shared<const UiLocaleFallbackChain>(UiLocaleFallbackChain::Create(std::move(chain)).Value());
+        Assets::AssetRegistry registry;
+        const Assets::AssetRecord image{shared, type, ProjectPath::Parse("Assets/image.horoasset").Value(),
+                                        ProjectPath::Parse("Assets/image.horoasset.horo").Value()};
+        REQUIRE(registry.Publish(std::vector{image}).status == Assets::AssetRegistryBuildStatus::Complete);
+        const UiInspectorResourceSnapshot resources{.assets = registry.Snapshot()};
+        return BuildUiCanvasPreview(Document(false, nullptr, {}, &reference), state, Instance(), &resources);
+    };
+
+    const auto direct = evaluate({UiLocaleTag::Parse("fr").Value()});
+    const auto parent = evaluate({UiLocaleTag::Parse("fr-CA").Value(), UiLocaleTag::Parse("fr").Value()});
+    const auto neutral = evaluate({UiLocaleTag::Parse("de").Value()});
+    for (const auto *result : {&direct, &parent, &neutral}) {
+        REQUIRE(result->HasValue());
+        REQUIRE(result->Value().assetLocales);
+        REQUIRE(result->Value().localizedAssets.size() == 1);
+        CHECK(result->Value().localizedAssets.front().asset == shared);
+    }
+    CHECK(direct.Value().localizedAssets.front().localeIndex == 0);
+    const auto index = parent.Value().localizedAssets.front().localeIndex;
+    REQUIRE(index == 1);
+    REQUIRE(parent.Value().assetLocales->Locales().size() == 2);
+    CHECK(parent.Value().assetLocales->Locales()[*index].Value() == "fr");
+    CHECK_FALSE(neutral.Value().localizedAssets.front().localeIndex);
 }
 
 TEST_CASE("Canvas preview preserves runtime localized asset fallback policies", "[ui_canvas][preview][localization]") {
@@ -627,8 +722,52 @@ TEST_CASE("Canvas preview preserves runtime localized asset fallback policies", 
     } else {
         REQUIRE(preview.HasValue());
         REQUIRE(preview.Value().localizedAssets.size() == 1);
-        CHECK(preview.Value().localizedAssets.front() == (policy == UseNeutral ? std::optional{neutral} : std::nullopt));
+        CHECK(preview.Value().localizedAssets.front().asset == (policy == UseNeutral ? std::optional{neutral} : std::nullopt));
     }
+}
+
+TEST_CASE("Canvas preview skips missing optional locale variants in the pinned registry", "[ui_canvas][preview][localization]") {
+    using enum UiLocalizedAssetFallbackPolicy;
+    const auto policy = GENERATE(Required, UseNeutral, Omit);
+    const auto regional = UiLocaleTag::Parse("fr-CA").Value();
+    const auto parent = UiLocaleTag::Parse("fr").Value();
+    const auto missing = Assets::AssetId::FromBytes(Id<UiDocumentId>(7).Bytes());
+    const auto available = Assets::AssetId::FromBytes(Id<UiDocumentId>(8).Bytes());
+    const auto neutral = Assets::AssetId::FromBytes(Id<UiDocumentId>(9).Bytes());
+    const auto type = Assets::AssetTypeId::Parse("game.ui.image").Value();
+    const auto reference = UiLocalizedAssetReference::Create(type, policy, {{regional, missing}, {parent, available}},
+                                                             policy == UseNeutral ? std::optional{neutral} : std::nullopt)
+                               .Value();
+    const auto document = Document(false, nullptr, {}, &reference);
+    UiCanvasPreviewState state;
+    state.assetLocales = std::make_shared<const UiLocaleFallbackChain>(UiLocaleFallbackChain::Create({regional, parent}).Value());
+    Assets::AssetRegistry registry;
+    const Assets::AssetRecord fallback{neutral, type, ProjectPath::Parse("Assets/base.horoasset").Value(),
+                                       ProjectPath::Parse("Assets/base.horoasset.horo").Value()};
+    const Assets::AssetRecord french{available, type, ProjectPath::Parse("Assets/fr.horoasset").Value(),
+                                     ProjectPath::Parse("Assets/fr.horoasset.horo").Value()};
+    REQUIRE(registry.Publish(std::vector{fallback, french}).status == Assets::AssetRegistryBuildStatus::Complete);
+    const UiInspectorResourceSnapshot pinned{.assets = registry.Snapshot()};
+    REQUIRE(registry.Publish(std::vector{fallback}).status == Assets::AssetRegistryBuildStatus::Complete);
+    const UiInspectorResourceSnapshot replaced{.assets = registry.Snapshot()};
+    std::optional<UiDiagnosticRecord> problem;
+    const auto preview = BuildUiCanvasPreview(document, state, Instance(), &pinned, &problem);
+    if (policy == Required) {
+        REQUIRE(preview.HasError());
+        REQUIRE(problem);
+        CHECK(problem->code.Value() == UiErrors::AssetMissing.code.Value());
+        return;
+    }
+    REQUIRE(preview.HasValue());
+    REQUIRE(preview.Value().localizedAssets.size() == 1);
+    CHECK(preview.Value().localizedAssets.front().asset == available);
+    CHECK(preview.Value().localizedAssets.front().localeIndex == 1);
+    const auto refreshed = BuildUiCanvasPreview(document, state, Instance(), &replaced, &problem);
+    REQUIRE(refreshed.HasValue());
+    CHECK_FALSE(problem);
+    REQUIRE(refreshed.Value().localizedAssets.size() == 1);
+    CHECK_FALSE(refreshed.Value().localizedAssets.front().localeIndex);
+    CHECK(refreshed.Value().localizedAssets.front().asset == (policy == UseNeutral ? std::optional{neutral} : std::nullopt));
 }
 
 TEST_CASE("Canvas high contrast composes with authored availability without changing the document", "[ui_canvas][preview][styles]") {
@@ -667,6 +806,42 @@ TEST_CASE("Canvas high contrast composes with authored availability without chan
     REQUIRE(unstyled.HasValue());
     CHECK_FALSE(unstyled.Value().boxes.back().surface);
     CHECK(SerializeUiDocument(source).Value() == before);
+}
+
+TEST_CASE("High contrast preview withholds hit geometry while the selected theme is unavailable", "[ui_canvas][preview][styles]") {
+    const auto source = Document();
+    const auto instance = Instance();
+    UiCanvasPreviewState state;
+    state.highContrast = true;
+    UiStyleAssetDocument style{UiStyleContentRevision::Create(1).Value(), {.id = Id<RuntimeStyleAssetId>(8)}, {}, {}};
+    const auto width = CoreUiStylePropertyId(UiCoreStyleProperty::Width);
+    style.style.states.push_back({UiVisualStateMask{UiVisualState::HighContrast},
+                                  {},
+                                  UiStateLayer::Availability,
+                                  {{width, UiStyleValueSource::Literal(UiStyleDimension{72 * 64}), false}}});
+    const auto ready = Resources(style);
+    const auto initial = BuildUiCanvasPreview(source, state, instance, &ready);
+    REQUIRE(initial.HasValue());
+    const auto target = initial.Value().boxes.back().hitTest;
+    REQUIRE(target.extent.width == 72 * 64);
+
+    const UiInspectorResourceSnapshot unavailable{.theme = ready.theme, .pending = GENERATE(true, false)};
+    std::optional<UiDiagnosticRecord> problem;
+    const auto result = BuildUiCanvasPreview(source, state, instance, &unavailable, &problem);
+    REQUIRE(result.HasError());
+    CHECK(result.ErrorValue().code.Value() == UiErrors::StyleLifecycleUnavailable.code.Value());
+    REQUIRE(problem);
+    CHECK(problem->category == UiDiagnosticCategory::Render);
+    CHECK(problem->correlationCount == 2);
+
+    const auto restored = BuildUiCanvasPreview(source, state, instance, &ready, &problem);
+    REQUIRE(restored.HasValue());
+    CHECK_FALSE(problem);
+    CHECK(restored.Value().boxes.back().hitTest == target);
+    const UiInspectorResourceSnapshot unthemed{};
+    const auto plain = BuildUiCanvasPreview(source, state, instance, &unthemed);
+    REQUIRE(plain.HasValue());
+    CHECK(plain.Value().boxes.back().hitTest.extent.width == 100 * 64);
 }
 
 TEST_CASE("Canvas focus target advisories use the initial hit box including padding", "[ui_canvas][preview][focus]") {

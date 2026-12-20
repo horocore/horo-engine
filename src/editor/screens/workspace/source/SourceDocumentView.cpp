@@ -350,13 +350,15 @@ namespace Horo::Editor {
         const auto index = static_cast<std::size_t>(std::count_if(tabs.begin(), tab, [](const WorkspaceDocumentTab &candidate) {
             return candidate.identity.key.kind == DocumentKind::Source;
         }));
-        if (index >= sourceWorkspace.documents.size() || sourceWorkspace.documents[index].Revision() == 0) {
+        // Tab order can change before the matching source publication arrives.
+        if (index >= sourceWorkspace.documents.size() || !sourceWorkspace.documents[index].IsCurrent() ||
+            sourceWorkspace.documents[index].Identity() != tab->identity) {
+            session.ClearFocus();
             Ui::ErrorText(context.localization.Get("editor", "workspace.source_open.unavailable").c_str(), context.theme.fonts);
             return SourceDocumentViewOutput{};
         }
 
         const auto &source = sourceWorkspace.documents[index];
-        // The source projection publishes slots in tab order using each tab's exact instance.
         const auto &path = tab->identity.key.source;
         const auto family = ClassifySourceLanguage(path.Value());
         const auto diagnostics = sourceWorkspace.diagnostics.find(tab->identity.instance);

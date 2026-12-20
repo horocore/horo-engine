@@ -33,6 +33,14 @@ namespace Horo::Audio::Internal {
                    runtime->version == source.runtimeVersion;
         }
 
+        /** @brief Reject absent content identities and ambiguous duplicate notice declarations. */
+        bool ValidNotices(const std::span<const MiddlewareNotice> notices) noexcept {
+            return notices.size() <= MaximumMiddlewareNotices && std::ranges::all_of(notices, [notices](const auto &notice) {
+                return notice.id.IsValid() && notice.content != MiddlewareDigest{} &&
+                       std::ranges::count(notices, notice.id, &MiddlewareNotice::id) == 1;
+            });
+        }
+
         /** @brief Sort copies of validated bounded records without changing the host's discovery order. */
         template <class T, class Key = std::identity> std::vector<T> Sorted(const std::span<const T> rows, const Key key = {}) {
             std::vector<T> ordered(rows.begin(), rows.end());
@@ -166,6 +174,33 @@ namespace Horo::Audio::Internal {
         if (const auto result = BuildMiddlewareContribution(discovered, candidate); result != Status::Ready)
             return result;
         return candidate == locked ? Status::Ready : Status::Incompatible;
+    }
+
+    /** @copydoc CheckMiddlewareDistribution */
+    MiddlewareDistributionReport CheckMiddlewareDistribution(const MiddlewareContributionManifest &locked,
+                                                             const MiddlewareContribution &discovered,
+                                                             const MiddlewareDistributionProfile &profile,
+                                                             const std::span<const MiddlewareNotice> supplied) {
+        MiddlewareDistributionReport report;
+        report.contribution = CheckMiddlewareContribution(locked, discovered);
+        if (profile.contribution == Sha256Digest{} || profile.contribution != locked.fingerprint)
+            return report;
+        report.rights = profile.rights;
+        if (!ValidNotices(profile.required) || !ValidNotices(supplied)) {
+            report.notices = MiddlewareNoticeStatus::InvalidInventory;
+            return report;
+        }
+
+        for (const auto &notice : Sorted(profile.required, &MiddlewareNotice::id)) {
+            const auto found = std::ranges::find(supplied, notice.id, &MiddlewareNotice::id);
+            if (found == supplied.end())
+                report.missing.push_back(notice.id);
+            else if (found->content != notice.content)
+                report.changed.push_back(notice.id);
+        }
+        report.notices =
+            report.missing.empty() && report.changed.empty() ? MiddlewareNoticeStatus::Complete : MiddlewareNoticeStatus::Incomplete;
+        return report;
     }
 
     /** @copydoc LoadMiddlewareContribution */

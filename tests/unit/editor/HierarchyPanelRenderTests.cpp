@@ -80,11 +80,11 @@ TEST_CASE("Hierarchy Panel Render Tests", "[unit][editor]") {
     const std::shared_ptr<const PrefabHierarchyProjection> prefab;
     const std::optional<PrefabHierarchyTarget> prefabSelection;
     HierarchyPanelFrame frame{.session = {.objects = objects,
-                                                .documentRevision = {1},
-                                                .primarySelection = selection[1],
-                                                .selectedObjects = selection,
-                                                .prefabHierarchy = prefab,
-                                                .prefabSelection = prefabSelection},
+                                          .documentRevision = {1},
+                                          .primarySelection = selection[1],
+                                          .selectedObjects = selection,
+                                          .prefabHierarchy = prefab,
+                                          .prefabSelection = prefabSelection},
                               .projectName = "MyGame"};
     Input::InputRouter router;
     auto workspace = router.PushContext(Input::InputContextId{"workspace"}, Input::InputContextKind::EditorWorkspace);

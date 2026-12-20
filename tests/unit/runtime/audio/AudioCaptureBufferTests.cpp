@@ -149,6 +149,8 @@ namespace Horo::Audio::Backend {
             const auto budget = AudioCaptureBuffer::Create(spec);
             REQUIRE(budget.HasError());
             CHECK(budget.ErrorValue().code.Value() == AudioErrors::MemoryBudgetExceeded.code.Value());
+            REQUIRE(budget.ErrorValue().diagnostics.size() == 1);
+            CHECK(budget.ErrorValue().diagnostics.front().code.Value() == "audio.budget.capture_bytes");
             spec.slots = 3;
             const auto shape = AudioCaptureBuffer::Create(spec);
             REQUIRE(shape.HasError());

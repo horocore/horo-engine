@@ -51,8 +51,8 @@ namespace Horo::Animation {
         REQUIRE(rejected.HasError());
         const auto &error = rejected.ErrorValue();
         CHECK(error.code.Value() == (missing ? AnimationAssetErrors::Unavailable : AnimationAssetErrors::Malformed).code.Value());
-        REQUIRE(error.diagnostics.size() == 1);
-        const auto &note = error.diagnostics.front();
+        REQUIRE(error.diagnostics.size() == (missing ? 2 : 1));
+        const auto &note = error.diagnostics.back();
         REQUIRE(capture.Find(owner));
         const auto &record = capture.Find(owner)->record;
         CHECK(note.location.source == record.sourcePath.String());
@@ -64,6 +64,14 @@ namespace Horo::Animation {
         CHECK(note.message.find(fixture.source.path.string()) == std::string::npos);
         if (missing) {
             CHECK(note.path == "/dependencies");
+            const auto &finding = error.diagnostics.front();
+            const auto expected =
+                *missing == fixture.native.skeleton->Data().skeleton.Asset() ? "core.animation.skeleton" : "core.animation.clip";
+            CHECK(finding.location.source == note.location.source);
+            CHECK(finding.path == "/dependencies/" + missing->ToString());
+            CHECK(finding.message.find(expected) != std::string::npos);
+            CHECK(finding.message.find(missing->ToString()) != std::string::npos);
+            CHECK(finding.message.find(fixture.source.path.string()) == std::string::npos);
             CHECK(error.message.find(missing->ToString()) != std::string::npos);
         }
         CHECK(fixture.prepared->UsesCapture(*request.pinnedInputs));

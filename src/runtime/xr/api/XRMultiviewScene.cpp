@@ -115,6 +115,22 @@ namespace Horo::XR {
             });
         }
 
+        /** @brief After pose composition, a single timed reference conversion must place every eye in the same world. */
+        [[nodiscard]] bool ConsistentReferencePose(const XRPoseSample &reference, const std::span<const XRPoseSample> previous) noexcept {
+            return std::ranges::all_of(previous, [&reference](const XRPoseSample &other) {
+                if (reference.Source() != other.Source() || reference.Target() != other.Target() || reference.Time() != other.Time())
+                    return true;
+                const auto &a = reference.Components();
+                const auto &b = other.Components();
+                if (a.positionMeters.value != b.positionMeters.value)
+                    return false;
+                // WorldToView has already required both rotations. Opposite quaternion signs encode the same rotation.
+                const auto rotation = a.orientation.value->Normalized();
+                const auto prior = b.orientation.value->Normalized();
+                return rotation == prior || rotation == Math::Quaternion{-prior.x, -prior.y, -prior.z, -prior.w};
+            });
+        }
+
         /** @brief Match by semantic eye, including when an inset precedes its peripheral view in runtime order. */
         [[nodiscard]] bool ContainsInset(const std::span<const XRViewDescriptor> views, const std::span<const Math::Mat4> worldToView,
                                          const XRViewRole peripheralRole, const XRViewRole insetRole) noexcept {
@@ -291,6 +307,8 @@ namespace Horo::XR {
                 !ConsistentViewSpace(source[index].pose.source, admitted, reference.Target()) ||
                 !ConsistentViewSpace(source[index].pose.target, admitted, reference.Target()))
                 return Result<XRMultiviewScene>::Failure(MakeError(XRErrors::CoordinateSpaceIncompatible));
+            if (!ConsistentReferencePose(reference, input.referenceToWorld.first(index)))
+                return Result<XRMultiviewScene>::Failure(MakeError(XRErrors::ViewPlanInvalid));
             if (quad)
                 quadTransforms[index] = worldToView.Value();
             views[index] = {.index = static_cast<std::uint32_t>(index),

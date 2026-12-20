@@ -53,6 +53,14 @@ namespace Horo::VirtualTexture {
         Compression compression{Compression::Raw};
         Semantic semantic{Semantic::LinearColor};
         AddressMode address{AddressMode::Clamp};
+        bool operator==(const ImportSettings &) const = default;
+    };
+
+    /** @brief Pixel layouts the target can consume after decoding. The default retains both schema-1 layouts. */
+    enum class PageFormats : std::uint8_t {
+        R8AndRgba8 = 0,
+        R8Only = 1,
+        Rgba8Only = 2
     };
 
     /** @brief One host-selected, versioned configuration snapshot with hard input and output limits. */
@@ -63,6 +71,7 @@ namespace Horo::VirtualTexture {
         std::uint64_t maxSourceBytes{};
         std::uint64_t maxPages{}; /**< Includes all mip levels. */
         bool supportsLossless{};
+        PageFormats formats{PageFormats::R8AndRgba8}; /**< No implicit channel conversion or fallback. */
         bool operator==(const TargetProfile &) const = default;
     };
 
@@ -90,6 +99,7 @@ namespace Horo::VirtualTexture {
         PixelFormat format{};
         std::uint32_t mipCount{};
         std::uint64_t pageCount{};
+        bool operator==(const ImportPlan &) const = default;
     };
 
     namespace ImportErrors {

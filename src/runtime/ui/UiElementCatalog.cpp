@@ -29,6 +29,11 @@ namespace Horo::Runtime::Ui {
                                     true, false},
         };
 
+        /** @brief Only a canvas may omit a parent. Child identities must be distinct from their parent. */
+        [[nodiscard]] bool HasValidIdentity(const UiElementKind kind, const UiElementId id, const UiElementId parent) noexcept {
+            return id.IsValid() && id != parent && parent.IsValid() == (kind != UiElementKind::Canvas);
+        }
+
         /** @brief Returns the existing document-schema error for a malformed core descriptor. */
         template <typename T = void> Result<T> Invalid() {
             return Result<T>::Failure(MakeError(UiErrors::DocumentSerializationInvalid));
@@ -56,7 +61,7 @@ namespace Horo::Runtime::Ui {
     /** @copydoc CreateUiElement */
     Result<UiDocumentElement> CreateUiElement(const UiElementKind kind, const UiElementId id, const UiElementId parent) {
         const auto *descriptor = UiElementCatalog::Find(kind);
-        if (!descriptor || !id.IsValid() || (kind == UiElementKind::Canvas) == parent.IsValid() || id == parent)
+        if (!descriptor || !HasValidIdentity(kind, id, parent))
             return Invalid<UiDocumentElement>();
         auto type = Assets::AssetTypeId::Parse(descriptor->documentType);
         if (type.HasError())
@@ -74,8 +79,7 @@ namespace Horo::Runtime::Ui {
         if (!element.type.Value().starts_with("horo.ui."))
             return Result<void>::Success();
         const auto *type = UiElementCatalog::Find(element.type.Value());
-        if (!type || !element.id.IsValid() || (type->kind == UiElementKind::Canvas) == element.parent.IsValid() ||
-            element.properties.size() > MaximumUiDocumentProperties)
+        if (!type || !HasValidIdentity(type->kind, element.id, element.parent) || element.properties.size() > MaximumUiDocumentProperties)
             return Invalid();
         if (!element.properties.empty())
             return Invalid();

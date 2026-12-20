@@ -82,21 +82,24 @@ namespace Horo::Editor {
         [[nodiscard]] Result<std::pair<Math::Transform, Math::Vec3>> EvaluateMoveMath(const TransformGizmoMathSession &session,
                                                                                       const TransformGizmoMathUpdate &update) {
             Math::Transform next = session.initialLocalTransform;
-            Math::Vec3 worldPosition;
+            Math::Vec3 worldDelta;
             if (session.axis >= 4) {
                 if (!update.worldTranslation.has_value() || !Math::IsFinite(*update.worldTranslation))
                     return Result<std::pair<Math::Transform, Math::Vec3>>::Failure(MakeError(TransformGizmoErrors::InvalidUpdate));
-                const Math::Vec3 planeDelta =
-                    *update.worldTranslation - session.worldAxis * Math::Dot(*update.worldTranslation, session.worldAxis);
-                worldPosition = session.initialWorldPosition + planeDelta;
+                worldDelta = *update.worldTranslation - session.worldAxis * Math::Dot(*update.worldTranslation, session.worldAxis);
             } else {
                 const float worldDistance = update.projectedPixels / session.pixelsPerWorldUnit;
-                worldPosition = session.initialWorldPosition + session.worldAxis * worldDistance;
+                worldDelta = session.worldAxis * worldDistance;
             }
-            const Result<Math::Vec3> localPosition = Math::TryTransformPoint(session.parentWorldInverse, worldPosition);
-            if (localPosition.HasError())
-                return Result<std::pair<Math::Transform, Math::Vec3>>::Failure(localPosition.ErrorValue());
-            next.translation = localPosition.Value();
+            // Transform the displacement without the parent translation. An absolute world point
+            // can round away both the drag and the original local offset.
+            auto inverseLinear = session.parentWorldInverse;
+            inverseLinear.values[12] = inverseLinear.values[13] = inverseLinear.values[14] = 0.0F;
+            const auto localDelta = Math::TryTransformPoint(inverseLinear, worldDelta);
+            if (localDelta.HasError())
+                return Result<std::pair<Math::Transform, Math::Vec3>>::Failure(localDelta.ErrorValue());
+            next.translation = next.translation + localDelta.Value();
+            const Math::Vec3 worldPosition = session.initialWorldPosition + worldDelta;
             return Result<std::pair<Math::Transform, Math::Vec3>>::Success({std::move(next), worldPosition});
         }
 

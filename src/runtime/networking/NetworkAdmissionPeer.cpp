@@ -30,21 +30,34 @@ namespace Horo::Network {
         }
     }  // namespace
 
-    Result<void> NetworkAdmissionController::Impl::Connect(const NetworkTransportEvent &event, const std::uint64_t nowTick) {
-        const auto endpoint = event.kind == NetworkTransportEventKind::Connected ? AdmissionEndpoint::Client : AdmissionEndpoint::Server;
-        if (!event.connection.IsValid() || event.connection.Slot() >= connectionGenerations.size() ||
+    /** @copydoc NetworkAdmissionController::Impl::ReserveConnection */
+    Result<void> NetworkAdmissionController::Impl::ReserveConnection(ConnectionHandle connection, AdmissionEndpoint endpoint,
+                                                                     std::uint64_t nowTick) {
+        if (RejectsAdmission(endpoint)) {
+            if (!Find(connection))
+                (void)transport.Close(connection);
+            return Result<void>::Failure(MakeError(NetworkErrors::SessionShuttingDown));
+        }
+        if (!connection.IsValid() || connection.Slot() >= connectionGenerations.size() ||
             !policy.endpoints[static_cast<std::size_t>(endpoint)]) {
-            (void)transport.Close(event.connection);
+            (void)transport.Close(connection);
             return Result<void>::Failure(MakeError(NetworkErrors::AdmissionBindingInvalid));
         }
-        auto &latest = connectionGenerations[event.connection.Slot()];
-        if (event.connection.Generation() <= latest || nextGeneration == std::numeric_limits<std::uint64_t>::max()) {
-            if (auto *existing = Find(event.connection))
+        auto &latest = connectionGenerations[connection.Slot()];
+        if (connection.Generation() <= latest || nextGeneration == std::numeric_limits<std::uint64_t>::max()) {
+            if (auto *existing = Find(connection))
                 return Fail(*existing, NetworkFailureKind::ProtocolMalformed, nowTick);
-            (void)transport.Close(event.connection);
+            (void)transport.Close(connection);
             return Result<void>::Failure(MakeError(NetworkErrors::AdmissionReplayRejected));
         }
-        latest = event.connection.Generation();
+        latest = connection.Generation();
+        return Result<void>::Success();
+    }
+
+    Result<void> NetworkAdmissionController::Impl::Connect(const NetworkTransportEvent &event, const std::uint64_t nowTick) {
+        const auto endpoint = event.kind == NetworkTransportEventKind::Connected ? AdmissionEndpoint::Client : AdmissionEndpoint::Server;
+        if (auto reserved = ReserveConnection(event.connection, endpoint, nowTick); reserved.HasError())
+            return reserved;
         const auto slots = std::span{peers}.first(policy.maximumPeers);
         auto slot = std::ranges::find_if(slots, [](const auto &entry) {
             return !entry || entry->lifecycle->Terminal();

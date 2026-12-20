@@ -99,6 +99,22 @@ namespace Horo::VirtualTexture {
         CHECK(srgb[srgb.size() - 4] == std::byte{188});
     }
 
+    TEST_CASE("Virtual texture sRGB mips choose the nearest code before rounding the linear mean", "[vtx][cook]") {
+        Image image(2, 1, Semantic::SrgbColor);
+        image.pixels[4] = std::byte{5};
+        image.pixels[5] = std::byte{1};
+        image.pixels[6] = std::byte{255};
+        image.pixels[7] = std::byte{5};
+        const auto pages = image.Cook();
+        const auto mip = MeasurePages(image.request, 1, image.profile).Value().pageBytes;
+        // Red averages to 49.5, nearer 40 than 60. Green is exactly halfway between 0 and 20.
+        CHECK(pages[mip] == std::byte{2});
+        CHECK(pages[mip + 1] == std::byte{1});
+        CHECK(pages[mip + 2] == std::byte{188});
+        CHECK(pages[mip + 3] == std::byte{3});
+        CHECK(pages == image.Cook());
+    }
+
     TEST_CASE("Virtual texture normal mips renormalize and resolve opposing vectors deterministically", "[vtx][cook]") {
         Image image(2, 1, Semantic::TangentNormal);
         const std::array<std::byte, 8> values{std::byte{255}, std::byte{128}, std::byte{127}, std::byte{255},

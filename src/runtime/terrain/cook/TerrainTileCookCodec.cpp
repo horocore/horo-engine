@@ -1,5 +1,7 @@
 #include "TerrainTileCookCodec.h"
 
+#include "Horo/Terrain/TerrainSourceImport.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -102,15 +104,11 @@ namespace Horo::Terrain::Detail {
             !std::isfinite(coordinates.originZ) || !std::isfinite(coordinates.spacingX) || !std::isfinite(coordinates.spacingZ) ||
             !std::isfinite(coordinates.heightScale) || !std::isfinite(coordinates.heightOffset) ||
             !std::isfinite(coordinates.maximumPrecisionError) || coordinates.spacingX <= 0 || coordinates.spacingZ <= 0 ||
-            coordinates.heightScale <= 0 || coordinates.maximumPrecisionError < 0 ||
-            coordinates.projectedCrs.size() > std::numeric_limits<std::uint16_t>::max())
+            coordinates.heightScale <= 0 || coordinates.maximumPrecisionError < 0)
             return false;
         if (coordinates.space == TerrainCoordinateSpace::LocalMeters)
             return coordinates.projectedCrs.empty();
-        const auto &crs = coordinates.projectedCrs;
-        return crs.size() > 5 && crs.starts_with("EPSG:") && std::all_of(crs.begin() + 5, crs.end(), [](const char c) {
-            return c >= '0' && c <= '9';
-        });
+        return IsValidProjectedCrs(coordinates.projectedCrs);
     }
 
     bool ValidProfile(const TerrainTileCookProfile &profile) {

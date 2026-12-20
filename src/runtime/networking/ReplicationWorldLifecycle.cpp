@@ -7,6 +7,7 @@
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 
 #include <algorithm>
+#include <array>
 #include <exception>
 #include <limits>
 #include <new>
@@ -103,9 +104,46 @@ namespace Horo::Network {
             bool published_{};
         };
 
+        /** @brief Sparse groups must have one wire-representable recipe and strictly increasing cooked slots. */
+        bool ValidPrefabSource(const NetworkPrefabMemberSource &source, const NetworkPrefabMemberSource *previous) noexcept {
+            return source.recipe.entityCount <= MaximumNetworkPrefabEntities &&
+                   (!previous || (source.recipe == previous->recipe && source.entitySlot > previous->entitySlot));
+        }
+
+        /** @brief Every occurrence must start with its own anchor in this publication, never in an earlier batch. */
+        bool ValidPrefabAddition(const NetworkObjectMappingEntry &entry, const NetworkPrefabMemberProvenance *previous) noexcept {
+            if (!entry.provenance.prefab)
+                return true;
+            const auto &member = *entry.provenance.prefab;
+            if (previous && previous->occurrence == member.occurrence)
+                return ValidPrefabSource(member.source, &previous->source);
+            return member.occurrence == entry.object && ValidPrefabSource(member.source, nullptr);
+        }
+
+        /** @brief Check generic additions in canonical group order without reordering the host's mapping writes. */
+        bool ValidPrefabGroups(std::span<const NetworkObjectMappingEntry> added) {
+            std::vector<const NetworkObjectMappingEntry *> members;
+            for (const auto &entry : added)
+                if (entry.provenance.prefab)
+                    members.push_back(&entry);
+            std::ranges::sort(members, {}, [](const NetworkObjectMappingEntry *entry) {
+                const auto &member = *entry->provenance.prefab;
+                return std::pair{member.occurrence, member.source.entitySlot};
+            });
+            const NetworkPrefabMemberProvenance *previous = nullptr;
+            for (const auto *entry : members) {
+                if (!ValidPrefabAddition(*entry, previous))
+                    return false;
+                previous = &*entry->provenance.prefab;
+            }
+            return true;
+        }
+
         /** @brief Performs fallible delta work exclusively on private mapping storage. */
         Result<void> ApplyObjectDelta(NetworkObjectMapping &mapping, std::span<const NetworkObjectMappingEntry> added,
                                       std::span<const NetworkObjectId> retired) {
+            if (!ValidPrefabGroups(added))
+                return Failure<void>(NetworkErrors::NetworkObjectMappingInvalid);
             for (const auto object : retired)
                 if (auto removed = mapping.Retire(object); removed.HasError())
                     return removed;
@@ -231,6 +269,22 @@ namespace Horo::Network {
             }
             return Result<void>::Success();
         }
+
+        /** @brief Sparse mappings still require distinct live Scene slots for local-only siblings. */
+        bool DistinctPrefabMembers(Runtime::SceneRuntimeId scene, std::span<const Runtime::EntityRef> members) noexcept {
+            std::array<std::uint32_t, MaximumNetworkPrefabEntities> storage;
+            if (members.size() > storage.size())
+                return false;
+            auto slots = std::span{storage}.first(members.size());
+            for (std::size_t index = 0; index < members.size(); ++index) {
+                const auto &member = members[index];
+                if (!member.IsValid() || member.runtime != scene)
+                    return false;
+                slots[index] = member.entity.index;
+            }
+            std::ranges::sort(slots);
+            return std::ranges::adjacent_find(slots) == slots.end();
+        }
     }  // namespace
 
     /** @copydoc ReplicationWorldActivationDescriptor::IsValid */
@@ -313,8 +367,10 @@ namespace Horo::Network {
             return Failure<ReplicationAuthoredSceneInventory>(NetworkErrors::ReplicationWorldUnavailable);
         if (!world.Capabilities().publishAuthority)
             return Failure<ReplicationAuthoredSceneInventory>(NetworkErrors::ReplicationAuthorityDenied);
+        if (!world.HasCurrentMapping())
+            return Failure<ReplicationAuthoredSceneInventory>(NetworkErrors::ReplicationWorldStale);
         auto captured = CopyAuthoredInventory(world.Descriptor(), world.Mapping().Entries());
-        if (world.IsRevoked())
+        if (!world.HasCurrentMapping())
             return Failure<ReplicationAuthoredSceneInventory>(NetworkErrors::ReplicationWorldStale);
         return captured;
     }
@@ -527,6 +583,8 @@ namespace Horo::Network {
             return active;
         if (active_->mappingRevision.load() == std::numeric_limits<std::uint64_t>::max())
             return Failure<void>(NetworkErrors::ReplicationWorldCapacityExceeded);
+        if (!ValidPrefabAddition(entry, nullptr))
+            return Failure<void>(NetworkErrors::NetworkObjectMappingInvalid);
         auto result = active_->mapping.Register(entry);
         if (result.HasValue())
             active_->mappingRevision.fetch_add(1);
@@ -623,16 +681,15 @@ namespace Horo::Network {
                 return Result<void>::Failure(identified.ErrorValue());
             occurrence = identified.Value();
         }
-        std::optional<std::uint32_t> previousSlot;
+        const NetworkPrefabMemberSource *previous = nullptr;
         for (const auto &entry : added) {
             NetworkObjectProvenance provenance{.schema = entry.schema, .schemaVersion = entry.version};
             if (entry.prefab.has_value() != first.has_value())
                 return Failure<void>(NetworkErrors::NetworkObjectMappingInvalid);
             if (entry.prefab) {
-                const auto slot = entry.prefab->entitySlot;
-                if (entry.prefab->recipe != first->recipe || (previousSlot && slot <= *previousSlot))
+                if (!ValidPrefabSource(*entry.prefab, previous))
                     return Failure<void>(NetworkErrors::NetworkObjectMappingInvalid);
-                previousSlot = slot;
+                previous = &*entry.prefab;
                 provenance.prefab.emplace(*entry.prefab, occurrence);
             }
             if (auto inserted = mapping.RegisterDynamic(entry.entity, provenance, entry.prefabIntent); inserted.HasError())
@@ -691,12 +748,10 @@ namespace Horo::Network {
         using Prepared = Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>;
         if (!spawn.spawn || spawn.session != request.session || spawn.spawn->recipe.entityCount != members.size())
             return Failure<std::unique_ptr<Runtime::SceneStructuralCandidate>>(NetworkErrors::ReplicationWorldInvalid);
-        if (std::ranges::any_of(members, [&request](Runtime::EntityRef entity) {
-            return !entity.IsValid() || entity.runtime != request.scene;
-        }))
-            return Failure<std::unique_ptr<Runtime::SceneStructuralCandidate>>(NetworkErrors::ReplicationWorldInvalid);
         if (auto valid = ValidateNetworkPrefabLifecycle(spawn); valid.HasError())
             return Prepared::Failure(valid.ErrorValue());
+        if (!DistinctPrefabMembers(request.scene, members))
+            return Prepared::Failure(MakeError(NetworkErrors::ReplicationWorldInvalid));
         const auto count = spawn.spawn->members.size();
         const auto added = creating ? count : 0;
         const auto retired = creating ? 0 : count;

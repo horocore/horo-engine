@@ -1,6 +1,26 @@
 #include "UiAccessibilityPolicy.h"
 
+#include <utf8proc.h>
+
 namespace Horo::Runtime::Ui::AccessibilityInternal {
+    /** @copydoc HasReadableContent */
+    bool HasReadableContent(std::string_view text) noexcept {
+        while (!text.empty()) {
+            utf8proc_int32_t scalar{};
+            const auto length = utf8proc_iterate(reinterpret_cast<const utf8proc_uint8_t *>(text.data()),
+                                                 static_cast<utf8proc_ssize_t>(text.size()), &scalar);
+            if (length <= 0)
+                return false;
+            const auto *property = utf8proc_get_property(scalar);
+            const auto category = property->category;
+            if (!property->ignorable && category != UTF8PROC_CATEGORY_ZS && category != UTF8PROC_CATEGORY_ZL &&
+                category != UTF8PROC_CATEGORY_ZP && category != UTF8PROC_CATEGORY_CC && category != UTF8PROC_CATEGORY_CF)
+                return true;
+            text.remove_prefix(static_cast<std::size_t>(length));
+        }
+        return false;
+    }
+
     bool IsKnownRole(const UiAccessibilityRole role) noexcept {
         switch (role) {
             case UiAccessibilityRole::Application:

@@ -1,6 +1,7 @@
 #include "Horo/UiTemplates/UiTemplateArtifact.h"
 
 #include "Horo/UiTemplates/UiTemplateErrors.h"
+#include "UiTemplateBudget.h"
 #include "UiTemplateCodec.h"
 
 #include <set>
@@ -42,11 +43,29 @@ namespace Horo::UiTemplates {
                 Take(builder.AddElement(element));
             for (const auto &asset : cooked.Dependencies())
                 Take(builder.RequireAsset(asset));
+            for (const auto &asset : cooked.LocalizedAssets())
+                Take(builder.AddLocalizedAsset(asset));
             for (const auto &route : cooked.Routes())
                 Take(builder.AddRoute(route));
             for (const auto &profiles : cooked.PresentationProfiles())
                 Take(builder.AddPresentationProfiles(profiles));
             return Take(std::move(builder).Build());
+        }
+
+        /** @brief Charges flattened hierarchy, dependencies and rich attachments against one content policy. */
+        void ValidateContentBudget(const UiDocument &ordinary, const auto &rich, UiTemplateLimits limits) {
+            // Frame admission measures the exact payload. Keep the ledger's conservative staging estimate
+            // under the compiled ceiling without treating it as the encoded length.
+            limits.maximumPayloadBytes = UiTemplateLimits{}.maximumPayloadBytes;
+            Take(Detail::ValidateTemplateDocumentBudget({.ordinary = ordinary,
+                                                         .instances = {},
+                                                         .limits = limits,
+                                                         .catalogs = {},
+                                                         .styles = rich.styles,
+                                                         .localizedTexts = rich.localizedTexts,
+                                                         .bindings = rich.bindings,
+                                                         .leases = {}},
+                                                        {}));
         }
 
         /** @brief Rejects rich target escapes and duplicate exact property/binding identities in the complete runtime projection. */
@@ -96,8 +115,10 @@ namespace Horo::UiTemplates {
         /** @brief Emits the canonical frame only after its complete typed identity and payload have been validated. */
         std::vector<std::uint8_t> EncodeFrame(const UiTemplateCookedDocument &document, const UiTemplateLimits &limits) {
             if (!limits.IsValid() || document.ordinary.Payload().size() > limits.maximumPayloadBytes ||
-                document.richPayload.size() > limits.maximumPayloadBytes - document.ordinary.Payload().size() ||
-                WriteRich(document.styles, document.localizedTexts, document.bindings).dump() != document.richPayload ||
+                document.richPayload.size() > limits.maximumPayloadBytes - document.ordinary.Payload().size())
+                Reject();
+            ValidateContentBudget(Ordinary(document.ordinary), document, limits);
+            if (WriteRich(document.styles, document.localizedTexts, document.bindings).dump() != document.richPayload ||
                 CookIdentity(document.sourceIdentity, document.schemaIdentity, document.dependencyManifest, document.ordinary,
                              document.richPayload) != document.cacheIdentity)
                 Reject();
@@ -130,6 +151,7 @@ namespace Horo::UiTemplates {
                 Reject();
             UiDocumentCookLimits policy;
             policy.maximumElements = limits.maximumElements;
+            policy.maximumDependencies = limits.maximumDependencies;
             policy.maximumPayloadBytes = limits.maximumPayloadBytes;
             auto ordinary = Take(CookedUiDocument::Decode(bytes.subspan(HeaderBytes, ordinaryBytes), policy));
             const std::string_view payload{reinterpret_cast<const char *>(bytes.data() + HeaderBytes + ordinaryBytes), richBytes};
@@ -138,6 +160,7 @@ namespace Horo::UiTemplates {
                 Reject();
             UiTemplateAuthoredDocument rich{Ordinary(ordinary)};
             ReadRich(ParseBoundedTemplateJson(payload), rich, limits);
+            ValidateContentBudget(rich.ordinary, rich, limits);
             ValidateTargets(rich);
             if (WriteRich(rich).dump() != payload)
                 Reject();

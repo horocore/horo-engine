@@ -9,6 +9,7 @@
 #include <new>
 #include <numeric>
 #include <set>
+#include <utility>
 
 namespace Horo::Editor {
     /** @brief The graph and immutable layout share one evaluation and never borrow the source document. */
@@ -41,25 +42,50 @@ namespace Horo::Editor {
             }
         }
 
+        /** @brief Advance past unavailable optional variants in the pinned registry without inventing parent locales. */
+        Result<UiCanvasPreviewAsset> SelectPreviewAsset(const UiLocalizedAssetReference &reference, const UiLocaleFallbackChain &locales,
+                                                        const UiInspectorResourceSnapshot *resources) {
+            using Selection = Result<UiCanvasPreviewAsset>;
+            static_assert(MaximumUiLocaleFallbackChain <= std::numeric_limits<std::uint8_t>::max());
+            auto remaining = locales.Locales();
+            do {
+                const auto resolved = reference.Resolve(remaining);
+                if (resolved.HasError())
+                    return Selection::Failure(resolved.ErrorValue());
+                if (!resolved.Value())
+                    return Selection::Success({});
+                const auto &selected = *resolved.Value();
+                if (selected.usedNeutral)
+                    return Selection::Success({selected.asset, std::nullopt});
+                const auto match = std::ranges::find(remaining, selected.matchedLocale, &UiLocaleTag::Value);
+                if (match == remaining.end())
+                    return Selection::Failure(MakeError(UiErrors::LocaleFallbackChainInvalid));
+                if (reference.FallbackPolicy() == UiLocalizedAssetFallbackPolicy::Required ||
+                    (resources && resources->assets.Find(selected.asset))) {
+                    const auto index = locales.Locales().size() - remaining.size() + static_cast<std::size_t>(match - remaining.begin());
+                    return Selection::Success({selected.asset, static_cast<std::uint8_t>(index)});
+                }
+                remaining = {match + 1, remaining.end()};
+            } while (!remaining.empty());
+            return Selection::Success({reference.NeutralAsset(), std::nullopt});
+        }
+
         /** @brief Resolve only the simulated variant and retain stable IDs without borrowing locale or registry storage. */
         Result<void> ResolvePreviewAssets(const UiDocument &source, const UiLocaleFallbackChain &locales,
                                           const UiInspectorResourceSnapshot *resources, UiCanvasPreview &preview) {
             preview.localizedAssets.reserve(source.LocalizedAssets().size());
             for (const auto &reference : source.LocalizedAssets()) {
-                const auto selection = reference.Resolve(locales);
+                const auto selection = SelectPreviewAsset(reference, locales, resources);
                 if (selection.HasError())
                     return Result<void>::Failure(selection.ErrorValue());
-                if (!selection.Value()) {
-                    preview.localizedAssets.emplace_back(std::nullopt);
-                    continue;
+                if (const auto id = selection.Value().asset) {
+                    const auto *record = resources ? resources->assets.Find(*id) : nullptr;
+                    if (!record)
+                        return Result<void>::Failure(MakeError(UiErrors::AssetMissing));
+                    if (record->type != reference.ExpectedType())
+                        return Result<void>::Failure(MakeError(UiErrors::AssetTypeMismatch));
                 }
-                const auto id = selection.Value()->asset;
-                const auto *record = resources ? resources->assets.Find(id) : nullptr;
-                if (!record)
-                    return Result<void>::Failure(MakeError(UiErrors::AssetMissing));
-                if (record->type != reference.ExpectedType())
-                    return Result<void>::Failure(MakeError(UiErrors::AssetTypeMismatch));
-                preview.localizedAssets.emplace_back(id);
+                preview.localizedAssets.push_back(selection.Value());
             }
             return Result<void>::Success();
         }
@@ -101,6 +127,36 @@ namespace Horo::Editor {
                 if (std::abs(static_cast<std::int64_t>(guides[i]) - value) < std::abs(snapped - value))
                     snapped = guides[i];
             return snapped;
+        }
+
+        /** @brief Keeps a stationary axis unsnapped and preserves its authored sizing and anchor policy. */
+        bool ApplyGestureAxis(UiLayoutStyle &layout, const UiCanvasPreviewState &state, const bool horizontal, const UiScalar origin,
+                              const UiScalar extent, const UiScalar parentExtent, const UiScalar delta) {
+            if (delta == 0)
+                return true;
+            const auto target = static_cast<std::int64_t>(origin) + delta;
+            if (state.tool == UiCanvasLayoutTool::Move) {
+                auto &offset = horizontal ? layout.offsets.left : layout.offsets.top;
+                const auto moved = Snap(target, state, horizontal) - origin + offset;
+                if (!std::in_range<UiScalar>(moved))
+                    return false;
+                offset = static_cast<UiScalar>(moved);
+            } else if (state.tool == UiCanvasLayoutTool::Resize) {
+                const auto resized = Snap(target + extent, state, horizontal) - origin;
+                if (resized < 0 || !std::in_range<UiScalar>(resized))
+                    return false;
+                auto &size = horizontal ? layout.width : layout.height;
+                size = UiLength::Dip(static_cast<UiScalar>(resized));
+            } else {
+                if (parentExtent <= 0)
+                    return false;
+                auto &axis = horizontal ? layout.anchors.horizontal : layout.anchors.vertical;
+                const auto start = axis.start.value_or(0) + static_cast<std::int64_t>(delta) * UiScalarUnit / parentExtent;
+                if (start < 0 || start > UiScalarUnit)
+                    return false;
+                axis.start = static_cast<UiScalar>(start);
+            }
+            return true;
         }
 
         struct PreviewStyleInputs final {
@@ -214,12 +270,17 @@ namespace Horo::Editor {
                 }
                 paint.resize(descriptors.size());
                 for (std::size_t i = 0; i < descriptors.size(); ++i) {
+                    const auto failSurface = [&](const Error &error) {
+                        if (authored[i])
+                            problemElement = authored[i]->id;
+                        return Result<void>::Failure(error);
+                    };
                     const auto bindings = PreviewStyleBindings(computed.Value(), surfaces[i].style.element);
                     if (bindings.HasError())
-                        return Result<void>::Failure(bindings.ErrorValue());
+                        return failSurface(bindings.ErrorValue());
                     const auto projection = ProjectUiThemeSurface(computed.Value(), surfaces[i], bindings.Value());
                     if (projection.HasError())
-                        return Result<void>::Failure(projection.ErrorValue());
+                        return failSurface(projection.ErrorValue());
                     descriptors[i] = projection.Value().layout;
                     const auto *type = authored[i] ? UiElementCatalog::Find(authored[i]->type.Value()) : nullptr;
                     const auto &command = projection.Value().paint;
@@ -234,6 +295,9 @@ namespace Horo::Editor {
                         problemElement = element->id;
                         return Result<void>::Failure(MakeError(UiErrors::StyleReferenceInvalid));
                     }
+                // Capture retains the selected theme while its registry is pending or stale.
+                if (resources && resources->theme.IsValid())
+                    return Result<void>::Failure(MakeError(UiErrors::StyleLifecycleUnavailable));
             }
             return Result<void>::Success();
         }
@@ -438,7 +502,8 @@ namespace Horo::Editor {
             };
             UiCanvasPreview result;
             if (state.assetLocales) {
-                const auto assets = ResolvePreviewAssets(source, *state.assetLocales, resources, result);
+                result.assetLocales = state.assetLocales;
+                const auto assets = ResolvePreviewAssets(source, *result.assetLocales, resources, result);
                 if (assets.HasError())
                     return fail(UiDiagnosticCategory::Document, assets.ErrorValue());
             }
@@ -513,39 +578,9 @@ namespace Horo::Editor {
             // Flow placement must be deliberately changed in the inspector before a visual move can author offsets.
             if (layout.positioning != UiLayoutPositioning::Absolute)
                 return Failure<UiCanvasSetPresentation>();
-            const auto checked = [](const std::int64_t value) {
-                return value >= std::numeric_limits<UiScalar>::min() && value <= std::numeric_limits<UiScalar>::max();
-            };
-            if (state.tool == UiCanvasLayoutTool::Move) {
-                const auto x = static_cast<std::int64_t>(layout.offsets.left) +
-                               Snap(static_cast<std::int64_t>(box.origin.x) + delta.x, state, true) - box.origin.x;
-                const auto y = static_cast<std::int64_t>(layout.offsets.top) +
-                               Snap(static_cast<std::int64_t>(box.origin.y) + delta.y, state, false) - box.origin.y;
-                if (!checked(x) || !checked(y))
-                    return Failure<UiCanvasSetPresentation>();
-                layout.offsets.left = static_cast<UiScalar>(x);
-                layout.offsets.top = static_cast<UiScalar>(y);
-            } else if (state.tool == UiCanvasLayoutTool::Resize) {
-                const auto width = Snap(static_cast<std::int64_t>(box.origin.x) + box.extent.width + delta.x, state, true) - box.origin.x;
-                const auto height =
-                    Snap(static_cast<std::int64_t>(box.origin.y) + box.extent.height + delta.y, state, false) - box.origin.y;
-                if (!checked(width) || !checked(height) || width < 0 || height < 0)
-                    return Failure<UiCanvasSetPresentation>();
-                layout.width = UiLength::Dip(static_cast<UiScalar>(width));
-                layout.height = UiLength::Dip(static_cast<UiScalar>(height));
-            } else {
-                if (parentExtent.width <= 0 || parentExtent.height <= 0)
-                    return Failure<UiCanvasSetPresentation>();
-                const auto x = static_cast<std::int64_t>(layout.anchors.horizontal.start.value_or(0)) +
-                               static_cast<std::int64_t>(delta.x) * 64 / parentExtent.width;
-                const auto y = static_cast<std::int64_t>(layout.anchors.vertical.start.value_or(0)) +
-                               static_cast<std::int64_t>(delta.y) * 64 / parentExtent.height;
-                if (x < 0 || x > 64 || y < 0 || y > 64)
-                    return Failure<UiCanvasSetPresentation>();
-                layout.anchors.horizontal.start = static_cast<UiScalar>(x);
-                layout.anchors.vertical.start = static_cast<UiScalar>(y);
-            }
-            if (!presentation.IsValid())
+            if (!ApplyGestureAxis(layout, state, true, box.origin.x, box.extent.width, parentExtent.width, delta.x) ||
+                !ApplyGestureAxis(layout, state, false, box.origin.y, box.extent.height, parentExtent.height, delta.y) ||
+                !presentation.IsValid())
                 return Failure<UiCanvasSetPresentation>();
             return Result<UiCanvasSetPresentation>::Success({element.id, std::move(presentation)});
         } catch (const std::bad_alloc &) {

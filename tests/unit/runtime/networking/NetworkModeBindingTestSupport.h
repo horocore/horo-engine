@@ -26,7 +26,7 @@ namespace Horo::Network::ModeBindingTests {
 
     inline void CompleteAdmission(const std::shared_ptr<PeerSessionLifecycle> &owner, const NetworkOperationGeneration generation,
                                   ProtocolFeatureId additionalFeature = {}, ProtocolFeatureId snapshotFeature = {},
-                                  ProtocolFeatureId ownershipFeature = {}) {
+                                  ProtocolFeatureId ownershipFeature = {}, NetworkPrincipalId principal = Id<NetworkPrincipalId>(20)) {
         const auto connection = owner->Connection();
         HandshakeSelection selected;
         selected.connection = connection;
@@ -57,7 +57,7 @@ namespace Horo::Network::ModeBindingTests {
         authentication.sessionGeneration = generation;
         authentication.policy = Id<NetworkTrustPolicyId>(10);
         authentication.policyRevision = 4;
-        authentication.principal.principal = Id<NetworkPrincipalId>(20);
+        authentication.principal.principal = principal;
         authentication.principal.session.bytes = Bytes<NetworkSessionIdBytes>(0x80);
         authentication.principal.trustLevel = NetworkTrustLevel::ProductAnchor;
         authentication.principal.roles.values[0] = Id<NetworkRoleId>(30);
@@ -275,11 +275,16 @@ namespace Horo::Network::ModeBindingTests {
                                                       << " code=" << flushed.ErrorValue().code.Value());
             REQUIRE(flushed.HasValue());
             REQUIRE(transport.size != 0);
+            Dispatch({transport.sent.begin(), transport.sent.begin() + transport.size});
+        }
+
+        /** @brief Deliver a control packet through the same live dispatcher registration as the staged world. */
+        void Dispatch(std::vector<std::byte> payload) {
             transport.event = {.kind = NetworkTransportEventKind::PacketReceived,
                                .connection = clientConnection,
                                .channel = {},
                                .delivery = DeliveryPolicy::ReliableOrdered,
-                               .payload = std::vector<std::byte>(transport.sent.begin(), transport.sent.begin() + transport.size)};
+                               .payload = std::move(payload)};
             transport.queued = true;
             const auto processed = dispatcher->RunNetworkPoll(22);
             REQUIRE(processed.HasValue());

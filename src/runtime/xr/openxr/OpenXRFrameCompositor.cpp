@@ -168,6 +168,10 @@ namespace Horo::XR::OpenXRInternal {
         if (closing_ || nativeFrame_.IsValid())
             return Outcome::Failure(
                 MakeError(XRErrors::OperationUnavailable, "XR frame admission is closed or its single slot is occupied."));
+        // Idle can end a frame run without changing the session, configuration or sequence issuer.
+        // Check the completed predecessor before ReserveWait advances the lifecycle to a new frame.
+        if (previousProjectionEnd_ && frames_->ValidateCurrent(previousProjectionEnd_->frame) != XRFrameStatus::Duplicate)
+            previousProjectionEnd_.reset();
         const auto reservation = frames_->ReserveWait(owner_);
         if (reservation.status != XRFrameStatus::Ok)
             return Outcome::Success(reservation);

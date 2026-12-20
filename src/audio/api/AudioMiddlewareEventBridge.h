@@ -139,7 +139,7 @@ namespace Horo::Audio::Internal {
         [[nodiscard]] MiddlewareEventOutcome Dispatch(const AudioFrontendFrame &frame, std::uint64_t now,
                                                       const AudioVoiceAdmissionRequest *admission);
         [[nodiscard]] MiddlewareEventOutcome Post(const MiddlewareEventBinding &event, const AudioFrontendFrame &frame,
-                                                  const AudioVoiceAdmissionRequest &request);
+                                                  const AudioVoiceAdmissionRequest &request, std::uint64_t submittedAt);
         AudioMiddlewareVoiceBudget &budget_;
         MiddlewareEventAdapter &adapter_;
         std::array<MiddlewareEventBinding, MaximumMiddlewareEvents> events_{};

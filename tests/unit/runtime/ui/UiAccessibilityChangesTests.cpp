@@ -188,6 +188,10 @@ namespace Horo::Runtime::Ui {
                 invalid[0].text.text = "Oversized announcement";
                 RequireError(publisher.Publish(second, invalid), UiErrors::CapacityExceeded);
             }
+            SECTION("formatting and spaces cannot supply speech") {
+                invalid[0].text.text = "\u2068\u00A0\u2069";
+                RequireError(publisher.Publish(second, invalid), UiErrors::AccessibilitySchemaInvalid);
+            }
             SECTION("malformed identity") {
                 invalid[0].id = {};
                 RequireError(publisher.Publish(second, invalid), UiErrors::AccessibilitySchemaInvalid);

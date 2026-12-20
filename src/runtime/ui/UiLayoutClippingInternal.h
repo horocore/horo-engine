@@ -99,8 +99,9 @@ namespace Horo::Runtime::Ui {
         [[nodiscard]] Result<void> ValidateBringIntoView(const UiElementTree &tree, const UiLayoutSnapshotDescriptor &source,
                                                          const std::optional<UiFocusBringIntoViewRequest> &request) const;
         [[nodiscard]] Result<void> BuildRevealPath(std::uint32_t target);
-        [[nodiscard]] Result<void> SetRevealOffset(std::uint32_t scrollElement, UiFocusBringIntoViewPolicy policy, UiLogicalRect target);
-        [[nodiscard]] Result<void> ApplyBringIntoView(std::span<const UiLayoutRecord> records, const UiLayoutClipUpdateRequest &request);
+        [[nodiscard]] Result<void> SetRevealOffset(std::uint32_t scrollElement, UiFocusBringIntoViewPolicy horizontal,
+                                                   UiFocusBringIntoViewPolicy vertical, UiLogicalRect target);
+        [[nodiscard]] Result<void> ApplyBringIntoView(const UiLayoutSnapshot &layout, const UiLayoutClipUpdateRequest &request);
         [[nodiscard]] Result<void> BuildParentProjection(std::uint32_t index);
         [[nodiscard]] Result<void> BuildClipProjection(std::span<const UiLayoutRecord> records,
                                                        std::span<const UiLayoutClipDescriptor> descriptors, std::uint32_t index);

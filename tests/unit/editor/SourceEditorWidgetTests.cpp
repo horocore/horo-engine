@@ -317,6 +317,31 @@ TEST_CASE("Collapsed midline Tab inserts at the caret to the next indentation st
     CHECK(plan.after.caret == 4);
 }
 
+TEST_CASE("Source history restoration is consumed once per document at equal revisions", "[editor][source][widget]") {
+    WidgetFixture fixture;
+    auto &widget = fixture.first;
+    const auto first = fixture.Open("first.cpp", "alpha\n");
+    std::string text;
+    for (unsigned line = 0; line < 100; ++line)
+        text += "line\n";
+    const auto second = fixture.Open("second.cpp", text);
+    REQUIRE(first.Revision() == second.Revision());
+    const SourceEditingPublication previous{first, SourceEditingView{1, 3, 0, widget.Identity()}, {}};
+    const SourceEditingPublication current{second, SourceEditingView{205, 208, 40, widget.Identity()}, {}};
+
+    widget.Publish(first);
+    REQUIRE(widget.Restore(previous));
+    widget.Publish(second);
+    static_cast<void>(fixture.Frame(widget));
+    CHECK_FALSE(widget.Restore(previous));
+    REQUIRE(widget.Restore(current));
+    static_cast<void>(fixture.Frame(widget));
+    CHECK(widget.Selection() == SourceWidgetSelection{205, 208});
+    CHECK(widget.View().scrollLines == Catch::Approx(40));
+    widget.Publish(second);
+    CHECK_FALSE(widget.Restore(current));
+}
+
 TEST_CASE("Actual source viewport captures keyboard scrolling and restores more than one thousand lines", "[editor][source][widget]") {
     WidgetFixture fixture;
     std::string text;
@@ -470,6 +495,32 @@ TEST_CASE("Source focus hands pointer input back to a shared text control", "[ed
     CHECK(source.Text() == "unchanged");
     frame(true);
     CHECK(fixture.first.OwnsInput());
+}
+
+TEST_CASE("A source drag stops when the host loses the pointer before button release", "[editor][source][widget]") {
+    WidgetFixture fixture;
+    const auto document = fixture.Open("capture.cpp", "alpha bravo charlie\nsecond line here\nthird line here\nfourth line here\n");
+    fixture.first.Publish(document);
+    static_cast<void>(fixture.Frame(fixture.first));
+    auto &io = ImGui::GetIO();
+    io.AddMousePosEvent(110, 50);
+    static_cast<void>(fixture.Frame(fixture.first));
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    CHECK_FALSE(fixture.Frame(fixture.first));
+    io.AddMousePosEvent(210, 80);
+    CHECK_FALSE(fixture.Frame(fixture.first));
+    const auto selection = fixture.first.Selection();
+    REQUIRE(selection.anchor != selection.caret);
+    constexpr auto missing = std::numeric_limits<float>::lowest();
+    io.AddMousePosEvent(missing, missing);
+    CHECK_FALSE(fixture.Frame(fixture.first));
+    CHECK(fixture.first.Selection() == selection);
+    io.AddMousePosEvent(120, 55);
+    CHECK_FALSE(fixture.Frame(fixture.first));
+    CHECK(fixture.first.Selection() == selection);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    CHECK_FALSE(fixture.Frame(fixture.first));
+    CHECK(fixture.first.Selection() == selection);
 }
 
 TEST_CASE("Dragging through several source lines selects bytes without creating a document edit", "[editor][source][widget]") {

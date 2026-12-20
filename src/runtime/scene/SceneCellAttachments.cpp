@@ -175,23 +175,10 @@ namespace Horo::Runtime {
                 candidates_.reserve(state_->manifest.References().size());
                 status_.reserve(state_->manifest.References().size());
                 for (const auto &reference : state_->manifest.References()) {
-                    if (const auto ready = ReferenceReady(*state_, reference); ready.HasError()) {
-                        if (reference.requirement == W::StreamingCellPayloadRequirement::Required)
-                            return ready;
-                        status_.emplace_back(reference, false, ready.ErrorValue());
-                        continue;
-                    }
-                    auto candidate = Provider(*state_, reference.provider)
-                                         ->prepare(reference, Artifact(*state_, reference.asset)->lease, definition, scene);
-                    if (candidate.HasValue() && !candidate.Value())
-                        candidate = Result<std::unique_ptr<SceneActivationCandidate>>::Failure(MakeError(W::CellAttachmentErrors::Invalid));
-                    if (candidate.HasValue()) {
-                        if (const auto valid = candidate.Value()->ValidatePublication(); valid.HasError()) {
-                            candidate.Value()->Shutdown();
-                            candidate = Result<std::unique_ptr<SceneActivationCandidate>>::Failure(valid.ErrorValue());
-                        }
-                    }
+                    auto candidate = PrepareOne(reference, definition, scene);
                     if (candidate.HasError()) {
+                        if (const auto owner = CheckOwner(); owner.HasError())
+                            return owner;
                         if (reference.requirement == W::StreamingCellPayloadRequirement::Required)
                             return Result<void>::Failure(candidate.ErrorValue());
                         status_.emplace_back(reference, false, candidate.ErrorValue());
@@ -204,6 +191,30 @@ namespace Horo::Runtime {
             }
 
         private:
+            /** @brief Retires a detached child if a provider callback revoked the preparation. */
+            Result<std::unique_ptr<SceneActivationCandidate>> PrepareOne(const W::CellAttachmentReference &reference,
+                                                                         const RuntimeSceneDefinition &definition,
+                                                                         const RuntimeSceneView &scene) const {
+                using Return = Result<std::unique_ptr<SceneActivationCandidate>>;
+                if (const auto ready = ReferenceReady(*state_, reference); ready.HasError())
+                    return Return::Failure(ready.ErrorValue());
+                auto candidate =
+                    Provider(*state_, reference.provider)->prepare(reference, Artifact(*state_, reference.asset)->lease, definition, scene);
+                if (candidate.HasError())
+                    return candidate;
+                if (!candidate.Value())
+                    return Return::Failure(MakeError(W::CellAttachmentErrors::Invalid));
+                auto valid = CheckOwner();
+                if (valid.HasValue())
+                    valid = candidate.Value()->ValidatePublication();
+                if (valid.HasValue())
+                    valid = CheckOwner();
+                if (valid.HasValue())
+                    return candidate;
+                candidate.Value()->Shutdown();
+                return Return::Failure(valid.ErrorValue());
+            }
+
             /** @brief Distinguish stale replacement from cancellation at each provider callback boundary. */
             Result<void> CheckOwner() const {
                 if (published_ || !state_)
@@ -252,7 +263,7 @@ namespace Horo::Runtime {
     Result<void> SceneCellAttachmentParticipant::Replace(const SceneCellAttachmentContext &context, W::CellAttachmentManifest manifest,
                                                          std::vector<SceneCellAttachmentProvider> providers,
                                                          std::vector<SceneCellAttachmentBytes> artifacts) {
-        if (state_->closed)
+        if (!state_ || state_->closed)
             return Result<void>::Failure(MakeError(W::CellAttachmentErrors::Closed));
         if (context.manifestRevision <= state_->context.manifestRevision ||
             context.operation.fence.partition != state_->context.operation.fence.partition ||
@@ -271,7 +282,7 @@ namespace Horo::Runtime {
     /** @copydoc SceneCellAttachmentParticipant::Prepare */
     Result<std::unique_ptr<SceneActivationCandidate>> SceneCellAttachmentParticipant::Prepare(const RuntimeSceneDefinition &definition,
                                                                                               const RuntimeSceneView &scene) {
-        if (state_->closed)
+        if (!state_ || state_->closed)
             return Result<std::unique_ptr<SceneActivationCandidate>>::Failure(MakeError(W::CellAttachmentErrors::Closed));
         if (definition.Id() != state_->context.scene || definition.Revision() != state_->context.sceneRevision)
             return Result<std::unique_ptr<SceneActivationCandidate>>::Failure(MakeError(W::CellAttachmentErrors::Stale));
@@ -283,17 +294,22 @@ namespace Horo::Runtime {
 
     /** @copydoc SceneCellAttachmentParticipant::RequestCancellation */
     void SceneCellAttachmentParticipant::RequestCancellation() const noexcept {
-        state_->closed = true;
+        if (state_)
+            state_->closed = true;
     }
 
     /** @copydoc SceneCellAttachmentParticipant::Shutdown */
     void SceneCellAttachmentParticipant::Shutdown() const noexcept {
-        state_->closed = true;
-        state_->publication->active.clear();
+        if (const auto retiring = std::move(state_)) {
+            retiring->closed = true;
+            retiring->publication->active.clear();
+        }
     }
 
     /** @copydoc SceneCellAttachmentParticipant::ActiveStatus */
     std::span<const SceneCellAttachmentStatus> SceneCellAttachmentParticipant::ActiveStatus() const noexcept {
+        if (!state_)
+            return {};
         return state_->publication->active;
     }
 }  // namespace Horo::Runtime

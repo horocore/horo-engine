@@ -13,6 +13,11 @@ namespace Horo::WorldStreaming {
             return Result<T>::Failure(MakeError(descriptor));
         }
 
+        /** @brief Advance an issued lease or charge identity, reserving zero for exhaustion. */
+        [[nodiscard]] std::uint64_t NextIdentityValue(std::uint64_t issued) noexcept {
+            return issued == std::numeric_limits<std::uint64_t>::max() ? 0 : issued + 1;
+        }
+
         /** @brief Checks every independent charge axis before any ledger mutation. */
         [[nodiscard]] bool Fits(const std::array<std::uint64_t, StreamingBudgetDimensionCount> &charged,
                                 const StreamingBudgetAmounts &capacity, const StreamingBudgetAmounts &cost) {
@@ -39,9 +44,8 @@ namespace Horo::WorldStreaming {
 
         /** @brief Validates an exact authority-side admission fence before consulting charged entries. */
         [[nodiscard]] Result<void> ValidateAcquireRequest(const SharedAssetResidencyState state, const StreamingRuntimeOwnerToken &owner,
-                                                          const std::vector<StreamingFence> &cancelledAttempts, const SharedAssetKey &key,
-                                                          const StreamingBudgetAmounts &cost, const SharedAssetConsumer &consumer,
-                                                          const StreamingFence &currentAttempt) {
+                                                          const SharedAssetKey &key, const StreamingBudgetAmounts &cost,
+                                                          const SharedAssetConsumer &consumer, const StreamingFence &currentAttempt) {
             if (state != SharedAssetResidencyState::Accepting)
                 return Failure<void>(WorldStreamingErrors::SharedAssetLifecycleUnavailable);
             if (!key.IsValid() || cost.IsZero() || !consumer.IsValid() || !currentAttempt.IsValid())
@@ -49,8 +53,6 @@ namespace Horo::WorldStreaming {
             if (consumer.fence.partition != owner.partition || consumer.fence.epoch != owner.epoch ||
                 currentAttempt.partition != owner.partition || currentAttempt.epoch != owner.epoch || consumer.fence != currentAttempt)
                 return Failure<void>(WorldStreamingErrors::SharedAssetStale);
-            if (std::ranges::find(cancelledAttempts, consumer.fence) != cancelledAttempts.end())
-                return Failure<void>(WorldStreamingErrors::SharedAssetLifecycleUnavailable);
             return Result<void>::Success();
         }
     }  // namespace
@@ -135,9 +137,12 @@ namespace Horo::WorldStreaming {
     Result<SharedAssetLease> SharedAssetResidencyLedger::Acquire(const SharedAssetKey &key, const StreamingBudgetAmounts &residentCost,
                                                                  const SharedAssetConsumer &consumer,
                                                                  const StreamingFence &currentAttempt) {
-        if (const auto request = ValidateAcquireRequest(state_, owner_, cancelledAttempts_, key, residentCost, consumer, currentAttempt);
-            request.HasError())
+        if (const auto request = ValidateAcquireRequest(state_, owner_, key, residentCost, consumer, currentAttempt); request.HasError())
             return Result<SharedAssetLease>::Failure(request.ErrorValue());
+        if (std::ranges::any_of(cancelledAttempts_, [&](const CancelledRange &range) {
+            return range.Contains(consumer.fence);
+        }))
+            return Failure<SharedAssetLease>(WorldStreamingErrors::SharedAssetLifecycleUnavailable);
         if (std::ranges::any_of(leases_, [&](const SharedAssetLease &lease) {
             return lease.key == key && lease.consumer == consumer;
         }))
@@ -157,10 +162,10 @@ namespace Horo::WorldStreaming {
         if (charge.Value().isNew) {
             entries_.push_back({.key = key, .id = chargeId, .cost = residentCost, .retiring = false});
             ApplyCharge(charged_, residentCost, false);
-            nextChargeValue_ = nextChargeValue_ == std::numeric_limits<std::uint64_t>::max() ? 0 : nextChargeValue_ + 1;
+            nextChargeValue_ = NextIdentityValue(nextChargeValue_);
         }
         leases_.push_back(lease);
-        nextLeaseValue_ = nextLeaseValue_ == std::numeric_limits<std::uint64_t>::max() ? 0 : nextLeaseValue_ + 1;
+        nextLeaseValue_ = NextIdentityValue(nextLeaseValue_);
         return Result<SharedAssetLease>::Success(lease);
     }
 
@@ -218,11 +223,37 @@ namespace Horo::WorldStreaming {
             return Failure<void>(WorldStreamingErrors::SharedAssetInvalid);
         if (fence.partition != owner_.partition || fence.epoch != owner_.epoch)
             return Failure<void>(WorldStreamingErrors::SharedAssetStale);
-        if (std::ranges::find(cancelledAttempts_, fence) != cancelledAttempts_.end())
-            return Result<void>::Success();
-        if (cancelledAttempts_.size() >= limits_.leases)
-            return Failure<void>(WorldStreamingErrors::SharedAssetCapacityExceeded);
-        cancelledAttempts_.push_back(fence);
+        return RecordCancellation(fence);
+    }
+
+    /** @copydoc SharedAssetResidencyLedger::RecordCancellation */
+    Result<void> SharedAssetResidencyLedger::RecordCancellation(const StreamingFence &fence) {
+        auto before = cancelledAttempts_.end();
+        auto after = cancelledAttempts_.end();
+        for (auto it = cancelledAttempts_.begin(); it != cancelledAttempts_.end(); ++it) {
+            if (it->cell != fence.cell)
+                continue;
+            if (it->Contains(fence))
+                return Result<void>::Success();
+            // Generations are nonzero. Compare predecessors to avoid wrapping at the maximum generation.
+            if (it->last.Value() == fence.generation.Value() - 1)
+                before = it;
+            if (it->first.Value() - 1 == fence.generation.Value())
+                after = it;
+        }
+        if (before != cancelledAttempts_.end()) {
+            before->last = fence.generation;
+            if (after != cancelledAttempts_.end()) {
+                before->last = after->last;
+                cancelledAttempts_.erase(after);
+            }
+        } else if (after != cancelledAttempts_.end()) {
+            after->first = fence.generation;
+        } else {
+            if (cancelledAttempts_.size() >= limits_.leases)
+                return Failure<void>(WorldStreamingErrors::SharedAssetCapacityExceeded);
+            cancelledAttempts_.push_back({fence.cell, fence.generation, fence.generation});
+        }
         return Result<void>::Success();
     }
 
@@ -264,6 +295,29 @@ namespace Horo::WorldStreaming {
         if (found == entries_.end())
             return Result<std::optional<SharedAssetCharge>>::Success(std::nullopt);
         return Result<std::optional<SharedAssetCharge>>::Success(SharedAssetCharge{found->id, found->cost, found->retiring});
+    }
+
+    /** @copydoc SharedAssetResidencyLedger::InspectCellRetention */
+    Result<std::size_t> SharedAssetResidencyLedger::InspectCellRetention(const StreamingRuntimeOwnerToken &owner,
+                                                                         const StreamingFence &attempt,
+                                                                         std::span<SharedAssetRetention> output) const {
+        if (state_ == SharedAssetResidencyState::Closed)
+            return Failure<std::size_t>(WorldStreamingErrors::SharedAssetLifecycleUnavailable);
+        if (!owner.IsValid() || !attempt.IsValid())
+            return Failure<std::size_t>(WorldStreamingErrors::SharedAssetInvalid);
+        if (owner != owner_ || attempt.partition != owner_.partition || attempt.epoch != owner_.epoch)
+            return Failure<std::size_t>(WorldStreamingErrors::SharedAssetStale);
+        const auto matches = [&](const SharedAssetLease &lease) {
+            return lease.consumer.fence == attempt;
+        };
+        if (static_cast<std::size_t>(std::ranges::count_if(leases_, matches)) > output.size())
+            return Failure<std::size_t>(WorldStreamingErrors::SharedAssetCapacityExceeded);
+        std::size_t count{};
+        for (const auto &lease : leases_) {
+            if (matches(lease))
+                output[count++] = {lease.key, lease.charge, lease.consumer.provider};
+        }
+        return Result<std::size_t>::Success(count);
     }
 
     /** @copydoc SharedAssetResidencyLedger::LeaseCount */

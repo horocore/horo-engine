@@ -35,6 +35,8 @@ namespace Horo::Network {
 
     Result<void> NetworkAdmissionController::Impl::Publish(Peer &peer, const PeerSessionActivation &activation,
                                                            const std::uint64_t nowTick) {
+        if (RejectsAdmission(peer.endpoint))
+            return AbortProjection(peer, nowTick);
         auto projection = observer.lock();
         if (!projection && peer.endpoint == AdmissionEndpoint::Client)
             return AbortProjection(peer, nowTick);

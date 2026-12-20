@@ -26,6 +26,9 @@ namespace Horo::Application::TerrainCookDetail {
                                                                                            const Terrain::CookedTerrainTileSet &tiles,
                                                                                            const TerrainAuthoringCookProfile &profile,
                                                                                            const CancellationToken &cancellation);
+    /** @brief Project the typed terminal status without exposing native paths or producer details to the operation stores. */
+    void ReportPreparationFailure(Assets::AssetCookActivity &activity, Assets::AssetId asset, std::string_view stage,
+                                  const Error &error) noexcept;
     /** @brief Run one complete admitted attempt on the feature control thread; all CPU children join before return. */
     [[nodiscard]] Result<Assets::AssetCookReport> CookAttempt(const TerrainAuthoringCookEnvironment &environment,
                                                               const TerrainAuthoringCookRequest &request,

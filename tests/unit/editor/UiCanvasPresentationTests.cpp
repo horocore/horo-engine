@@ -145,7 +145,8 @@ namespace {
     }
 
     /** @brief Click a physical pixel in an unpanned device preview without reproducing the logical transform under test. */
-    UiCanvasWorkspaceAction ClickPreviewPixel(UiCanvasDocumentView &view, const UiCanvasWorkspaceDocument &source, const ImVec2 pixel) {
+    UiCanvasWorkspaceAction ClickPreviewPixel(UiCanvasDocumentView &view, const UiCanvasWorkspaceDocument &source, const ImVec2 pixel,
+                                              ImGuiMouseButton button = ImGuiMouseButton_Left) {
         for (int frame = 0; frame < 3; ++frame)
             REQUIRE(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
         ImGuiWindow *preview = nullptr;
@@ -161,7 +162,7 @@ namespace {
         auto &io = ImGui::GetIO();
         io.AddMousePosEvent(origin.x + padding + pixel.x * fit, origin.y + padding + pixel.y * fit);
         REQUIRE(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
-        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        io.AddMouseButtonEvent(button, true);
         return DrawCanvas(view, source);
     }
 }  // namespace
@@ -498,6 +499,37 @@ TEST_CASE("Canvas pointer selection includes the padded target outside its conte
     } else {
         CHECK(action.kind == UiCanvasActionKind::None);
     }
+}
+
+TEST_CASE("Canvas dragging and panning discard releases without a pointer position", "[editor][ui][canvas][render]") {
+    UiRenderHarness harness;
+    auto source = SelectedSource();
+    source.preview.state.tool = UiCanvasLayoutTool::Move;
+    auto &preview = source.preview.layout.emplace();
+    preview.viewport.pixelExtent = {100, 100};
+    preview.canvas.pixelExtent = preview.viewport.pixelExtent;
+    preview.canvas.logicalExtent = {6400, 6400};
+    preview.canvas.pixelsPerDip = {1, 1};
+    const UiLogicalRect bounds{{0, 0}, {6400, 6400}};
+    preview.boxes.push_back({.element = source.selection, .bounds = bounds, .hitTest = bounds});
+    UiCanvasDocumentView view{harness.context};
+    const auto button = GENERATE(ImGuiMouseButton_Left, ImGuiMouseButton_Middle);
+    const bool lost = GENERATE(false, true);
+    REQUIRE(ClickPreviewPixel(view, source, {30, 30}, button).kind == UiCanvasActionKind::None);
+    auto &io = ImGui::GetIO();
+    constexpr auto missing = -std::numeric_limits<float>::max();
+    const auto start = io.MousePos;
+    io.AddMousePosEvent(lost ? missing : start.x + 8, lost ? missing : start.y);
+    REQUIRE(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+    io.AddMouseButtonEvent(button, false);
+    const auto release = DrawCanvas(view, source);
+    if (lost)
+        CHECK(release.kind == UiCanvasActionKind::None);
+    else if (button == ImGuiMouseButton_Left)
+        CHECK(release.kind == UiCanvasActionKind::CommitLayout);
+    else
+        CHECK(release.kind == UiCanvasActionKind::UpdatePreview);
+    CHECK(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
 }
 
 TEST_CASE("Canvas picking respects inset and rounded logical viewport edges", "[editor][ui][canvas][render]") {

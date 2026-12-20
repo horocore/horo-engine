@@ -288,3 +288,38 @@ TEST_CASE("Style dependency admission supports the full namespace limit without 
     REQUIRE(rejected.HasError());
     CHECK(rejected.ErrorValue().code.Value() == UiErrors::StyleCycle.code.Value());
 }
+
+TEST_CASE("Style registry validates optional declarations before resolving required dependencies", "[runtime_ui][style][asset]") {
+    const auto schema = CreateCoreUiStyleSchema({}).Value();
+    const auto generation = RuntimeStyleGeneration::Create(1).Value();
+    const auto type = Assets::AssetTypeId::Parse(UiStyleAssetTypeName).Value();
+    std::array documents{Document()};
+    auto &dependencies = documents.front().dependencies;
+    for (std::size_t i = MaximumUiStyleTokens; i > 0; --i) {
+        auto bytes = Asset().Bytes();
+        bytes[0] = static_cast<std::uint8_t>(i >> 8U);
+        bytes[1] = static_cast<std::uint8_t>(i);
+        dependencies.push_back({Assets::AssetId::FromBytes(bytes), type, false});
+    }
+    const auto valid = dependencies;
+    const auto *expected = &UiErrors::DependencyInvalid;
+    SECTION("empty identity") {
+        dependencies.front().asset = {};
+    }
+    SECTION("empty type") {
+        dependencies.front().expectedType = {};
+    }
+    SECTION("nonadjacent duplicate with a conflicting type") {
+        dependencies.back() = {dependencies.front().asset, Assets::AssetTypeId::Parse("core.font").Value(), false};
+    }
+    SECTION("too many optional declarations") {
+        dependencies.push_back({Asset("02f55810-e86a-434a-9d31-b51c91967eb4"), type, false});
+        expected = &UiErrors::CapacityExceeded;
+    }
+    const auto rejected = PrepareUiStyleRegistry(documents, schema, generation);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == expected->code.Value());
+    dependencies = valid;
+    REQUIRE(PrepareUiStyleRegistry(documents, schema, generation).HasValue());
+    CHECK(dependencies == valid);
+}

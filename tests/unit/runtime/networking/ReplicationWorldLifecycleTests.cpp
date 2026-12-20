@@ -179,6 +179,11 @@ namespace Horo::Network {
             duplicate[0].provenance.authoredObject = duplicate[1].provenance.authoredObject;
             RequireError(lifecycle.StageAuthoredScene(replacement, duplicate), NetworkErrors::NetworkObjectMappingConflict);
         }
+        SECTION("distinct authored objects cannot share two generations of a Scene slot") {
+            auto ambiguous = next;
+            ambiguous[0].entity.entity.index = ambiguous[1].entity.entity.index;
+            RequireError(lifecycle.StageAuthoredScene(replacement, ambiguous), NetworkErrors::NetworkObjectMappingConflict);
+        }
         SECTION("stale Scene entities do not resolve against a new world") {
             RequireError(lifecycle.StageAuthoredScene(replacement, objects), NetworkErrors::NetworkObjectMappingInvalid);
         }
@@ -203,6 +208,26 @@ namespace Horo::Network {
         CHECK(current.Mapping().Entries().front().object.Epoch() == replacement.authority);
     }
 
+    TEST_CASE("An older authority lease cannot recapture a retired authored identity in the same world",
+              "[unit][network][replication][lifecycle]") {
+        const auto world = World();
+        auto lifecycle = ReplicationWorldLifecycle::Create().Value();
+        auto authored = Object();
+        authored.provenance.authoredObject = Runtime::SceneObjectId{11};
+        const std::array declarations{ReplicationAuthoredSceneObject{authored.entity, authored.provenance}};
+        REQUIRE(lifecycle.StageAuthoredScene(world, declarations).HasValue());
+        REQUIRE(lifecycle.CommitAtSafePoint(world.scene, world.session).HasValue());
+        const auto original = lifecycle.Acquire(FixedWork(world)).Value();
+        REQUIRE(CaptureReplicationAuthoredScene(original).Value().objects.size() == 1);
+
+        REQUIRE(lifecycle.RetireObject(world.scene, world.session, authored.object).HasValue());
+        REQUIRE_FALSE(original.IsRevoked());
+        REQUIRE_FALSE(original.HasCurrentMapping());
+        RequireError(CaptureReplicationAuthoredScene(original), NetworkErrors::ReplicationWorldStale);
+        const auto current = lifecycle.Acquire(FixedWork(world)).Value();
+        CHECK(CaptureReplicationAuthoredScene(current).Value().objects.empty());
+    }
+
     TEST_CASE("Replica activation matches the authority authored inventory to exact local Scene provenance",
               "[unit][network][replication][lifecycle]") {
         const auto authority = World(10, 2, 2);
@@ -211,7 +236,7 @@ namespace Horo::Network {
         auto replica = ReplicationWorldLifecycle::Create({.maximumObjects = 4}).Value();
         const auto schema = Object().provenance.schema;
         const std::array authored{ReplicationAuthoredSceneObject{{authority.scene, {9, 3}}, {schema, {1, 0}, Runtime::SceneObjectId{29}}},
-                                  ReplicationAuthoredSceneObject{{authority.scene, {3, 8}}, {schema, {1, 0}, Runtime::SceneObjectId{12}}}};
+                                  ReplicationAuthoredSceneObject{{authority.scene, {6, 8}}, {schema, {1, 0}, Runtime::SceneObjectId{12}}}};
         REQUIRE(server.StageAuthoredScene(authority, authored).HasValue());
         REQUIRE(server.CommitAtSafePoint(authority.scene, authority.session).HasValue());
 
@@ -239,6 +264,11 @@ namespace Horo::Network {
                                ReplicationAuthoredSceneObject{{client.scene, {4, 2}}, authored[1].provenance}};
 
         SECTION("complete inventory is hidden until the structural safe point") {}
+        SECTION("a stale local generation cannot share a live replica slot") {
+            auto ambiguous = local;
+            ambiguous[0].entity.entity.index = ambiguous[1].entity.entity.index;
+            RequireError(replica.StageReplicaAuthoredScene(client, ambiguous, complete), NetworkErrors::NetworkObjectMappingConflict);
+        }
         SECTION("wrong Scene and incomplete inventory never produce a candidate") {
             RequireError(replica.StageReplicaAuthoredScene(client, authored, complete), NetworkErrors::NetworkObjectMappingInvalid);
             RequireError(replica.StageReplicaAuthoredScene(client, std::span{local}.first(1), complete),

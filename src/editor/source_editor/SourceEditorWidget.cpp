@@ -86,6 +86,7 @@ namespace Horo::Editor {
         SourceReviewStructuralChange reviewStructure;
         bool pending{};
         bool pointerCaptured{};
+        ImVec2 lastPointer{};
         Zep::GlyphIterator pointerAnchor;
         int fontZoom{};
         int baseFontPixels{14};
@@ -307,10 +308,10 @@ namespace Horo::Editor {
 
         /** @brief Owns a complete mouse selection gesture, including release outside the surface or focus cancellation. */
         void Pointer(const bool focused, const bool hovered) {
-            const auto mouse = Zep::toNVec2f(ImGui::GetIO().MousePos);
-            if (!focused) {
+            if (!focused || !ImGui::IsMousePosValid()) {
+                // ImGui uses a sentinel position when the host loses its pointer.
                 if (pointerCaptured)
-                    editor->OnMouseUp(mouse, Zep::ZepMouseButton::Left);
+                    editor->OnMouseUp(Zep::toNVec2f(lastPointer), Zep::ZepMouseButton::Left);
                 pointerCaptured = false;
                 return;
             }
@@ -319,7 +320,7 @@ namespace Horo::Editor {
             if (const bool clicked = hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left); clicked || pointerCaptured) {
                 const auto previousSelection = CaptureSelection();
                 // Display has resolved the current pointer against the current glyph layout.
-                editor->OnMouseDown(mouse, Zep::ZepMouseButton::Left);
+                editor->OnMouseDown(Zep::toNVec2f(lastPointer), Zep::ZepMouseButton::Left);
                 const auto caret = window->GetBufferCursor();
                 if (clicked) {
                     pointerAnchor = caret;
@@ -331,7 +332,7 @@ namespace Horo::Editor {
                 static_cast<WidgetMode *>(buffer->GetMode())->Select(*buffer, pointerAnchor, caret);
             }
             if (pointerCaptured && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-                editor->OnMouseUp(mouse, Zep::ZepMouseButton::Left);
+                editor->OnMouseUp(Zep::toNVec2f(lastPointer), Zep::ZepMouseButton::Left);
                 pointerCaptured = false;
             }
         }
@@ -446,8 +447,10 @@ namespace Horo::Editor {
                             (pointerCaptured && ImGui::IsMouseDragging(ImGuiMouseButton_Left) &&
                              (ImGui::GetIO().MouseDelta.x != 0 || ImGui::GetIO().MouseDelta.y != 0))))
                 editor->ResetCursorTimer();
-            if (hovered || pointerCaptured)
-                editor->OnMouseMove(Zep::toNVec2f(ImGui::GetIO().MousePos));
+            if ((hovered || pointerCaptured) && ImGui::IsMousePosValid()) {
+                lastPointer = ImGui::GetIO().MousePos;
+                editor->OnMouseMove(Zep::toNVec2f(lastPointer));
+            }
         }
 
         /** @brief Applies this view's bounded scroll intent without transferring ownership to the document. */
@@ -530,10 +533,13 @@ namespace Horo::Editor {
         }
         if (!state.pending && state.source.SharesStateWith(snapshot))
             return;
-        if (state.source.Revision() && state.source.Identity().instance != snapshot.Identity().instance)
+        if (state.source.Revision() && state.source.Identity().instance != snapshot.Identity().instance) {
+            // Different documents can publish the same revision number.
+            state.restoredRevision = 0;
             ClearReview();
-        else
+        } else {
             state.InvalidateReview();
+        }
         const auto text = snapshot.Text().substr(snapshot.Metadata().utf8Bom ? 3 : 0);
         const auto display = DisplayText(text);
         const auto previous = state.PreviousView(snapshot);

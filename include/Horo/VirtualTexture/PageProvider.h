@@ -10,6 +10,7 @@
 #include "Horo/VirtualTexture/PageStore.h"
 #include "Horo/VirtualTexture/TextureReference.h"
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -66,9 +67,20 @@ namespace Horo::VirtualTexture {
     };
 
     /** @brief Detached page bytes and operation evidence for the owner's final freshness check. */
-    struct PageReadResult final {
-        PageReadRequest request;
-        std::vector<std::byte> bytes;
+    class PageReadResult final {
+        friend class PageReadHandle;
+        PageReadRequest request_;
+
+        /** @brief Binds the output buffer to the admitted read before decoding. */
+        PageReadResult(const PageReadRequest &request, std::size_t extent) : request_(request), bytes(extent) {}
+
+    public:
+        /** @brief Returns the original request. A detached completion cannot be relabelled for another generation. */
+        [[nodiscard]] const PageReadRequest &Request() const noexcept {
+            return request_;
+        }
+
+        std::vector<std::byte> bytes; /**< Decoded content owned by this completion. */
     };
 
     /** @brief Admission and result ceilings shared by page and complete envelope requests. */
@@ -76,6 +88,15 @@ namespace Horo::VirtualTexture {
         std::size_t maximumOutstanding{};
         std::size_t maximumPageBytes{};
         std::size_t maximumAssetBytes{};
+        bool operator==(const PageProviderLimits &) const = default;
+    };
+
+    /** @brief CPU-side gauges and cumulative denials for one opening. No page or asset metric labels. */
+    struct PageReadPressure final {
+        std::size_t retainedEnvelopeBytes{};
+        std::size_t maximumOutstanding{};
+        std::size_t outstanding{};      /**< Page reads and whole artifact loads share this admission pool. */
+        std::uint64_t busyRejections{}; /**< Provider capacity only, excluding scheduler denials and validation. */
     };
 
     /** @brief Detached sampling and storage description for a single verified publication. */
@@ -137,18 +158,42 @@ namespace Horo::VirtualTexture {
 
     class PageProvider;
 
+    /**
+     * @brief Observes one CPU read without pinning its provider, worker or output.
+     * @details A successful delivery transfers the decoded bytes to the caller. The host must account
+     * for those bytes separately until disposal. This signal never releases a World Streaming lease.
+     */
+    class PageReadRetirement final {
+    public:
+        /** @brief True after the read reservation and all undelivered output have been destroyed. Never waits. */
+        [[nodiscard]] bool IsRetired() const noexcept {
+            return retired_ && retired_->load(std::memory_order_acquire);
+        }
+
+    private:
+        friend class PageReadJob;
+
+        explicit PageReadRetirement(std::shared_ptr<const std::atomic<bool>> retired) noexcept : retired_(std::move(retired)) {}
+
+        std::shared_ptr<const std::atomic<bool>> retired_;
+    };
+
     /** @brief Single-owner CPU job. Abandonment discards output without waiting for a worker. */
     class PageReadJob final {
     public:
         PageReadJob(const PageReadJob &) = delete;
         PageReadJob &operator=(const PageReadJob &) = delete;
         PageReadJob(PageReadJob &&) noexcept = default;
-        PageReadJob &operator=(PageReadJob &&) noexcept = default;
+        PageReadJob &operator=(PageReadJob &&other) noexcept;
+        /** @brief Requests cancellation of unconsumed work without joining the worker. */
+        ~PageReadJob();
 
+        /** @brief Capture before polling or cancellation. Empty on moved, consumed or cancelled handles. */
+        [[nodiscard]] std::optional<PageReadRetirement> Retirement() const noexcept;
         /** @brief Returns scheduler progress and terminal evidence, or no snapshot after consumption. */
         [[nodiscard]] std::optional<JobSnapshot> Snapshot() const;
         /** @brief Revokes delivery and requests cancellation without joining. Safe to repeat. */
-        void Cancel();
+        void Cancel() noexcept;
         /**
          * @brief Polls once at the owner safe point without waiting or helping a worker.
          * @param active Current provider selected by the owner.
@@ -196,6 +241,9 @@ namespace Horo::VirtualTexture {
                                                                         const CancellationToken &cancellation = {});
         ~PageProvider() override;
 
+        /** @brief Samples independent counters without acquiring a reservation. Empty after shutdown. */
+        [[nodiscard]] std::optional<PageReadPressure> ReadPressure() const noexcept;
+
         /** @brief Captures the current read identity without retaining any page bytes. Empty after shutdown. */
         [[nodiscard]] PageGenerationId Identity() const noexcept;
 
@@ -215,6 +263,24 @@ namespace Horo::VirtualTexture {
          * @details Call during binding preparation. The result keeps no provider or page data alive.
          */
         [[nodiscard]] Result<TextureDescriptor> Describe(const TextureReference &reference, TextureTier admitted) const;
+
+        /**
+         * @brief Rechecks a prepared descriptor against the live publication immediately before binding.
+         * @param descriptor Detached value returned by Describe.
+         * @param reference Current slot from the owning document.
+         * @param admitted Current host-qualified tier.
+         * @return Success for exact metadata and limits, or a stale, compatibility or lifecycle error.
+         * @details Call on the active provider at the owner's safe point. No page capacity is reserved.
+         */
+        [[nodiscard]] Result<void> ValidateDescriptor(const TextureDescriptor &descriptor, const TextureReference &reference,
+                                                      TextureTier admitted) const;
+
+        /**
+         * @brief Checks one pending page against the current generation without reserving provider capacity.
+         * @param request Exact generation, coordinates, operation and decoded byte ceiling.
+         * @return Success for a readable page or a typed rejection. BeginRead rechecks before admission.
+         */
+        [[nodiscard]] Result<void> ValidateRead(const PageReadRequest &request) const;
 
         /**
          * @brief Reserves one exact page without decoding or waiting for worker capacity.

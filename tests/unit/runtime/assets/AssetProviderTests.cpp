@@ -1,3 +1,4 @@
+#include "AllocationProbe.h"
 #include "AssetProviderRead.h"
 #include "Horo/Assets/AssetProvider.h"
 #include "Horo/Assets/AssetRegistry.h"
@@ -124,16 +125,22 @@ namespace {
         struct FaultProvider final : IAssetProvider {
             enum class Fault {
                 ForeignException,
+                ExceptionAfterCancel,
                 UnrelatedCode,
                 Cancellation
             };
             Fault fault{Fault::ForeignException};
+            CancellationSource parent;
 
             Result<bool> Exists(AssetId, const CancellationToken &) const override {
                 return Result<bool>::Success(true);
             }
 
             Result<std::vector<std::uint8_t>> Load(AssetId, const CancellationToken &) const override {
+                if (fault == Fault::ExceptionAfterCancel) {
+                    parent.RequestCancellation();
+                    throw 17;
+                }
                 if (fault == Fault::ForeignException)
                     throw 17;
                 const auto domain = fault == Fault::Cancellation ? "horo.asset" : "test.provider";
@@ -144,6 +151,9 @@ namespace {
 
         SECTION("Foreign exception") {
             provider.fault = FaultProvider::Fault::ForeignException;
+        }
+        SECTION("Provider throws after the parent has cancelled the running load") {
+            provider.fault = FaultProvider::Fault::ExceptionAfterCancel;
         }
         SECTION("Same code in an unrelated domain") {
             provider.fault = FaultProvider::Fault::UnrelatedCode;
@@ -158,11 +168,13 @@ namespace {
         JobSystem jobs{JobSystemConfig{1, 8}};
         AssetLoadService service{jobs, provider, 1};
         for (int attempt = 0; attempt < 2; ++attempt) {
-            auto submitted = service.LoadAsync(registry.Snapshot(), id);
+            provider.parent = CancellationSource{};
+            auto submitted = service.LoadAsync(registry.Snapshot(), id, provider.parent.Token());
             REQUIRE(submitted.HasValue());
             auto handle = std::move(submitted).Value();
             CHECK(handle.Wait().HasValue());
-            const bool cancelled = provider.fault == FaultProvider::Fault::Cancellation;
+            const bool cancelled =
+                provider.fault == FaultProvider::Fault::Cancellation || provider.fault == FaultProvider::Fault::ExceptionAfterCancel;
             CHECK(handle.State() == (cancelled ? AssetLoadState::Cancelled : AssetLoadState::Failed));
             const auto result = handle.TakeResult();
             REQUIRE(result.HasError());
@@ -170,6 +182,39 @@ namespace {
                   (provider.fault == FaultProvider::Fault::ForeignException ? "asset.provider.read_failed" : "asset.load.cancelled"));
             CHECK(handle.TakeResult().ErrorValue().code.Value() == "asset.load.consumed");
         }
+    }
+
+    TEST_CASE("A failed asset load admission never leaves an unreachable provider callback", "[unit][runtime][assets][allocation]") {
+        const auto id = Id("00112233-4455-6677-8899-aabbccddeeff");
+        AssetRegistry registry;
+        REQUIRE(registry.Publish({Record(id)}).status == AssetRegistryBuildStatus::Complete);
+        const auto publication = registry.Snapshot();
+        MemoryAssetProvider provider;
+        provider.Insert(id, {42});
+        bool reachedSuccess{};
+        for (std::size_t failAt = 0; failAt < 128 && !reachedSuccess; ++failAt) {
+            CAPTURE(failAt);
+            JobSystem jobs{JobSystemConfig{.workerCount = 0, .maxQueuedJobs = 1}};
+            AssetLoadService service{jobs, provider, 1};
+            const auto attempted = [&] {
+                Tests::AllocationProbe::ScopedFailure fail{failAt};
+                return service.LoadAsync(publication, id);
+            }();
+            reachedSuccess = attempted.HasValue();
+            if (!reachedSuccess) {
+                CHECK(attempted.ErrorValue().code.Value() == "asset.load.queue_full");
+                for (auto count : jobs.AdmissionSnapshot().queued)
+                    REQUIRE(count == 0);
+                auto retry = service.LoadAsync(publication, id);
+                REQUIRE(retry.HasValue());
+                auto handle = std::move(retry).Value();
+                REQUIRE(handle.RequestCancel().HasValue());
+                REQUIRE(handle.State() == AssetLoadState::Cancelled);
+            }
+            service.Shutdown();
+            jobs.Shutdown(ShutdownPolicy::Cancel);
+        }
+        REQUIRE(reachedSuccess);
     }
 
     TEST_CASE("Async Loads Capture Revision And Enforce Bounds", "[unit][runtime][assets]") {

@@ -64,20 +64,24 @@ namespace Horo::Audio {
     /** @copydoc AudioAcousticMaterialTable::Prepare */
     Result<AudioAcousticMaterialTable> AudioAcousticMaterialTable::Prepare(const std::span<const AudioAcousticMaterialBinding> bindings,
                                                                            const std::size_t maximumEntries) {
+        using Output = Result<AudioAcousticMaterialTable>;
         AudioAcousticMaterialTable table;
-        if (bindings.size() > maximumEntries || bindings.size() > table.entries_.max_size())
-            return Result<AudioAcousticMaterialTable>::Failure(MakeError(AudioErrors::MemoryBudgetExceeded));
+        const auto capacity = std::min(maximumEntries, table.entries_.max_size());
+        if (bindings.size() > capacity)
+            return Output::Failure(AudioErrors::BudgetFailure(AudioErrors::MemoryBudgetExceeded,
+                                                              DiagnosticCode{"audio.budget.acoustic_material_entries"}, bindings.size(),
+                                                              capacity));
         try {
             table.entries_.reserve(bindings.size());
         } catch (const std::bad_alloc &) {
-            return Result<AudioAcousticMaterialTable>::Failure(MakeError(AudioErrors::MemoryAllocationFailed));
+            return Output::Failure(MakeError(AudioErrors::MemoryAllocationFailed));
         }
         for (const auto &binding : bindings) {
             if (!ValidReference(binding.material))
-                return Result<AudioAcousticMaterialTable>::Failure(MakeError(AudioErrors::IdentityInvalid));
+                return Output::Failure(MakeError(AudioErrors::IdentityInvalid));
             Entry entry{binding.material, {}};
             if (!Decode(binding, entry.properties))
-                return Result<AudioAcousticMaterialTable>::Failure(MakeError(AudioErrors::CookPayloadInvalid));
+                return Output::Failure(MakeError(AudioErrors::CookPayloadInvalid));
             table.entries_.push_back(entry);
         }
         const auto key = [](const Entry &entry) {
@@ -85,8 +89,8 @@ namespace Horo::Audio {
         };
         std::ranges::sort(table.entries_, {}, key);
         if (std::ranges::adjacent_find(table.entries_, {}, key) != table.entries_.end())
-            return Result<AudioAcousticMaterialTable>::Failure(MakeError(AudioErrors::IdentityInvalid));
-        return Result<AudioAcousticMaterialTable>::Success(std::move(table));
+            return Output::Failure(MakeError(AudioErrors::IdentityInvalid));
+        return Output::Success(std::move(table));
     }
 
     /** @copydoc AudioAcousticMaterialTable::Lookup */

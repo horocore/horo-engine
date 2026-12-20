@@ -610,6 +610,22 @@ PCG-7.2–PCG-7.6. Hierarchical/subgraph composition (PCG-7.7) and custom execut
 providers (PCG-7.8) are post-1.0. They do not gate M5 and are rejected under version-1
 plan/profile identities.
 
+### CPU preview lifetime check
+
+Run `./bin/HoroPCGDocumentTests "[soak]"` from the headless build directory.
+The preview test performs 64 graph edits and 128 real CPU evaluations. Each
+edit invalidates the previous plan. Losing the spatial provider revokes
+the overlay. Reopening the provider must reuse only the plan and produce
+output with the new spatial identity. Cancellation releases the last
+unborrowed overlay before the next cycle.
+
+Use one worker, one queue slot and four retained terminal records. At the
+end of each cycle require empty queues, at most four records and no live
+overlay from either evaluation. Shutdown must reject new requests. This
+checks ownership and retention limits in editor preview. Runtime streaming,
+authoritative servers, native memory peaks and cross-platform performance
+require independent qualification.
+
 ## Stable Identity Contract
 
 PCG source persists distinct non-zero graph, node and pin identities. Names, paths,

@@ -27,7 +27,9 @@ namespace Horo::Network {
         /**
          * @brief Records an exact mismatch at a confirmed tick, without querying any state owner.
          * @details Retained fields for one stream and tick must agree on the accepted interval and latest missing tick.
-         * Each field and category pair contributes at most one comparison while retained.
+         * Different ticks in that stream must share one sequence origin, retire disjoint ranges in tick order
+         * and preserve the latest gap until a later tick is missed. Comparisons may arrive out of order.
+         * Each field and category pair contributes at most one comparison per tick while retained.
          * @param current Host revalidated client grant at the comparison safe point.
          * @param previousSequence Last cumulatively acknowledged sequence before this receipt, zero initially.
          * @param receipt Accepted result from NetworkInputHistory::Acknowledge for this grant.

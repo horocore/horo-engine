@@ -297,14 +297,17 @@ namespace Horo::Runtime::Ui {
                 old->bound.origin != target.bound.origin || old->limits != target.limits || old->direction != target.direction ||
                 old->admission.has_value() != target.admission.has_value())
                 return false;
-            const auto &a = storage_->providers[target.provider];
-            if (const auto &b = source.storage_->providers[old->provider];
-                !a.active || !b.active || a.instance != b.instance || a.scope != b.scope || a.schema.Type() != b.schema.Type() ||
-                a.schema.Version() != b.schema.Version() || a.revision != b.revision || target.property != old->property)
+            const auto &provider = storage_->providers[target.provider];
+            const auto &oldProvider = source.storage_->providers[old->provider];
+            if (!provider.active || !oldProvider.active || provider.instance != oldProvider.instance ||
+                provider.scope != oldProvider.scope || provider.schema.Type() != oldProvider.schema.Type() ||
+                provider.schema.Version() != oldProvider.schema.Version() || provider.revision != oldProvider.revision ||
+                target.property != old->property)
                 return false;
             if (target.admission &&
-                (target.fence != old->fence || target.admission->action != old->admission->action ||
-                 target.admission->trigger != old->admission->trigger || target.admission->conflict != old->admission->conflict))
+                (provider.writesRevoked || oldProvider.writesRevoked || target.fence != old->fence ||
+                 target.admission->action != old->admission->action || target.admission->trigger != old->admission->trigger ||
+                 target.admission->conflict != old->admission->conflict))
                 return false;
             ++matches;
         }

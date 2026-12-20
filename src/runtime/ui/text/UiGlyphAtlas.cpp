@@ -185,14 +185,17 @@ namespace Horo::Runtime::Ui {
         if (index.HasError())
             return Result<void>::Failure(index.ErrorValue());
         auto &record = storage_->uploads[index.Value()];
-        if (record.state == UiGlyphAtlasUploadState::Cancelled)
-            return InvalidUploadTransition();
         if (record.state != UiGlyphAtlasUploadState::Pending && record.state != UiGlyphAtlasUploadState::Submitted)
             return InvalidUploadTransition();
+        // Preserve the live upload and its staging bytes until the complete diagnostic is owned.
+        try {
+            record.failure.emplace(error);
+        } catch (const std::bad_alloc &) {
+            return Failure(UiErrors::GlyphAtlasCapacityExceeded);
+        }
         storage_->ReleaseStaging(record);
         if (record.entrySlot != 0 && record.entrySlot <= storage_->entries.size())
             storage_->entries[record.entrySlot - 1U].state = Storage::EntryState::Failed;
-        record.failure = error;
         record.state = UiGlyphAtlasUploadState::Failed;
         return Result<void>::Success();
     }
@@ -337,7 +340,7 @@ namespace Horo::Runtime::Ui {
         for (const auto &entry : storage_->entries) {
             if (entry.state == Storage::EntryState::Resident)
                 ++report.residentEntries;
-            if (entry.pinCount != 0)
+            if (entry.pinnedFrames.any())
                 ++report.pinnedEntries;
         }
         return Result<UiGlyphAtlasEvictionReport>::Success(report);
@@ -366,7 +369,7 @@ namespace Horo::Runtime::Ui {
                 ++snapshot.residentEntries;
             else if (entry.state == Storage::EntryState::Pending)
                 ++snapshot.pendingEntries;
-            if (entry.pinCount != 0)
+            if (entry.pinnedFrames.any())
                 ++snapshot.pinnedEntries;
         }
         for (const auto &frame : storage_->frames)

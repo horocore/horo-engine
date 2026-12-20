@@ -91,6 +91,30 @@ namespace Horo::Animation {
         CHECK(DeserializeClipAnimationSource(source, identity).HasError());
     }
 
+    TEST_CASE("Offline Clip sources reject a skeleton dependency on the clip itself", "[animation][source][assets][malformed]") {
+        Test::Instance::Prepared fixture;
+        const auto &clip = fixture.compileClips.front();
+        const auto &descriptor = clip.Data().descriptor;
+        const auto source = TakeSource(SerializeClipAnimationSource(clip));
+        const auto alias = TakeSource(AnimationClipId::Create(descriptor.skeleton.Asset()));
+        const auto checkAlias = [&](const auto &result, std::string_view operation) {
+            REQUIRE(result.HasError());
+            const auto &error = result.ErrorValue();
+            CHECK(error.code.Value() == AnimationAssetErrors::Malformed.code.Value());
+            CHECK(error.message.find(alias.Asset().ToString()) != std::string::npos);
+            CHECK(error.message.find(operation) != std::string::npos);
+        };
+
+        checkAlias(DeserializeClipAnimationSource(source, alias), "Reading");
+        auto candidate = clip.Data();
+        candidate.descriptor.id = alias;
+        const auto aliased = TakeSource(AnimationClipAsset::Create(std::move(candidate), *fixture.skeleton));
+        checkAlias(SerializeClipAnimationSource(aliased), "Writing");
+
+        CHECK(TakeSource(DeserializeClipAnimationSource(source, descriptor.id)).skeleton == descriptor.skeleton);
+        CHECK(TakeSource(SerializeClipAnimationSource(clip)) == source);
+    }
+
     TEST_CASE("Offline Clip export honors the complete source envelope parser budget", "[animation][source][assets][limits]") {
         Test::Instance::Prepared fixture;
         const auto &clip = fixture.compileClips.front();

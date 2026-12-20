@@ -78,6 +78,33 @@ namespace Horo::Runtime::Ui {
                 ResolveUiScreenCanvas(Canvas(UiRenderMode::ScreenSpaceOverlay, UiScaleMode::ConstantPhysicalSize), {1, 3}, {128, 1});
             REQUIRE(resolved.HasValue());
             REQUIRE(resolved.Value().logicalExtent == UiCanvasLogicalExtent{0, 2});
+            REQUIRE(resolved.Value().IsValid());
+            auto roundedAway = resolved.Value();
+            roundedAway.logicalExtent.width = 1;
+            CHECK_FALSE(roundedAway.IsValid());
+        }
+
+        TEST_CASE("Resolved screen canvases require layout to match the current safe content and scale",
+                  "[runtime_ui][canvas][presentation]") {
+            auto canvas = Canvas(UiRenderMode::ScreenSpaceCamera, UiScaleMode::ConstantPhysicalSize);
+            canvas.presentation.safeArea = UiSafeAreaMode::Inset;
+            const auto resolved = ResolveUiScreenCanvas(canvas, {320, 144}, {3, 2}, {10, 0, 10, 0});
+            REQUIRE(resolved.HasValue());
+            REQUIRE(resolved.Value().IsValid());
+            auto resized = resolved.Value();
+            resized.safeAreaInsets.bottom = 12;
+            resized.contentPixelRect.height -= 12;
+            CHECK_FALSE(resized.IsValid());
+            resized.logicalExtent.height = 88 * 64;
+            CHECK(resized.IsValid());
+
+            auto rescaled = resolved.Value();
+            rescaled.pixelsPerDip = {2, 1};
+            CHECK_FALSE(rescaled.IsValid());
+            rescaled.logicalExtent = {150 * 64, 72 * 64};
+            CHECK(rescaled.IsValid());
+            rescaled.pixelsPerDip = {1, std::numeric_limits<std::uint32_t>::max()};
+            CHECK_FALSE(rescaled.IsValid());
         }
 
         TEST_CASE("Viewport evidence resolves safe content, DPI, UI scale, font scale and pixel snapping",

@@ -1,4 +1,5 @@
 add_executable(HoroRuntimeUiDocumentTests
+        unit/runtime/ui/UiPresetTests.cpp
         unit/runtime/ui/UiElementCatalogTests.cpp
         unit/runtime/ui/UiElementAuthoringTests.cpp
         unit/runtime/ui/UiStyleAssetTests.cpp
@@ -6,6 +7,7 @@ add_executable(HoroRuntimeUiDocumentTests
         unit/runtime/ui/UiAssetLoadingTests.cpp
         unit/runtime/ui/UiDocumentSerializationTests.cpp
 )
+target_include_directories(HoroRuntimeUiDocumentTests PRIVATE ${PROJECT_SOURCE_DIR}/examples/ui-presets)
 target_compile_features(HoroRuntimeUiDocumentTests PRIVATE cxx_std_20)
 target_link_libraries(HoroRuntimeUiDocumentTests PRIVATE HoroEngine::RuntimeUiCore nlohmann_json::nlohmann_json)
 

@@ -18,6 +18,83 @@ namespace Horo::UiTemplates {
         using namespace TestSupport;
     }  // namespace
 
+    TEST_CASE("Template style overrides obey runtime dimension and enum constraints", "[runtime_ui][template][headless]") {
+        const auto property = Identity<UiStylePropertyId>(1);
+        auto source = Source(1);
+        source.parameters.front().kind = UiTemplateValueKind::Style;
+        source.parameters.front().targets = {UiTemplateStyleTarget{source.root, property}};
+        UiStylePropertyDescriptor schema{.id = property, .category = UiStyleValueCategory::Dimension, .defaultValue = UiStyleDimension{0}};
+        UiStyleValue accepted;
+        UiStyleValue rejected;
+        SECTION("nonnegative dimensions") {
+            accepted = UiStyleDimension{0};
+            rejected = UiStyleDimension{-1};
+        }
+        SECTION("closed enum range") {
+            schema.category = UiStyleValueCategory::Enum;
+            schema.defaultValue = UiStyleEnumValue{0};
+            schema.maximumEnumValue = 2;
+            accepted = UiStyleEnumValue{2};
+            rejected = UiStyleEnumValue{3};
+        }
+        UiTemplateSchemaSnapshot schemas{{Kind()}, {{Kind(), property, UiTemplateValueKind::Style, "", schema}}, {}};
+        const auto catalog = UiTemplateCatalog::Create({std::move(source)}, std::move(schemas), {});
+        REQUIRE(catalog.HasValue());
+        CHECK(catalog.Value().ValidateProperty(Kind(), property, UiTemplateValue{accepted}).HasValue());
+        CHECK(catalog.Value().ValidateProperty(Kind(), property, UiTemplateValue{rejected}).HasError());
+    }
+
+    TEST_CASE("Template property codec keys are unique within each registered element kind", "[runtime_ui][template][catalog]") {
+        const auto other = Assets::AssetTypeId::Parse("ui.label").Value();
+        const auto first = Identity<UiStylePropertyId>(1);
+        const auto second = Identity<UiStylePropertyId>(2);
+        UiTemplateSchemaSnapshot schemas{{Kind(), other},
+                                         {{Kind(), first, UiTemplateValueKind::Text, "text", {}},
+                                          {other, second, UiTemplateValueKind::Text, "text", {}},
+                                          {Kind(), Identity<UiStylePropertyId>(3), UiTemplateValueKind::Binding, "", {}},
+                                          {Kind(), Identity<UiStylePropertyId>(4), UiTemplateValueKind::Binding, "", {}}},
+                                         {}};
+        REQUIRE(UiTemplateCatalog::Create({Source(1)}, schemas, {}).HasValue());
+        schemas.properties[1].elementType = Kind();
+        const auto rejected = UiTemplateCatalog::Create({Source(1)}, schemas, {});
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == UiErrors::TemplateGraphInvalid.code.Value());
+        schemas.properties[1].documentKey = "caption";
+        CHECK(UiTemplateCatalog::Create({Source(1)}, schemas, {}).HasValue());
+    }
+
+    TEST_CASE("Template catalog pins a single binding schema per provider type regardless of contribution order",
+              "[runtime_ui][template][headless]") {
+        const auto provider = Provider();
+        const auto versionTwo = [&](const UiBindingProviderTypeId &type) {
+            UiBindingSchemaVersion version{2, 0, 0};
+            version.fingerprint = ComputeUiBindingSchemaFingerprint(type, version, provider.Properties());
+            auto schema = UiBindingProviderSchema::Create(
+                {type, provider.OwnerModule(), version, provider.Properties(), provider.AllowedScopes(), provider.Flags()});
+            REQUIRE(schema.HasValue());
+            return std::move(schema).Value();
+        };
+        auto source = Source(1);
+        source.parameters.front().kind = UiTemplateValueKind::Binding;
+        source.parameters.front().targets = {
+            UiTemplateAttachmentTarget{source.root, Identity<UiStylePropertyId>(1), UiTemplateValueKind::Binding}};
+        source.parameters.front().defaultValue = Binding(provider);
+        UiTemplateSchemaSnapshot schemas{{Kind()},
+                                         {{Kind(), Identity<UiStylePropertyId>(1), UiTemplateValueKind::Binding, "", {}}},
+                                         {provider, versionTwo(UiBindingProviderTypeId::Parse("game.hud.team").Value())}};
+        REQUIRE(UiTemplateCatalog::Create({source}, schemas, {}).HasValue());
+        SECTION("compatible provider last") {
+            schemas.bindingProviders.front() = versionTwo(provider.Type());
+            schemas.bindingProviders.back() = provider;
+        }
+        SECTION("compatible provider first") {
+            schemas.bindingProviders.back() = versionTwo(provider.Type());
+        }
+        const auto rejected = UiTemplateCatalog::Create({source}, schemas, {});
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == UiErrors::TemplateGraphInvalid.code.Value());
+    }
+
     TEST_CASE("Template binding default budgets reject each nonfinite numeric component before catalog publication",
               "[runtime_ui][template][headless][failure]") {
         const auto provider = Provider();
@@ -339,6 +416,71 @@ namespace Horo::UiTemplates {
         CHECK(read(encoded.Value()).HasValue());
     }
 
+    TEST_CASE("Template source lookups use only the retained leases that expanded each dependency",
+              "[runtime_ui][template][catalog-lifetime]") {
+        auto document = Document();
+        auto root = Source(1);
+        auto dependency = Source(2);
+        SerializedUiId asset{};
+        asset.back() = 2;
+        dependency.dependency.asset = {Assets::AssetId::FromBytes(asset)};
+        auto reference = Reference(2);
+        reference.asset = dependency.dependency.asset;
+        const auto schemas = Catalog(root);
+        const auto catalog = [&](std::vector<UiTemplateDocument> sources) {
+            auto result = UiTemplateCatalog::Create(std::move(sources), schemas->Schemas(), {});
+            REQUIRE(result.HasValue());
+            return std::make_shared<UiTemplateCatalog>(std::move(result).Value());
+        };
+
+        const auto checkRetirement = [&] {
+            auto second = SecondInstance();
+            second.accepted = reference;
+            document.instances.push_back(second);
+            const auto firstCatalog = catalog({root, dependency});
+            const auto secondCatalog = catalog({dependency});
+            const std::array leases{UiTemplateCatalogLease{Reference(1), firstCatalog}, UiTemplateCatalogLease{reference, secondCatalog}};
+            const auto owner = UiTemplateDocumentOwner::Create(document, leases, schemas, UiTemplateLimits{});
+            REQUIRE(owner.HasValue());
+            const auto snapshot = owner.Value()->Capture();
+            REQUIRE(snapshot.AcceptedTemplate(reference).HasValue());
+            REQUIRE(snapshot.AcceptedTemplateSource(reference).HasValue());
+            secondCatalog->Shutdown();
+            const auto typed = snapshot.AcceptedTemplate(reference);
+            const auto bytes = snapshot.AcceptedTemplateSource(reference);
+            REQUIRE(typed.HasError());
+            REQUIRE(bytes.HasError());
+            CHECK(typed.ErrorValue().code.Value() == UiErrors::TemplateGraphShutdown.code.Value());
+            CHECK(bytes.ErrorValue().code.Value() == UiErrors::TemplateGraphShutdown.code.Value());
+            CHECK(snapshot.AcceptedTemplate(Reference(1)).HasValue());
+            CHECK(snapshot.Flatten().HasValue());
+        };
+
+        SECTION("An unrelated catalog entry is outside the accepted closure") {
+            const auto owner = UiTemplateDocumentOwner::Create(document, catalog({root, dependency}));
+            REQUIRE(owner.HasValue());
+            const auto snapshot = owner.Value()->Capture();
+            const auto typed = snapshot.AcceptedTemplate(reference);
+            const auto bytes = snapshot.AcceptedTemplateSource(reference);
+            REQUIRE(typed.HasError());
+            REQUIRE(bytes.HasError());
+            CHECK(typed.ErrorValue().code.Value() == UiErrors::TemplateMissing.code.Value());
+            CHECK(bytes.ErrorValue().code.Value() == UiErrors::TemplateMissing.code.Value());
+        }
+        SECTION("An incidental copy cannot replace a retired direct lease") {
+            checkRetirement();
+        }
+        SECTION("A nested dependency can be shared with a second instance") {
+            root.nested = {{Identity<UiTemplateInstanceId>(3), root.root, reference, document.instances.front().arguments, {}}};
+            const auto owner = UiTemplateDocumentOwner::Create(document, catalog({root, dependency}));
+            REQUIRE(owner.HasValue());
+            const auto snapshot = owner.Value()->Capture();
+            CHECK(snapshot.AcceptedTemplate(reference).HasValue());
+            CHECK(snapshot.AcceptedTemplateSource(reference).HasValue());
+            checkRetirement();
+        }
+    }
+
     TEST_CASE("Template owner rejects retired schema authority and mismatched catalog leases on reopen",
               "[runtime_ui][template][catalog-lifetime]") {
         const auto live = Catalog(Source(1));
@@ -456,6 +598,65 @@ namespace Horo::UiTemplates {
         CHECK(rejected.HasError());
     }
 
+    TEST_CASE("A template update requires live source and authoring catalog leases", "[runtime_ui][template][update-lifetime]") {
+        const auto baseline = Catalog(Source(1));
+        const auto makeCatalog = [&] {
+            auto result = UiTemplateCatalog::Create({Source(1)}, baseline->Schemas(), {});
+            REQUIRE(result.HasValue());
+            return std::make_shared<UiTemplateCatalog>(std::move(result).Value());
+        };
+        const auto accepted = makeCatalog();
+        const auto schemas = makeCatalog();
+        const std::array leases{UiTemplateCatalogLease{Reference(1), accepted}};
+        auto owner = UiTemplateDocumentOwner::Create(Document(), leases, schemas, UiTemplateLimits{}).Value();
+        const auto id = Identity<UiTemplateInstanceId>(1);
+        REQUIRE(owner->UpdateAvailable(id, Reference(2)).Value());
+        SECTION("source retired") {
+            accepted->Shutdown();
+        }
+        SECTION("authoring schemas retired") {
+            schemas->Shutdown();
+        }
+        for (const auto &target : {Reference(1), Reference(2)}) {
+            const auto update = owner->UpdateAvailable(id, target);
+            REQUIRE(update.HasError());
+            CHECK(update.ErrorValue().code.Value() == UiErrors::TemplateGraphShutdown.code.Value());
+        }
+        CHECK(owner->Capture().Source().instances.front().accepted.revision == Reference(1).revision);
+    }
+
+    TEST_CASE("Template update checks use the addressed instance lease across accepted revisions",
+              "[runtime_ui][template][update-lifetime]") {
+        const auto schemas = Catalog(Source(1));
+        const auto first = Catalog(Source(1));
+        auto created = UiTemplateCatalog::Create({Source(2)}, schemas->Schemas(), {});
+        REQUIRE(created.HasValue());
+        const auto second = std::make_shared<UiTemplateCatalog>(std::move(created).Value());
+        const std::array leases{UiTemplateCatalogLease{Reference(1), first}, UiTemplateCatalogLease{Reference(2), second}};
+        auto source = Document();
+        const auto live = source.instances.front().id;
+        auto other = source.instances.front();
+        other.id = Identity<UiTemplateInstanceId>(2);
+        other.accepted = Reference(2);
+        source.instances.insert(source.instances.begin(), other);
+        auto owner = UiTemplateDocumentOwner::Create(std::move(source), leases, schemas, UiTemplateLimits{}).Value();
+        REQUIRE_FALSE(owner->UpdateAvailable(other.id, Reference(2)).Value());
+        REQUIRE(owner->UpdateAvailable(other.id, Reference(3)).Value());
+        const auto before = owner->Capture();
+        second->Shutdown();
+
+        for (const auto &target : {Reference(2), Reference(3)}) {
+            const auto update = owner->UpdateAvailable(other.id, target);
+            REQUIRE(update.HasError());
+            CHECK(update.ErrorValue().code.Value() == UiErrors::TemplateGraphShutdown.code.Value());
+        }
+        CHECK_FALSE(owner->UpdateAvailable(live, Reference(1)).Value());
+        CHECK(owner->UpdateAvailable(live, Reference(3)).Value());
+        CHECK(owner->Capture().Source().ordinary.Revision() == before.Source().ordinary.Revision());
+        CHECK(owner->Capture().Source().instances.front().accepted.revision == before.Source().instances.front().accepted.revision);
+        CHECK(owner->Capture().Source().instances.back().accepted.revision == before.Source().instances.back().accepted.revision);
+    }
+
     TEST_CASE("Template update checks reject malformed or incompatible source evidence", "[runtime_ui][template][update-evidence]") {
         auto owner = Owner();
         const auto id = Identity<UiTemplateInstanceId>(1);
@@ -516,6 +717,51 @@ namespace Horo::UiTemplates {
         CHECK(undone.Value().Source().instances.front().accepted.revision == Reference(1).revision);
         CHECK(undone.Value().Expansions().front().elements == before.Expansions().front().elements);
         CHECK(owner->Undo().HasError());
+    }
+
+    TEST_CASE("Template publication requires live catalog authority only for the proposed state",
+              "[runtime_ui][template][catalog-lifetime]") {
+        const auto makeCatalog = [baseline = Catalog(Source(1))](const std::uint8_t revision) {
+            auto created = UiTemplateCatalog::Create({Source(revision)}, baseline->Schemas(), {});
+            REQUIRE(created.HasValue());
+            return std::make_shared<UiTemplateCatalog>(std::move(created).Value());
+        };
+        const auto previous = makeCatalog(1);
+        const auto schemas = makeCatalog(1);
+        const auto replacement = makeCatalog(2);
+        const std::array leases{UiTemplateCatalogLease{Reference(1), previous}};
+        auto created = UiTemplateDocumentOwner::Create(Document(), leases, schemas, UiTemplateLimits{});
+        REQUIRE(created.HasValue());
+        auto owner = std::move(created).Value();
+        const auto before = SerializeTemplateDocument(owner->Capture()).Value();
+        const auto prepared = owner->PrepareRebase(Identity<UiTemplateInstanceId>(1), Reference(2), replacement);
+        REQUIRE(prepared.HasValue());
+        REQUIRE(owner->CanCommit(prepared.Value()).HasValue());
+
+        SECTION("Retired replacement lease") {
+            replacement->Shutdown();
+        }
+        SECTION("Retired authoring schemas") {
+            schemas->Shutdown();
+        }
+        SECTION("Retired lease removed by the rebase") {
+            previous->Shutdown();
+            REQUIRE(owner->Commit(prepared.Value()).HasValue());
+            CHECK(owner->Capture().Source().ordinary.Revision().Value() == 2);
+            return;
+        }
+
+        const auto admission = owner->CanCommit(prepared.Value());
+        REQUIRE(admission.HasError());
+        CHECK(admission.ErrorValue().code.Value() == UiErrors::TemplateGraphShutdown.code.Value());
+        const auto rejected = owner->Commit(prepared.Value());
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == UiErrors::TemplateGraphShutdown.code.Value());
+        CHECK(SerializeTemplateDocument(owner->Capture()).Value() == before);
+        const auto undo = owner->PrepareUndo();
+        REQUIRE(undo.HasError());
+        CHECK(undo.ErrorValue().code.Value() == UiErrors::TemplateUndoEmpty.code.Value());
+        CHECK(prepared.Value().Preview().Expansions().front().elements.size() == 1);
     }
 
     TEST_CASE("Cancelled foreign and retired owner candidates cannot publish and snapshots retain their data",

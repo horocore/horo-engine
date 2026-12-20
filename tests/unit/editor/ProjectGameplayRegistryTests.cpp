@@ -503,6 +503,7 @@ TEST_CASE("actual native and Lua discovery publishes deep inert replication meta
         REQUIRE(schema.HasValue());
         CHECK(row.version == schema.Value()->version);
         CHECK(row.compatibility == schema.Value()->compatibility);
+        CHECK(row.tombstonedFields == schema.Value()->tombstonedFields);
         CHECK(row.module == schema.Value()->owner.value);
         if (row.id.Value() == 1001) {
             CHECK_FALSE(row.scripted);
@@ -532,6 +533,27 @@ TEST_CASE("actual native and Lua discovery publishes deep inert replication meta
     }
     CHECK(metadata->Registered()->Schemas().size() == 2);
     CHECK(metadata->Inventory()->declarations.front().schema == ScriptSchema());
+}
+
+TEST_CASE("Detached replication inspection preserves canonical retired field identities", "[editor][replication]") {
+    TemporaryProject project;
+    const auto source = WriteReplicatedScript(project);
+    Write(source, R"(return horo.behavior { display_name="Replicated", replication={major=1, minor=0,
+        minimum_minor=0, maximum_minor=0, capture_phase="gameplay", apply_phase="pre_physics",
+        fields={{id=7, value_type=1, codec=2, kind="number", introduced_major=1, introduced_minor=0,
+                 condition="always", requirement="required", maximum_bytes=8, maximum_elements=1}}, tombstones={9052,8041}} })");
+    auto registry = Editor::ProjectGameplayRegistry::Discover(project.root);
+    RequireValidRegistry(*registry);
+    const auto projection = registry->ReplicationProjection();
+    registry.reset();
+    REQUIRE(projection);
+    REQUIRE(projection->schemas.size() == 1);
+    const auto &schema = projection->schemas.front();
+    REQUIRE(schema.fields.size() == 1);
+    CHECK(schema.fields.front().id.Value() == 7);
+    REQUIRE(schema.tombstonedFields.size() == 2);
+    CHECK(schema.tombstonedFields[0].Value() == 8041);
+    CHECK(schema.tombstonedFields[1].Value() == 9052);
 }
 
 TEST_CASE("A restored Lua generation cannot redirect the inspector outside its project", "[editor][replication]") {
@@ -654,6 +676,7 @@ TEST_CASE("Lua replication replacement validates authored inventory before repla
     const auto previous = registry->ReplicationMetadata();
     std::ifstream input{source};
     const std::string original{std::istreambuf_iterator<char>{input}, {}};
+    input.close();
     auto changed = original;
     changed.replace(changed.find("maximum_bytes=8"), std::string_view{"maximum_bytes=8"}.size(), "maximum_bytes=16");
     Write(source, changed);
@@ -663,16 +686,39 @@ TEST_CASE("Lua replication replacement validates authored inventory before repla
     REQUIRE(conflict);
     CHECK(conflict->failed);
     CHECK(conflict->stale);
+    CHECK(conflict->rejectedLuaCandidate);
     CHECK(conflict->schemas.empty());
     REQUIRE_FALSE(conflict->diagnostics.empty());
     CHECK(conflict->diagnostics.front().problem == Network::ReplicationDeclarationProblem::FieldIncompatible);
     CHECK(registry->Registry().Find(Gameplay::BehaviorTypeId::Parse("game.script.replicated").Value()) != nullptr);
+    REQUIRE(registry->ReloadChangedLuaSources().empty());
+    CHECK(registry->ReplicationProjection() == conflict);
+
+    SECTION("a later parse failure no longer describes the rejected declaration") {
+        Write(source, "return {{");
+        REQUIRE_FALSE(registry->ReloadChangedLuaSources().empty());
+    }
+    SECTION("temporarily inaccessible source cannot restore old diagnostics from the same timestamp") {
+        const auto temporary = source.string() + ".paused";
+        std::filesystem::rename(source, temporary);
+        REQUIRE_FALSE(registry->ReloadChangedLuaSources().empty());
+        std::filesystem::rename(temporary, source);
+        REQUIRE(registry->ReloadChangedLuaSources().empty());
+    }
+    const auto unavailable = registry->ReplicationProjection();
+    REQUIRE(unavailable);
+    CHECK(unavailable->stale);
+    CHECK_FALSE(unavailable->rejectedLuaCandidate);
+    CHECK(unavailable->diagnostics.empty());
+    CHECK(unavailable->schemas.empty());
+    CHECK(registry->ReplicationMetadata() == previous);
     Write(source, original + " ");
     REQUIRE(registry->ReloadChangedLuaSources().empty());
     CHECK(registry->ReplicationMetadata()->Fingerprint() == previous->Fingerprint());
     const auto recovered = registry->ReplicationProjection();
     REQUIRE(recovered);
     CHECK_FALSE(recovered->stale);
+    CHECK_FALSE(recovered->rejectedLuaCandidate);
     REQUIRE(recovered->schemas.size() == 1);
     CHECK(conflict->stale);
 }

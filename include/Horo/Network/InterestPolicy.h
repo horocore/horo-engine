@@ -51,9 +51,15 @@ namespace Horo::Network {
     struct InterestRoute final {
         ReplicationRoleBinding authority;
         InterestReason reason{};
+        InterestQuery cut{}; /**< Exact recipient and world cut at which the policy admitted this object. */
     };
 
-    /** @brief Complete sorted selection borrowing caller storage. Failures never expose a partial set. */
+    /**
+     * @brief Complete sorted selection borrowing caller storage. Failures never expose a partial set.
+     * @details Keep the route storage alive and immutable through the last lookup or streaming filter.
+     * Reusing any part of the scratch invalidates the result, even if the next selection fails or uses the same cut.
+     * Route provenance guards against mixed cuts but cannot extend the lifetime of borrowed storage.
+     */
     struct InterestPolicyResult final {
         InterestStatus status{InterestStatus::Invalid};
         InterestQuery cut{};

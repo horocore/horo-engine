@@ -404,12 +404,15 @@ namespace Horo::Network {
         Link link;
         auto role = std::make_shared<ReplicationRoleState>(ReplicationRoleState::Create(link.local.binding).Value());
         link.client = NetworkInputHistory::CreateBound(link.local, {4, 2}, role).Value();
+        const auto initial = link.client.PredictionPosition(link.local).Value();
         REQUIRE(link.client.Record(link.local, Frame(41)).HasValue());
         REQUIRE(link.client.Record(link.local, Frame(42)).HasValue());
         REQUIRE(link.server.ReceiveBatch(link.remote, link.Send(41)).Value() == 2);
         REQUIRE(link.server.Consume(link.remote, 41).HasValue());
         const auto ack = link.client.Acknowledge(link.local, link.Receipt()).Value();
         REQUIRE(ack.AcceptedFor(link.local, 0));
+        const auto current = link.client.PredictionPosition(link.local, &ack).Value();
+        REQUIRE(initial.SameActivation(current));
         SECTION("ownership is committed to another player") {
             auto next = link.local.binding;
             next.role = ReplicationExecutionRole::SimulatedClient;
@@ -417,27 +420,74 @@ namespace Horo::Network {
             next.revision = Id<ReplicationRoleRevision>(6);
             REQUIRE(role->Stage({link.local.binding.revision, next}).HasValue());
             REQUIRE(ack.AcceptedFor(link.local, 0));
+            REQUIRE(initial.SameActivation(current));
             REQUIRE_FALSE(link.Send(42).empty());
             REQUIRE(role->CommitAtSafePoint(next.revision).HasValue());
         }
         SECTION("client shuts down before the role owner") {
             REQUIRE(link.client.Shutdown().HasValue());
             REQUIRE(role->IsCurrent(link.local.binding));
+            REQUIRE_FALSE(initial.SameActivation(current));
             REQUIRE_FALSE(ack.AcceptedFor(link.local, 0));
             return;
         }
         SECTION("state shuts down") {
             REQUIRE(role->Shutdown().HasValue());
         }
+        SECTION("replacing a stopped role in place cannot revive the old input stream") {
+            REQUIRE(role->Shutdown().HasValue());
+            *role = ReplicationRoleState::Create(link.local.binding).Value();
+            REQUIRE(role->IsCurrent(link.local.binding));
+            auto fresh = link.local;
+            fresh.stream = Id<NetworkInputStreamId>(18);
+            auto replacement = NetworkInputHistory::CreateBound(fresh, {4, 2}, role).Value();
+            CHECK(replacement.Record(fresh, Frame(41)).HasValue());
+        }
+        SECTION("moving the role out leaves no second live publication") {
+            auto moved = std::move(*role);
+            REQUIRE(moved.IsCurrent(link.local.binding));
+            CHECK_FALSE(role->IsCurrent(link.local.binding));
+        }
         SECTION("state is destroyed") {
             const std::weak_ptr<ReplicationRoleState> weak = role;
             role.reset();
             REQUIRE(weak.expired());
         }
+        // Observe revocation before a ledger operation gets a chance to release its ring.
+        CHECK_FALSE(initial.SameActivation(current));
+        CHECK_FALSE(current.SameActivation(initial));
         CHECK_FALSE(ack.AcceptedFor(link.local, 0));
         std::array<std::byte, MaximumNetworkInputPacketBytes> bytes;
         RequireError(link.client.EncodeBatch(link.local, 42, bytes), NetworkErrors::ReplicationWorldStale);
         RequireError(link.client.Record(link.local, Frame(43)), NetworkErrors::MessageDeliveryTerminal);
+    }
+
+    TEST_CASE("Restoring a prior binding in place cannot authorize queued authority input", "[network][input][ownership]") {
+        Link link;
+        auto role = std::make_shared<ReplicationRoleState>(ReplicationRoleState::Create(link.remote.binding).Value());
+        link.server = NetworkInputHistory::CreateBound(link.remote, {4, 2}, role).Value();
+        REQUIRE(link.client.Record(link.local, Frame(41)).HasValue());
+        REQUIRE(link.server.ReceiveBatch(link.remote, link.Send(41)).Value() == 1);
+        auto next = link.remote.binding;
+        next.revision = Id<ReplicationRoleRevision>(6);
+        next.autonomousOwner = Id<NetworkPeerId>(8);
+        REQUIRE(role->Stage({link.remote.binding.revision, next}).HasValue());
+        SECTION("self move preserves the staged commit and active ledger") {
+            auto &alias = *role;
+            *role = std::move(alias);
+            REQUIRE(link.server.Consume(link.remote, 41).Value().frame == Frame(41));
+            REQUIRE(role->CommitAtSafePoint(next.revision).HasValue());
+            CHECK(role->IsCurrent(next));
+        }
+        SECTION("commit then replace before the next ledger operation") {
+            REQUIRE(role->CommitAtSafePoint(next.revision).HasValue());
+            auto prior = ReplicationRoleState::Create(link.remote.binding).Value();
+            *role = std::move(prior);
+            REQUIRE(role->IsCurrent(link.remote.binding));
+            CHECK_FALSE(prior.IsCurrent(link.remote.binding));
+            RequireError(link.server.Consume(link.remote, 41), NetworkErrors::ReplicationWorldStale);
+            RequireError(link.server.Consume(link.remote, 41), NetworkErrors::MessageDeliveryTerminal);
+        }
     }
 
     TEST_CASE("An input history attaches only to the exact committed local role", "[network][input][ownership]") {
@@ -448,12 +498,18 @@ namespace Horo::Network {
         stale.binding.revision = Id<ReplicationRoleRevision>(4);
         RequireError(NetworkInputHistory::CreateBound(stale, {2, 2}, role), NetworkErrors::ReplicationWorldStale);
         auto history = NetworkInputHistory::CreateBound(grant, {2, 2}, role).Value();
-        bool observed{};
+        const auto cursor = history.PredictionPosition(grant).Value();
+        auto separate = NetworkInputHistory::CreateBound(grant, {2, 2}, role).Value();
+        CHECK_FALSE(cursor.SameActivation(separate.PredictionPosition(grant).Value()));
+        bool observed{}, sameActivation{};
         std::jthread foreign([&] {
             observed = role->IsCurrent(grant.binding);
+            sameActivation = cursor.SameActivation(cursor);
         });
         foreign.join();
         CHECK_FALSE(observed);
+        CHECK_FALSE(sameActivation);
+        CHECK(cursor.SameActivation(history.PredictionPosition(grant).Value()));
         RequireError(history.Record(stale, Frame(41)), NetworkErrors::ReplicationWorldStale);
         REQUIRE(history.Record(grant, Frame(41)).HasValue());
         REQUIRE(role->Shutdown().HasValue());

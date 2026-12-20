@@ -163,7 +163,8 @@ namespace Horo::Editor {
         const bool perspective = projection.kind == Render::RenderProjectionKind::Perspective;
         const float halfHeight = perspective ? std::tan(projection.verticalFovRadians * 0.5F) : projection.orthographicHeight * 0.5F;
         const GridStroke stroke{request.camera.position, Math::Normalize(request.camera.target - request.camera.position),
-                                halfHeight * request.targetLineWidthPixels / request.viewportHeightPixels, projection.nearPlane, perspective};
+                                halfHeight * request.targetLineWidthPixels / request.viewportHeightPixels, projection.nearPlane,
+                                perspective};
         // An edge-on plane projects to one line. Widening its overlapping strokes would obscure the horizon.
         if (std::abs(perspective ? stroke.eye.y : stroke.forward.y) <= Math::DefaultEpsilon)
             return output.IsValid();

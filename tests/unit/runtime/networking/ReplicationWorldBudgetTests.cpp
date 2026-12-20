@@ -141,6 +141,60 @@ namespace Horo::Network {
         REQUIRE(world.Reserve(requests, grants).HasError());
     }
 
+    TEST_CASE_METHOD(WorldFixture, "Bulk deltas cannot repeatedly consume required bytes between world work grants",
+                     "[network][world_budget][schedule]") {
+        input.profile.networkTickRate.value = 10;
+        input.profile.targetBytesPerConnection.value = 10;
+        input.profile.burstBytesPerConnection.value = 10;
+        auto world = Make(2);
+        std::array requests{Demand(1, 1), Demand(2, 1)};
+        const auto settings = NetworkProjectSettings::Create(input).Value();
+        const ReplicationAllowance limits{3, 10, 8, 10};
+        auto peer = ReplicationScheduler::Create(settings, requests[0].cut, limits).Value();
+        std::array records{ReplicationCandidate{NetworkObjectId::Create(authority, 1, 1).Value(), ReplicationTraffic::Spawn, 1, 1, 1, 10, 1,
+                                                10},
+                           ReplicationCandidate{NetworkObjectId::Create(authority, 2, 1).Value(), ReplicationTraffic::State, 1, 1, 1, 2, 1,
+                                                1}};
+        std::uint64_t spare{};
+        SECTION("spawn needs the full burst") {}
+        SECTION("control reserves only the bytes it needs") {
+            records.front().traffic = ReplicationTraffic::Control;
+            records.front().bytes = 8;
+            spare = 2;
+        }
+        SECTION("an oversized spawn does not reserve anything") {
+            records.front().bytes = 11;
+            spare = 2;
+        }
+        SECTION("ordinary state does not reserve before its deadline") {
+            records.front().traffic = ReplicationTraffic::State;
+            records.front().priority = 2;
+            spare = 2;
+        }
+        std::array<ReplicationDecision, 2> decisions{};
+        REQUIRE(world.Reserve(requests, grants).HasValue());
+        REQUIRE(grants.front().Limits().schedulingMicros == 5);
+        const auto first = peer.ScheduleReserved(requests.front().cut, grants.front(), records, decisions).Value();
+        CHECK(first.bytes == spare);
+        CHECK(first.tokensRemaining == 10 - spare);
+        CHECK(decisions.back().reason == (spare ? NetworkBudgetOutcome::Selected : NetworkBudgetOutcome::Reserved));
+
+        // The second peer goes idle. Repeating this pattern used to drain two bytes on each odd tick,
+        // leaving the full-burst spawn one byte short on every even tick that could actually process it.
+        for (auto &row : requests)
+            ++row.cut.tick;
+        requests.back().schedulingMicros = {};
+        REQUIRE(world.Reserve(requests, grants).HasValue());
+        REQUIRE(grants.front().Limits().schedulingMicros == 10);
+        records.back().eligibleSince = 2;
+        const auto next = peer.ScheduleReserved(requests.front().cut, grants.front(), records, decisions).Value();
+        if (records.front().traffic <= ReplicationTraffic::Spawn && records.front().bytes <= limits.bytes) {
+            CHECK(decisions.front().status == ReplicationSelection::Selected);
+            CHECK(next.bytes == records.front().bytes);
+            CHECK(next.workMicros == 10);
+        }
+    }
+
     TEST_CASE_METHOD(WorldFixture, "A world share limits only its own peer tick and preserves negotiated limits and tokens",
                      "[network][world_budget]") {
         input.profile.targetBytesPerConnection.value = 1;

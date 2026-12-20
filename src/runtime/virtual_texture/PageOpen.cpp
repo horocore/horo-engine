@@ -50,8 +50,9 @@ namespace Horo::VirtualTexture {
         /** @brief Charges retained envelopes once and rejects replacement before trusting decoded fields. */
         struct Publication final {
             const Assets::IAssetProvider &provider;
-            const PageOpenRequest &request;
-            const CancellationToken &stop;
+            // A provider callback can change the host selection while the verified root is in flight.
+            const PageOpenRequest request;
+            const CancellationToken stop;
             std::size_t remaining;
 
             Result<Loaded> Load(const Assets::AssetId id, const Sha256Digest digest) {
@@ -79,38 +80,54 @@ namespace Horo::VirtualTexture {
             }
         };
 
-        /** @brief Validates pack identities before using them to read from the selected provider. */
-        Result<void> LoadPacks(Publication &publication, const Detail::ManifestInputs &inputs, Reader &reader, PageGeneration &generation,
-                               const std::size_t count) {
+        /** @brief Admits all pack declarations against the root and a lower bound on generation storage before pack I/O. */
+        Result<void> ReadPackInventory(const Publication &publication, const Detail::ManifestInputs &inputs, Reader &reader,
+                                       PageGeneration &generation, const std::size_t count) {
+            const auto type = Assets::AssetTypeId::Parse("core.vtx.pack");
+            if (type.HasError())
+                return Result<void>::Failure(type.ErrorValue());
+            auto remaining = publication.remaining;
             for (std::size_t i = 0; i < count; ++i) {
+                if (publication.stop.IsCancellationRequested())
+                    return Result<void>::Failure(MakeError(ExtractionCancelled));
                 const auto id = Detail::PackId(inputs.source.asset, i);
                 if (!id.IsValid() || id == inputs.source.asset || !std::ranges::equal(id.Bytes(), reader.bytes.first(16)))
                     return Result<void>::Failure(MakeError(PageIntegrityFailed));
                 reader.bytes = reader.bytes.subspan(16);
-                const auto keyDigest = reader.Digest();
-                const auto digest = reader.Digest();
-                const auto length = reader.U64();
-                if (!length || length > publication.remaining || length > inputs.options.limits.maximumArtifactBytes)
-                    return Result<void>::Failure(MakeError(ImportErrors::Capacity));
-                auto loaded = publication.Load(id, digest);
-                if (loaded.HasError())
-                    return Result<void>::Failure(loaded.ErrorValue());
-                auto &pack = loaded.Value();
-                const auto key = Detail::ArtifactKey(inputs, id, pack.artifact.type);
+                const auto key = Detail::ArtifactKey(inputs, id, type.Value());
                 if (key.HasError())
                     return Result<void>::Failure(key.ErrorValue());
-                if (pack.artifact.sourceDigest != inputs.sourceDigest || key.Value().digest != keyDigest ||
-                    pack.artifact.cacheKeyDigest != keyDigest || pack.artifact.payload.size() != length)
+                if (key.Value().digest != reader.Digest())
                     return Result<void>::Failure(MakeError(PageIntegrityFailed));
-                generation.packs.push_back({id, key.Value(), digest, std::move(pack.envelope), pack.artifact.payload.size()});
+                const auto digest = reader.Digest();
+                const auto length = reader.U64();
+                if (!length || length > std::min(remaining, inputs.options.limits.maximumArtifactBytes))
+                    return Result<void>::Failure(MakeError(ImportErrors::Capacity));
+                const auto bytes = static_cast<std::size_t>(length);
+                remaining -= bytes;
+                generation.packs.push_back({id, key.Value(), digest, {}, bytes});
+            }
+            return Result<void>::Success();
+        }
+
+        /** @brief Loads only preflighted packs and verifies each envelope against its declaration. */
+        Result<void> LoadPacks(Publication &publication, const Sha256Digest &sourceDigest, PageGeneration &generation) {
+            for (auto &pack : generation.packs) {
+                auto loaded = publication.Load(pack.id, pack.digest);
+                if (loaded.HasError())
+                    return Result<void>::Failure(loaded.ErrorValue());
+                const auto &artifact = loaded.Value().artifact;
+                if (artifact.sourceDigest != sourceDigest || artifact.cacheKeyDigest != pack.key.digest ||
+                    artifact.payload.size() != pack.payloadBytes)
+                    return Result<void>::Failure(MakeError(PageIntegrityFailed));
+                pack.envelope = std::move(loaded).Value().envelope;
             }
             return Result<void>::Success();
         }
 
         /** @brief Verifies the exact canonical partition, including the final byte of every pack. */
-        Result<void> VerifyPages(const Detail::ManifestInputs &inputs, Reader &reader, PageGeneration &generation, const ImportPlan &plan,
-                                 const CancellationToken &stop) {
-            std::vector<std::byte> page(inputs.encoding.PageBytes());
+        Result<void> ReadPageInventory(const Detail::ManifestInputs &inputs, Reader &reader, PageGeneration &generation,
+                                       const ImportPlan &plan, const CancellationToken &stop) {
             std::size_t offset{};
             return Detail::VisitPages(inputs.source, plan.mipCount, [&](const PageCoordinate expected) {
                 if (stop.IsCancellationRequested())
@@ -122,13 +139,11 @@ namespace Horo::VirtualTexture {
                     return Result<void>::Failure(MakeError(PageIntegrityFailed));
                 const auto length = reader.U64();
                 const auto &pack = generation.packs[ordinal];
-                if (!length || length > pack.payloadBytes - offset)
+                if (!length || length > pack.payloadBytes - offset || length > inputs.encoding.MaximumStoredBytes() ||
+                    (inputs.encoding.Codec() == PageCodec::Raw && length != inputs.encoding.PageBytes()))
                     return Result<void>::Failure(MakeError(PageIntegrityFailed));
                 const PageReceipt receipt{inputs.encoding.SettingsDigest(), reader.Digest(), reader.Digest(),
                                           static_cast<std::size_t>(length)};
-                const auto payload = std::as_bytes(std::span{pack.envelope}).last(pack.payloadBytes);
-                if (auto decoded = inputs.encoding.Decode(receipt, payload.subspan(offset, receipt.storedBytes), page); decoded.HasError())
-                    return decoded;
                 generation.pages.push_back({coordinate, ordinal, offset, receipt});
                 offset += receipt.storedBytes;
                 if ((index + 1) % inputs.options.pagesPerPack == 0 || index + 1 == plan.pageCount) {
@@ -138,6 +153,21 @@ namespace Horo::VirtualTexture {
                 }
                 return Result<void>::Success();
             });
+        }
+
+        /** @brief Verifies each admitted range using one reusable decoded page. */
+        Result<void> VerifyPages(const PageGeneration &generation, const CancellationToken &stop) {
+            std::vector<std::byte> page(generation.encoding.PageBytes());
+            for (const auto &range : generation.pages) {
+                if (stop.IsCancellationRequested())
+                    return Result<void>::Failure(MakeError(ExtractionCancelled));
+                const auto &pack = generation.packs[range.pack];
+                const auto payload = std::as_bytes(std::span{pack.envelope}).last(pack.payloadBytes);
+                const auto stored = payload.subspan(range.offset, range.receipt.storedBytes);
+                if (auto decoded = generation.encoding.Decode(range.receipt, stored, page); decoded.HasError())
+                    return decoded;
+            }
+            return Result<void>::Success();
         }
 
         /** @brief Decodes the fixed prefix without narrowing unchecked enum fields or trusting wire counts. */
@@ -232,13 +262,24 @@ namespace Horo::VirtualTexture {
             const auto count = static_cast<std::size_t>(header.packs);
             candidate->packs.reserve(count);
             candidate->pages.reserve(static_cast<std::size_t>(header.pages));
-            if (auto packs = LoadPacks(publication, inputs, reader, *candidate, count); packs.HasError())
+            if (auto packs = ReadPackInventory(publication, inputs, reader, *candidate, count); packs.HasError())
                 return Generation::Failure(packs.ErrorValue());
-            if (auto pages = VerifyPages(inputs, reader, *candidate, plan.Value(), publication.stop); pages.HasError())
+            if (auto pages = ReadPageInventory(inputs, reader, *candidate, plan.Value(), publication.stop); pages.HasError())
                 return Generation::Failure(pages.ErrorValue());
             if (!reader.bytes.empty())
                 return Generation::Failure(MakeError(PageIntegrityFailed));
+            if (auto loadedPacks = LoadPacks(publication, inputs.sourceDigest, *candidate); loadedPacks.HasError())
+                return Generation::Failure(loadedPacks.ErrorValue());
+            if (auto verified = VerifyPages(*candidate, publication.stop); verified.HasError())
+                return Generation::Failure(verified.ErrorValue());
             return Generation::Success(std::move(candidate));
+        }
+
+        /** @brief Require a read slot and enough inventory capacity for the root and at least one pack. */
+        bool HasPublicationCapacity(const PageOpenRequest &request, const PageProviderLimits &limits) noexcept {
+            return limits.maximumOutstanding > 0 && limits.maximumAssetBytes > 0 && request.limits.maximumAssets >= 2 &&
+                   request.maximumGenerationBytes > Detail::MinimumManifestBytes &&
+                   request.limits.maximumArtifactBytes >= Detail::MinimumManifestBytes;
         }
     }  // namespace
 
@@ -248,8 +289,12 @@ namespace Horo::VirtualTexture {
             return Result<void>::Failure(MakeError(ImportErrors::InvalidSource));
         if (!Configured(request.profile))
             return Result<void>::Failure(MakeError(ImportErrors::Unsupported, "Supply a complete target profile before activation."));
-        if (!limits.maximumOutstanding || !limits.maximumAssetBytes || !limits.maximumPageBytes || request.limits.maximumAssets < 2 ||
-            !request.maximumGenerationBytes || !request.limits.maximumArtifactBytes)
+        const std::size_t minimumChannels = request.profile.formats == PageFormats::Rgba8Only ? 4 : 1;
+        if (request.profile.maxSourceBytes < minimumChannels ||
+            limits.maximumPageBytes < minimumChannels * MinimumPageEdge * MinimumPageEdge)
+            return Result<void>::Failure(
+                MakeError(ImportErrors::Capacity, "Budget at least one source texel and one decoded page in an admitted format."));
+        if (!HasPublicationCapacity(request, limits))
             return Result<void>::Failure(MakeError(ImportErrors::Capacity));
         return Result<void>::Success();
     }
@@ -266,7 +311,7 @@ namespace Horo::VirtualTexture {
             auto generation = Restore(publication, limits);
             if (generation.HasError())
                 return OpenResult::Failure(generation.ErrorValue());
-            return Admit(std::move(generation).Value(), limits, cancellation, nullptr);
+            return Admit(std::move(generation).Value(), limits, publication.stop, nullptr);
         } catch (const std::bad_alloc &) {
             return OpenResult::Failure(MakeError(ImportErrors::Capacity));
         } catch (const std::length_error &) {

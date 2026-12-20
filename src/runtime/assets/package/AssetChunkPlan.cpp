@@ -1,10 +1,8 @@
 #include "Horo/Assets/AssetChunkPlan.h"
 
 #include <algorithm>
-#include <cctype>
-#include <deque>
 #include <memory>
-#include <numeric>
+#include <queue>
 #include <ranges>
 #include <utility>
 
@@ -50,44 +48,58 @@ namespace Horo::Assets {
             });
         }
 
-        [[nodiscard]] bool HasDependencyCycle(std::span<const AssetChunkDefinition> chunks) {
-            struct PendingChunk final {
-                const AssetChunkDefinition *definition;
-                std::size_t dependencies;
+        /** @brief Temporary reverse edges into a fixed, ID-sorted graph. Definitions stay owned by the caller. */
+        struct ChunkNode final {
+            const AssetChunkDefinition *chunk;
+            std::size_t remaining{};
+            std::vector<std::size_t> dependents{};
+
+            [[nodiscard]] const AssetChunkId &Id() const noexcept {
+                return chunk->id;
+            }
+        };
+
+        /** @brief Resolve each edge once. Mount priority applies to installed selections, not the complete release catalog. */
+        [[nodiscard]] bool IndexDependencies(std::span<ChunkNode> graph, const bool mounting) {
+            for (std::size_t index = 0; index < graph.size(); ++index) {
+                auto &node = graph[index];
+                node.remaining = node.chunk->dependencies.size();
+                for (const auto &id : node.chunk->dependencies) {
+                    auto required = std::ranges::lower_bound(graph, id, {}, &ChunkNode::Id);
+                    if (required == graph.end() || required->Id() != id ||
+                        (mounting && required->chunk->mountPriority > node.chunk->mountPriority))
+                        return false;
+                    required->dependents.push_back(index);
+                }
+            }
+            return true;
+        }
+
+        /** @brief Validate dependency closure and acyclicity, optionally emitting a dependency-first mount order. */
+        [[nodiscard]] bool TraverseChunks(std::span<ChunkNode> graph, std::vector<AssetChunkId> *mountOrder = nullptr) {
+            if (!IndexDependencies(graph, mountOrder != nullptr))
+                return false;
+            // Canonical indices break equal-priority ties by ID without copying or comparing ID strings.
+            const auto later = [graph](std::size_t left, std::size_t right) {
+                return std::pair{graph[left].chunk->mountPriority, left} > std::pair{graph[right].chunk->mountPriority, right};
             };
-
-            std::vector<PendingChunk> pending;
-            pending.reserve(chunks.size());
-            for (const auto &chunk : chunks)
-                pending.emplace_back(&chunk, chunk.dependencies.size());
-
-            std::deque<PendingChunk *> ready;
-            for (auto &chunk : pending)
-                if (chunk.dependencies == 0U)
-                    ready.push_back(&chunk);
+            std::priority_queue<std::size_t, std::vector<std::size_t>, decltype(later)> ready(later);
+            for (std::size_t index = 0; index < graph.size(); ++index)
+                if (graph[index].remaining == 0)
+                    ready.push(index);
 
             std::size_t visited{};
             while (!ready.empty()) {
-                const auto &finished = ready.front()->definition->id;
-                ready.pop_front();
+                const auto &finished = graph[ready.top()];
+                ready.pop();
                 ++visited;
-                for (auto &chunk : pending) {
-                    if (!std::ranges::binary_search(chunk.definition->dependencies, finished))
-                        continue;
-                    --chunk.dependencies;
-                    if (chunk.dependencies == 0U)
-                        ready.push_back(&chunk);
-                }
+                if (mountOrder)
+                    mountOrder->push_back(finished.Id());
+                for (const auto index : finished.dependents)
+                    if (--graph[index].remaining == 0)
+                        ready.push(index);
             }
-            return visited != chunks.size();
-        }
-
-        [[nodiscard]] bool HasMissingDependencies(std::span<const AssetChunkDefinition> chunks) {
-            for (const auto &chunk : chunks)
-                for (const auto &dependency : chunk.dependencies)
-                    if (!std::ranges::binary_search(chunks, dependency, {}, &AssetChunkDefinition::id))
-                        return true;
-            return false;
+            return visited == graph.size();
         }
 
         /** @brief Finds a chunk in the canonical release plan without accepting unknown IDs. */
@@ -102,30 +114,27 @@ namespace Horo::Assets {
             return std::ranges::find(ids, id) != ids.end();
         }
 
-        /** @brief Resolves only unique, known chunks bound to the verified base identity. */
-        [[nodiscard]] bool AppendSelectedChunks(const AssetChunkPlan &plan, const std::span<const AssetChunkId> selected,
-                                                const Sha256Digest &baseManifest, std::vector<const AssetChunkDefinition *> &pending) {
+        /** @brief Check the selected base and compatible chunks before indexing the selected subgraph. */
+        [[nodiscard]] bool CollectSelection(const AssetChunkPlan &plan, const std::span<const AssetChunkId> selected,
+                                            const Sha256Digest &baseManifest, std::vector<ChunkNode> &graph) {
+            const AssetChunkDefinition *base = nullptr;
             for (const auto &id : selected) {
                 const auto *chunk = FindChunk(plan, id);
-                if (chunk == nullptr ||
-                    std::ranges::find_if(pending,
-                                         [&id](const auto *entry) {
-                    return entry->id == id;
-                }) != pending.end() ||
-                    (chunk->requiredBaseManifest && chunk->requiredBaseManifest != baseManifest))
+                if (!chunk || (chunk->requiredBaseManifest && chunk->requiredBaseManifest != baseManifest))
                     return false;
-                pending.push_back(chunk);
+                if (chunk->kind == AssetChunkKind::Base) {
+                    if (base)
+                        return false;
+                    base = chunk;
+                }
+                graph.push_back({chunk});
             }
-            return true;
-        }
-
-        /** @brief Requires every declared dependency to be selected and mounted no later than its dependent. */
-        [[nodiscard]] bool DependenciesCanMount(const AssetChunkPlan &plan, const std::span<const AssetChunkId> selected,
-                                                const AssetChunkDefinition &chunk) {
-            return std::ranges::all_of(chunk.dependencies, [&](const auto &dependency) {
-                const auto *required = FindChunk(plan, dependency);
-                return required != nullptr && ContainsId(selected, dependency) && required->mountPriority <= chunk.mountPriority;
-            });
+            if (!base || std::ranges::any_of(graph, [base](const ChunkNode &node) {
+                return node.chunk->mountPriority < base->mountPriority;
+            }))
+                return false;
+            std::ranges::sort(graph, {}, &ChunkNode::Id);
+            return std::ranges::adjacent_find(graph, {}, &ChunkNode::Id) == graph.end();
         }
     }  // namespace
 
@@ -188,9 +197,11 @@ namespace Horo::Assets {
         std::ranges::sort(allAssets);
         if (std::ranges::adjacent_find(allAssets) != allAssets.end())
             return Result<AssetChunkPlan>::Failure(MakeError(InvalidPlan));
-        if (HasMissingDependencies(chunks))
-            return Result<AssetChunkPlan>::Failure(MakeError(DependencyInvalid));
-        if (HasDependencyCycle(chunks))
+        std::vector<ChunkNode> graph;
+        graph.reserve(chunks.size());
+        for (const auto &chunk : chunks)
+            graph.push_back({&chunk});
+        if (!TraverseChunks(graph))
             return Result<AssetChunkPlan>::Failure(MakeError(DependencyInvalid));
         return Result<AssetChunkPlan>::Success(AssetChunkPlan{std::move(chunks)});
     }
@@ -209,44 +220,14 @@ namespace Horo::Assets {
         if (selected.empty() || IsZeroDigest(baseManifest) || selected.size() > plan.Chunks().size())
             return invalid();
 
-        std::vector<const AssetChunkDefinition *> pending;
-        pending.reserve(selected.size());
-        if (!AppendSelectedChunks(plan, selected, baseManifest, pending))
+        std::vector<ChunkNode> graph;
+        graph.reserve(selected.size());
+        if (!CollectSelection(plan, selected, baseManifest, graph))
             return invalid();
-
-        const AssetChunkDefinition *base = nullptr;
-        for (const auto *chunk : pending) {
-            if (chunk->kind == AssetChunkKind::Base) {
-                if (base != nullptr)
-                    return invalid();
-                base = chunk;
-            }
-            if (!DependenciesCanMount(plan, selected, *chunk))
-                return invalid();
-        }
-        if (base == nullptr || std::ranges::any_of(pending, [base](const auto *chunk) {
-            return chunk->mountPriority < base->mountPriority;
-        }))
-            return invalid();
-
         std::vector<AssetChunkId> order;
-        order.reserve(pending.size());
-        while (!pending.empty()) {
-            auto best = pending.end();
-            for (auto entry = pending.begin(); entry != pending.end(); ++entry) {
-                if (!std::ranges::all_of((*entry)->dependencies, [&order](const auto &dependency) {
-                    return ContainsId(std::span<const AssetChunkId>{order}, dependency);
-                }))
-                    continue;
-                if (best == pending.end() ||
-                    std::pair{(*entry)->mountPriority, (*entry)->id} < std::pair{(*best)->mountPriority, (*best)->id})
-                    best = entry;
-            }
-            if (best == pending.end())
-                return invalid();
-            order.push_back((*best)->id);
-            pending.erase(best);
-        }
+        order.reserve(graph.size());
+        if (!TraverseChunks(graph, &order))
+            return invalid();
         return Result<std::vector<AssetChunkId>>::Success(std::move(order));
     }
 

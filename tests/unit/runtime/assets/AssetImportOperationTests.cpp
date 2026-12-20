@@ -224,8 +224,35 @@ TEST_CASE("AssetImportOperation honours cancellation", "[native]") {
         .sourceFiles = {"test_project/assets/cube.obj"},
     };
 
-    auto result = operation.Start(request, cancelSource.Token());
-    REQUIRE((result.HasError()));
+    const auto checkCancelled = [](const Result<AssetImportSnapshot> &result) {
+        REQUIRE(result.HasError());
+        CHECK(result.ErrorValue().code.Value() == "asset.import.cancelled");
+        CHECK(result.ErrorValue().domain.Value() == "horo.asset");
+        CHECK_FALSE(result.ErrorValue().message.empty());
+    };
+    checkCancelled(operation.Start(request, cancelSource.Token()));
+    const auto started = operation.Start(request, {});
+    REQUIRE(started.HasValue());
+    checkCancelled(operation.AddFiles(request.sourceFiles, request.projectRoot, cancelSource.Token()));
+    CHECK(operation.Snapshot().revision == started.Value().revision);
+    checkCancelled(operation.ImportSingleItem(0, cancelSource.Token()));
+    CHECK(operation.Snapshot().phase == AssetImportPhase::Cancelled);
+    checkCancelled(operation.ImportSingleItem(0, {}));
+    REQUIRE(operation.Start(request, {}).HasValue());
+    CHECK(operation.Snapshot().phase == AssetImportPhase::Selecting);
+}
+
+TEST_CASE("Missing importer catalogs produce typed failures even for a direct item request", "[native][assets][importer]") {
+    JobSystem jobs;
+    AssetImportOperation operation(jobs, nullptr);
+    const auto revision = operation.Snapshot().revision;
+    for (const auto &result : {operation.Start({}, {}), operation.AddFiles({}, {}, {}), operation.ImportSingleItem(0, {})}) {
+        REQUIRE(result.HasError());
+        CHECK(result.ErrorValue().code.Value() == "asset.import.no_importer");
+        CHECK(result.ErrorValue().domain.Value() == "horo.asset");
+        CHECK_FALSE(result.ErrorValue().message.empty());
+    }
+    CHECK(operation.Snapshot().revision == revision);
 }
 
 TEST_CASE("AssetImportOperation resolves queued importer settings", "[native]") {

@@ -1,6 +1,8 @@
 #pragma once
 #include "Horo/Animation/AnimationAssetCook.h"
 
+#include <set>
+
 namespace Horo::Animation {
     struct PreparedAnimationCook::State final {
         struct Entry final {
@@ -19,7 +21,7 @@ namespace Horo::Animation {
         [[nodiscard]] Result<void> PrepareSkeletons(const CancellationToken &cancellation);
         [[nodiscard]] Result<void> PrepareClips(const CancellationToken &cancellation);
         [[nodiscard]] Result<void> PrepareGraphs(const CancellationToken &cancellation);
-        [[nodiscard]] Result<std::vector<AnimationClipAsset>> SelectClips(const AnimationGraphData &graph) const;
+        [[nodiscard]] Result<std::vector<AnimationClipAsset>> SelectClips(const std::set<AnimationClipId> &references) const;
         [[nodiscard]] Result<void> Add(AnimationCookedPayload payload, Assets::AssetTypeId type);
         [[nodiscard]] const Entry *Find(Assets::AssetId id) const noexcept;
         [[nodiscard]] const Skeleton *FindSkeleton(SkeletonId id) const noexcept;

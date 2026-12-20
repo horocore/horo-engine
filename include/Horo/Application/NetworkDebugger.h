@@ -27,7 +27,8 @@ namespace Horo::Application {
         Clear,
         Congested,
         Blackout,
-        LagSpike, /**< Add latency for a fixed interval and restore the exact previous link policy. */
+        LagSpike,     /**< Add latency for a fixed interval and restore the exact previous link policy. */
+        PauseTraffic, /**< Hold bounded event delivery for three ticks, then resume automatically. */
         Count
     };
     /** @brief A queued request has no effect until checked by the owner at the network safe point. */

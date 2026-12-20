@@ -673,12 +673,19 @@ namespace {
         }
         SECTION("invalid action evidence is withdrawn independently of current tracking") {
             inspection.bindingRevision = 7;
-            inspection.actionCount = 1;
+            inspection.actionCount = 3;
             inspection.activeActionCount = 1;
             inspection.actions.front() = {.deviceGeneration = 2,
                                           .role = XR::XRTrackedDeviceRole::LeftController,
                                           .kind = XR::XRTrackedActionKind::Boolean,
                                           .active = true};
+            inspection.actions[1] = {.deviceSlot = 1,
+                                     .deviceGeneration = 3,
+                                     .role = XR::XRTrackedDeviceRole::RightController,
+                                     .kind = XR::XRTrackedActionKind::Boolean};
+            inspection.actions[2] = inspection.actions.front();
+            inspection.actions[2].bindingIndex = 1;
+            inspection.actions[2].active = false;
             const auto valid = inspection;
             REQUIRE(fixture.Draw().find(fixture.Label("inspect_boolean")) != std::string::npos);
             SECTION("binding revision withdrawn") {
@@ -686,6 +693,25 @@ namespace {
             }
             SECTION("device generation withdrawn") {
                 inspection.actions.front().deviceGeneration = 0;
+            }
+            SECTION("the same source reports contradictory activity for one binding") {
+                inspection.actions[1] = inspection.actions.front();
+                inspection.actions[1].active = false;
+            }
+            SECTION("devices within a binding are out of order") {
+                std::ranges::swap(inspection.actions[0], inspection.actions[1]);
+            }
+            SECTION("a later binding uses a replaced device generation") {
+                ++inspection.actions[2].deviceGeneration;
+            }
+            SECTION("a later binding changes the device role") {
+                inspection.actions[2].role = XR::XRTrackedDeviceRole::GenericTracker;
+            }
+            SECTION("the displayed sources exceed the current device inventory") {
+                inspection.deviceCount = 1;
+            }
+            SECTION("a device uses the invalid slot sentinel") {
+                inspection.actions[1].deviceSlot = Handle<XR::XRDeviceSlotTag>::InvalidIndex;
             }
             SECTION("active count contradicts the displayed sample") {
                 inspection.activeActionCount = 0;

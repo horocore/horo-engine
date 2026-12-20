@@ -28,6 +28,15 @@ namespace Horo::Animation {
             return Json::array({Json{{"id", skeleton.Asset().ToString()}, {"assetType", "core.animation.skeleton"}}});
         }
 
+        /** @brief Match cooked dependency rules even though the source stores the clip ID only in its sidecar. */
+        Result<void> CheckClipIdentity(AnimationClipId clip, SkeletonId skeleton, std::string_view operation) {
+            if (clip.Asset() == skeleton.Asset())
+                return Result<void>::Failure(MakeError(AnimationAssetErrors::Malformed, std::string(operation) + " clip source " +
+                                                                                            clip.Asset().ToString() +
+                                                                                            " requires a distinct skeleton asset ID."));
+            return Result<void>::Success();
+        }
+
         void CheckClipDependency(const Json &dependencies, SkeletonId skeleton) {
             if (!dependencies.is_array() || dependencies.size() != 1)
                 Reject(AnimationAssetErrors::Malformed);
@@ -104,7 +113,6 @@ namespace Horo::Animation {
 
         Json EncodeClipBounded(const AnimationClipAsset &source, const AnimationCookedContext &context,
                                const AnimationAssetSourceLimits &limits) {
-            Check(context, limits);
             auto bounded = context;
             bounded.limits.values = std::min<std::uint64_t>({context.limits.values, limits.values, context.limits.ownedBytes / 128});
             CookedInternal::Policy policy(bounded);
@@ -161,6 +169,8 @@ namespace Horo::Animation {
                 Reject(AnimationAssetErrors::Unsupported);
             if (!data.skeleton.IsValid() || (data.kind == AnimationClipKind::Additive) != data.referencePose.has_value())
                 Reject(AnimationAssetErrors::Malformed);
+            if (auto valid = CheckClipIdentity(identity, data.skeleton, "Reading"); valid.HasError())
+                return Result<AnimationClipCookedData>::Failure(std::move(valid).ErrorValue());
             CheckClipDependency(envelope.at("dependencies"), data.skeleton);
             Check(context, limits);
             return Result<AnimationClipCookedData>::Success(std::move(data));
@@ -170,10 +180,13 @@ namespace Horo::Animation {
     Result<std::string> SerializeClipAnimationSource(const AnimationClipAsset &source, const AnimationCookedContext &context,
                                                      const AnimationAssetSourceLimits &limits) {
         return Boundary<std::string>([&source, &context, &limits] {
+            Check(context, limits);
+            const auto &descriptor = source.Data().descriptor;
+            if (auto valid = CheckClipIdentity(descriptor.id, descriptor.skeleton, "Writing"); valid.HasError())
+                return Result<std::string>::Failure(std::move(valid).ErrorValue());
             auto data = EncodeClipBounded(source, context, limits);
             return Result<std::string>::Success(
-                Emit(Envelope("core.animation.clip", std::move(data), ClipDependency(source.Data().descriptor.skeleton), "id"), context,
-                     limits));
+                Emit(Envelope("core.animation.clip", std::move(data), ClipDependency(descriptor.skeleton), "id"), context, limits));
         });
     }
 }  // namespace Horo::Animation

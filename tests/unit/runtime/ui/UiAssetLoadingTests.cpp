@@ -186,6 +186,74 @@ namespace Horo::Runtime::Ui {
             CHECK(rejected.ErrorValue().code.Value() == UiErrors::CookedPayloadMalformed.code.Value());
         }
 
+        TEST_CASE("Locale variants require an owning payload lease before publication", "[runtime_ui][asset_loading][localization]") {
+            using Payload = std::vector<std::uint8_t>;
+            using Lease = std::shared_ptr<const Payload>;
+            const auto create = [](const Lease &variant) {
+                auto cooked = CookedUiDocument::Cook(LocalizedDocument("fr")).Value();
+                std::vector<UiRuntimeAsset> assets;
+                for (const auto &dependency : cooked.Dependencies())
+                    assets.push_back({dependency, dependency.asset == Asset(7) ? variant : std::make_shared<const Payload>(1, 8)});
+                return UiRuntimeInstance::Create(std::move(cooked), {UiOwnershipGeneration::Create(1).Value(), 1, 1}, std::move(assets));
+            };
+            const Payload bytes{7};
+            const auto rejected = create(Lease{Lease{}, &bytes});
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == UiErrors::DependencyInvalid.code.Value());
+
+            const auto prepared = create(std::make_shared<const Payload>(bytes));
+            REQUIRE(prepared.HasValue());
+            const auto french = UiLocaleFallbackChain::Create({UiLocaleTag::Parse("fr").Value()}).Value();
+            std::array<std::optional<Assets::AssetId>, 1> selection{};
+            REQUIRE(ResolveUiLocalizedAssets(prepared.Value(), french, selection).HasValue());
+            CHECK(selection.front() == Asset(7));
+        }
+
+        TEST_CASE("Moving a localized instance transfers exclusive admission and its asset leases",
+                  "[runtime_ui][asset_loading][localization][lifecycle]") {
+            using Payload = std::vector<std::uint8_t>;
+            const auto create = [](std::uint32_t slot) {
+                auto document = CookedUiDocument::Cook(LocalizedDocument("fr")).Value();
+                std::vector<UiRuntimeAsset> assets;
+                for (const auto &dependency : document.Dependencies())
+                    assets.push_back({dependency, std::make_shared<const Payload>(1, 42)});
+                return UiRuntimeInstance::Create(std::move(document), {UiOwnershipGeneration::Create(1).Value(), slot, 1},
+                                                 std::move(assets))
+                    .Value();
+            };
+            const auto chain = UiLocaleFallbackChain::Create({UiLocaleTag::Parse("fr").Value()}).Value();
+            const auto checkStopped = [&](UiRuntimeInstance &source) {
+                CHECK(source.State() == UiRuntimeInstanceState::Stopped);
+                CHECK_FALSE(source.InstanceId().IsValid());
+                CHECK(source.ResolvedAssets().empty());
+                CHECK(source.Payload().empty());
+                CHECK(source.Activate().HasError());
+                const auto rejected = ResolveUiLocalizedAssets(source, chain, {});
+                REQUIRE(rejected.HasError());
+                CHECK(rejected.ErrorValue().code.Value() == UiErrors::InstanceStateInvalid.code.Value());
+                source.Shutdown();
+            };
+            auto original = create(1);
+            const auto identity = original.InstanceId();
+            const std::weak_ptr<const Payload> retained = original.FindAsset(Asset(7))->payload;
+            auto prepared = std::move(original);
+            checkStopped(original);
+            REQUIRE(prepared.Activate().HasValue());
+            auto active = create(2);
+            const std::weak_ptr<const Payload> displaced = active.FindAsset(Asset(7))->payload;
+            active = std::move(prepared);
+            checkStopped(prepared);
+            CHECK(displaced.expired());
+            CHECK_FALSE(retained.expired());
+            CHECK(active.InstanceId() == identity);
+            CHECK(active.State() == UiRuntimeInstanceState::Active);
+            std::array<std::optional<Assets::AssetId>, 1> selection{};
+            REQUIRE(ResolveUiLocalizedAssets(active, chain, selection).HasValue());
+            CHECK(selection.front() == Asset(7));
+            active.Shutdown();
+            CHECK(retained.expired());
+        }
+
         TEST_CASE("Locale switches publish only complete sets of resident assets", "[runtime_ui][asset_loading][localization]") {
             UiDocumentBuilder builder{UiId<UiDocumentId>(1), Revision(3)};
             REQUIRE(builder.AddCanvas({UiId<UiCanvasId>(2), UiId<UiElementId>(3)}).HasValue());
@@ -311,14 +379,14 @@ namespace Horo::Runtime::Ui {
             JobSystem jobs{JobSystemConfig{2, 16}};
             Assets::AssetLoadService assetLoads{jobs, provider.Value(), 4};
             UiRuntimeAssetLoadService loader{registry, assetLoads};
-            const auto load = [&] {
-                auto request = loader.LoadAsync(registry.Snapshot(), Request(root, rootType));
+            const auto load = [&](UiRuntimeAssetLoadService &service) {
+                auto request = service.LoadAsync(registry.Snapshot(), Request(root, rootType));
                 REQUIRE(request.HasValue());
                 auto handle = std::move(request).Value();
                 REQUIRE(handle.Wait().HasValue());
                 return handle.TakeResult();
             };
-            auto result = load();
+            auto result = load(loader);
             REQUIRE(result.HasValue());
             auto prepared = std::move(result).Value().CreateInstance({UiOwnershipGeneration::Create(3).Value(), 1, 1});
             REQUIRE(prepared.HasValue());
@@ -332,11 +400,26 @@ namespace Horo::Runtime::Ui {
             REQUIRE(ResolveUiLocalizedAssets(instance, german, selection).HasValue());
             REQUIRE(selection.front() == neutral);
 
+            const auto checkMissingNeutral = [&](UiRuntimeAssetLoadService &service) {
+                const auto rejected = load(service);
+                REQUIRE(rejected.HasError());
+                const auto &error = rejected.ErrorValue();
+                CHECK(error.code.Value() == UiErrors::AssetMissing.code.Value());
+                CHECK(error.message.find(neutral.ToString()) != std::string::npos);
+                CHECK(error.message.find(texture.Value()) != std::string::npos);
+            };
+            Assets::MemoryAssetProvider incomplete;
+            incomplete.Insert(root, Artifact(root, rootType, {bytes.begin(), bytes.end()}));
+            incomplete.Insert(variant, Artifact(variant, texture, {7}));
+            Assets::AssetLoadService incompleteLoads{jobs, incomplete, 4};
+            UiRuntimeAssetLoadService incompleteLoader{registry, incompleteLoads};
+            checkMissingNeutral(incompleteLoader);
+            incompleteLoader.Shutdown();
+            incompleteLoads.Shutdown();
+
             REQUIRE(registry.Publish({Record(root, rootType), Record(variant, texture)}).status ==
                     Assets::AssetRegistryBuildStatus::Complete);
-            const auto rejected = load();
-            REQUIRE(rejected.HasError());
-            CHECK(rejected.ErrorValue().code.Value() == UiErrors::AssetMissing.code.Value());
+            checkMissingNeutral(loader);
             CHECK(instance.State() == UiRuntimeInstanceState::Active);
             REQUIRE(instance.FindAsset(neutral) != nullptr);
             CHECK(instance.FindAsset(neutral)->payload->front() == 8);
@@ -579,7 +662,7 @@ namespace Horo::Runtime::Ui {
             SECTION("dependency read") {
                 provider.blocked = dependency;
             }
-            JobSystem jobs{JobSystemConfig{1, 8}};
+            JobSystem jobs{JobSystemConfig{.workerCount = 1, .maxQueuedJobs = 8, .ioWorkerCount = 1}};
             Assets::AssetLoadService assetLoads{jobs, provider};
             UiRuntimeAssetLoadService loader{registry, assetLoads, {.maximumOutstanding = 1}};
 
@@ -599,7 +682,23 @@ namespace Horo::Runtime::Ui {
                 std::this_thread::yield();
             }
             REQUIRE(provider.entered.load());
+            const auto rejectIoJoin = [&] {
+                JobDescriptor io;
+                io.resource = JobResource::Io;
+                auto observer = jobs.SubmitResult(io, [&](const CancellationToken &) {
+                    return first.Wait();
+                });
+                REQUIRE(observer.HasValue());
+                const auto joined = observer.Value().Wait();
+                REQUIRE(joined.HasError());
+                CHECK(joined.ErrorValue().code.Value() == "job.wait_capacity_deadlock");
+            };
+            const auto active = first.State();
+            rejectIoJoin();
+            CHECK(first.State() == active);
             REQUIRE(first.RequestCancel().HasValue());
+            rejectIoJoin();
+            CHECK(first.State() == UiRuntimeAssetLoadState::Cancelled);
             REQUIRE(first.TakeResult().ErrorValue().code.Value() == UiErrors::AssetLoadCancelled.code.Value());
             REQUIRE(loader.Advance().HasValue());
             const auto early = loader.LoadAsync(Request(root, type));

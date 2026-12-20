@@ -16,6 +16,11 @@ namespace Horo::Network {
             return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeUnavailable, message));
         }
 
+        /** @brief Shutdown takes precedence over late service publication. */
+        [[nodiscard]] Result<void> ModeStopped() {
+            return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeShuttingDown, "Mode composition has stopped."));
+        }
+
         [[nodiscard]] Result<void> Stale(const char *message) {
             return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeStale, message));
         }
@@ -212,20 +217,22 @@ namespace Horo::Network {
             NetworkModeComposition(std::move(plan), std::move(factories), purpose, std::move(owner)));
     }
 
+    /** @copydoc NetworkModeComposition::AppendEntry */
+    Result<void> NetworkModeComposition::AppendEntry(const NetworkModeServiceRequest &request) {
+        auto created = factories_.services[static_cast<std::size_t>(request.service)](request);
+        if (created.HasError())
+            return Result<void>::Failure(created.ErrorValue());
+        if (created.Value() == nullptr)
+            return Unavailable("A required host factory returned no service.");
+        entries_[entryCount_++] = {.request = request, .service = std::move(created).Value()};
+        return stopped_ ? ModeStopped() : Result<void>::Success();
+    }
+
     Result<void> NetworkModeComposition::BuildEntries() {
-        const auto append = [this](const NetworkModeServiceRequest &request) {
-            auto created = factories_.services[static_cast<std::size_t>(request.service)](request);
-            if (created.HasError())
-                return Result<void>::Failure(created.ErrorValue());
-            if (created.Value() == nullptr)
-                return Unavailable("A required host factory returned no service.");
-            entries_[entryCount_++] = {.request = request, .service = std::move(created).Value()};
-            return Result<void>::Success();
-        };
         for (const auto service :
              {NetworkModeServiceKind::Transport, NetworkModeServiceKind::Session, NetworkModeServiceKind::Replication}) {
             if (Needs(plan_, service)) {
-                auto added = append(Request(plan_, service));
+                auto added = AppendEntry(Request(plan_, service));
                 if (added.HasError())
                     return added;
             }
@@ -233,7 +240,7 @@ namespace Horo::Network {
         for (std::size_t index = 0; index < plan_.worldCount; ++index) {
             const auto &world = plan_.worlds[index];
             for (const auto service : {NetworkModeServiceKind::Scene, NetworkModeServiceKind::Physics}) {
-                auto added = append(Request(plan_, service, &world));
+                auto added = AppendEntry(Request(plan_, service, &world));
                 if (added.HasError())
                     return added;
             }
@@ -241,16 +248,14 @@ namespace Horo::Network {
         for (const auto service : {NetworkModeServiceKind::Audio, NetworkModeServiceKind::Renderer, NetworkModeServiceKind::Gui,
                                    NetworkModeServiceKind::Input}) {
             if (Needs(plan_, service)) {
-                auto added = append(Request(plan_, service));
+                auto added = AppendEntry(Request(plan_, service));
                 if (added.HasError())
                     return added;
             }
         }
         if (Needs(plan_, NetworkModeServiceKind::LocalPlayer)) {
             const auto world = plan_.worlds[plan_.worldCount - 1];
-            auto added = append(Request(plan_, NetworkModeServiceKind::LocalPlayer, &world));
-            if (added.HasError())
-                return added;
+            return AppendEntry(Request(plan_, NetworkModeServiceKind::LocalPlayer, &world));
         }
         return Result<void>::Success();
     }
@@ -264,39 +269,49 @@ namespace Horo::Network {
         }
     }
 
+    /** @copydoc NetworkModeComposition::ActivateServices */
+    Result<void> NetworkModeComposition::ActivateServices(std::span<Entry> entries) {
+        for (const auto step : {&INetworkModeService::Prepare, &INetworkModeService::Activate}) {
+            for (auto &entry : entries) {
+                auto result = std::invoke(step, entry.service);
+                if (stopped_)
+                    return ModeStopped();
+                if (result.HasError())
+                    return result;
+            }
+        }
+        return Result<void>::Success();
+    }
+
     /** @copydoc NetworkModeComposition::Start */
     Result<void> NetworkModeComposition::Start() {
         if (stopped_)
-            return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeShuttingDown, "Mode composition has stopped."));
-        if (started_)
+            return ModeStopped();
+        if (started_ || starting_)
             return Invalid("Mode composition has already started.");
-        if (auto built = BuildEntries(); built.HasError()) {
-            Shutdown();
-            return built;
-        }
-        for (std::size_t index = 0; index < entryCount_; ++index) {
-            auto prepared = entries_[index].service->Prepare();
-            if (prepared.HasError()) {
-                Shutdown();
-                return prepared;
+
+        // Keep services alive through their own callbacks and unwind partial construction in reverse order.
+        struct Startup final {
+            NetworkModeComposition &host;
+
+            ~Startup() {
+                host.starting_ = false;
+                if (!host.started_)
+                    host.FinishShutdown();
             }
-        }
-        for (std::size_t index = 0; index < entryCount_; ++index) {
-            auto activated = entries_[index].service->Activate();
-            if (activated.HasError()) {
-                Shutdown();
-                return activated;
-            }
-        }
-        if (binding_) {
-            auto staged = StageBoundWorlds({entries_.data(), entryCount_});
-            if (staged.HasError()) {
-                Shutdown();
-                return staged;
-            }
-        }
-        started_ = true;
-        return Result<void>::Success();
+        } startup{*this};
+
+        starting_ = true;
+        auto result = BuildEntries();
+        const auto entries = std::span{entries_}.first(entryCount_);
+        if (result.HasValue())
+            result = ActivateServices(entries);
+        if (result.HasValue() && binding_)
+            result = StageBoundWorlds(entries);
+        if (stopped_)
+            return ModeStopped();
+        started_ = result.HasValue();
+        return result;
     }
 
     /** @copydoc NetworkModeComposition::CaptureAuthoredScene */
@@ -311,10 +326,14 @@ namespace Horo::Network {
     /** @copydoc NetworkModeComposition::StageBoundWorlds */
     Result<void> NetworkModeComposition::StageBoundWorlds(std::span<const Entry> entries, std::span<const NetworkModeWorld> replacements) {
         const auto authority = CaptureAuthoredScene(entries, NetworkModeWorldKind::AuthorityServer);
+        if (stopped_)
+            return ModeStopped();
         if (authority.HasError())
             return Result<void>::Failure(authority.ErrorValue());
         auto client = binding_->HasAuthoredScene() ? CaptureAuthoredScene(entries, NetworkModeWorldKind::Client)
                                                    : Result<NetworkAuthoredSceneProjection>::Success({});
+        if (stopped_)
+            return ModeStopped();
         if (client.HasError())
             return Result<void>::Failure(client.ErrorValue());
         return replacements.empty() ? binding_->Prepare(authority.Value(), std::move(client).Value())
@@ -339,10 +358,9 @@ namespace Horo::Network {
                                            : binding_->Commit(phase, localSimulationTick, cancellation);
             if (advanced.HasError() && travelPending_) {
                 travelFailure_ = advanced.ErrorValue();
-                (void)binding_->CancelTravel();
-                DiscardTravelEntries(travelEntries_, travelEntryCount_);
-                travelEntryCount_ = 0;
                 travelPending_ = false;
+                (void)binding_->CancelTravel();
+                DiscardTravelEntries(travelEntries_, std::exchange(travelEntryCount_, 0));
                 return Result<void>::Success();
             }
             return advanced;
@@ -500,15 +518,23 @@ namespace Horo::Network {
     void NetworkModeComposition::Shutdown() noexcept {
         if (stopped_)
             return;
+        if (starting_) {
+            stopped_ = true;
+            return;
+        }
+        FinishShutdown();
+    }
+
+    /** @copydoc NetworkModeComposition::FinishShutdown */
+    void NetworkModeComposition::FinishShutdown() noexcept {
         started_ = false;
         sessions_ = {};
         lastSessions_ = {};
         stopped_ = true;
         if (binding_)
             binding_->Shutdown();
-        DiscardTravelEntries(travelEntries_, travelEntryCount_);
-        travelEntryCount_ = 0;
         travelPending_ = false;
+        DiscardTravelEntries(travelEntries_, std::exchange(travelEntryCount_, 0));
         ReleaseEntries();
     }
 

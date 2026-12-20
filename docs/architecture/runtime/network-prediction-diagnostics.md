@@ -51,14 +51,22 @@ disagree. It cannot evict evidence, consume a capture entry or advance the
 capture sequence.
 Additional fields or categories for the same retained receipt must agree on both
 sequence endpoints and the latest neutral tick. Contradictions consume no entry.
+For one retained stream the difference between tick and cumulative sequence
+stays constant. Intervals at different ticks cannot overlap. A reported loss
+persists until a later decision replaces it with a newer loss. The checks use
+simulation order, so late observations and unreported matching ticks are valid.
 Eviction, clear or source replacement removes the corresponding duplicate
 check. The debugger retains no separate index of past simulation ticks.
 
 The first accepted mismatch since Begin or Clear is also stored in
 `firstDivergence`. The panel keeps it at ordinal one after eviction from the
 rolling window. Independent streams may use different tick origins, so the
-first observation wins. This redacted value survives pause and detach and
-does not extend the rolling duplicate check.
+first observation wins. This redacted value survives pause and detach.
+After eviction from the rolling window the same evidence may appear again.
+Comparisons must still agree with the visible first record on its recipient,
+tick origin, retired interval and cumulative loss. Repeating the same field
+and category at that tick with different hashes or magnitude is rejected.
+Clear removes both the pinned record and the rolling window.
 
 The general capture retains prediction tick markers under its existing pause
 and prefix-overflow policy. Live divergence history continues during capture

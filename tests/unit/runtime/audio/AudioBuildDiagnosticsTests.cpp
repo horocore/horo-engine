@@ -87,6 +87,34 @@ namespace Horo::Audio {
         }
     }
 
+    TEST_CASE("An extension contract mismatch identifies both versions without misreporting a missing asset", "[audio][build]") {
+        BuildFixture f;
+        const auto target = AudioSoundId::Create(Assets::AssetId::FromBytes({7})).Value();
+        const auto provider = f.providers.front();
+        f.input.definition.source = AudioSoundReference::ForExtension(provider, target, {2, 4}).Value();
+        f.source.reference = AudioSoundReference::ForExtension(provider, target, {2, 3}).Value();
+        f.target.buses = {};
+        const auto report = f.Diagnose();
+        REQUIRE(report.findings.size() == 2);
+        CHECK_FALSE(report.decodedBytes);
+        CHECK(report.findings.back().repair == AudioBuildRepair::SelectBus);
+        const auto &contract = report.findings.front();
+        CHECK(contract.object == f.sound);
+        CHECK(contract.diagnostic.code.Value() == "audio.build.contract_mismatch");
+        CHECK(contract.diagnostic.path == "source.target.contractVersion");
+        CHECK(contract.diagnostic.location.line == 23);
+        CHECK(contract.repair == AudioBuildRepair::SelectProvider);
+        CHECK(contract.diagnostic.message.find(target.Asset().ToString()) != std::string::npos);
+        CHECK(contract.diagnostic.message.find("provider 14") != std::string::npos);
+        CHECK(contract.diagnostic.message.find("requires contract 2.4") != std::string::npos);
+        CHECK(contract.diagnostic.message.find("resolved 2.3") != std::string::npos);
+
+        f.source.reference = AudioSoundReference::ForExtension(AudioContributionId::Create(15).Value(), target, {2, 3}).Value();
+        const auto unrelated = f.Diagnose();
+        REQUIRE(unrelated.findings.size() == 2);
+        CHECK(unrelated.findings.front().repair == AudioBuildRepair::RelinkSource);
+    }
+
     TEST_CASE("Target tuple, channel semantics and PCM costs are diagnosed independently", "[audio][build]") {
         BuildFixture f;
         f.source.media->encoded.codec = AudioCodecIds::Opus;

@@ -29,8 +29,8 @@ namespace Horo::Editor {
             ImGui::PopTextWrapPos();
             const float height = std::max(icon, ImGui::GetItemRectSize().y) + 2 * gap;
             if (showIcon)
-                panel.DrawIcon(ImGui::GetWindowDrawList(), {origin.x + inset, origin.y + (height - icon) * 0.5F},
-                               {icon, icon}, Theme::U32(Theme::Muted()));
+                panel.DrawIcon(ImGui::GetWindowDrawList(), {origin.x + inset, origin.y + (height - icon) * 0.5F}, {icon, icon},
+                               Theme::U32(Theme::Muted()));
             ImGui::SetCursorScreenPos({origin.x, origin.y + height});
             ImGui::Separator();
         }

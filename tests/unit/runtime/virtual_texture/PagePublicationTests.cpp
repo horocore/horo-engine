@@ -6,10 +6,37 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <functional>
+#include <memory>
+#include <utility>
 
 namespace Horo::VirtualTexture {
     namespace {
         namespace Support = Assets::OutputTestSupport;
+
+        /** @brief Runs a host action after the selected read, starting with the manifest. */
+        struct ArchiveReader final : TestSupport::NativePublicationFiles {
+            mutable std::size_t reads{};
+            std::size_t checkpoint{1};
+            std::function<void()> onRead;
+            CancellationSource *cancelAtManifestInspection{};
+
+            Result<std::optional<FileEntryInfo>> InspectEntry(const std::filesystem::path &path) const override {
+                auto entry = native.InspectEntry(path);
+                if (cancelAtManifestInspection && path.filename() == "manifest.json")
+                    cancelAtManifestInspection->RequestCancellation();
+                return entry;
+            }
+
+            Result<std::vector<std::uint8_t>> ReadFileBounded(const std::filesystem::path &path, std::size_t maximum,
+                                                              const CancellationToken &stop) const override {
+                auto bytes = native.ReadFileBounded(path, maximum, stop);
+                if (++reads == checkpoint)
+                    onRead();
+                return bytes;
+            }
+        };
 
         struct Project {
             Support::TempDir root;
@@ -44,11 +71,13 @@ namespace Horo::VirtualTexture {
                 return std::move(result).Value();
             }
 
-            Result<Assets::AssetCookGeneration> Publish(const PageGenerationLease &prior, const PageGenerationLease &candidate) {
+            Result<Assets::AssetCookGeneration> Publish(const PageGenerationLease &prior, const PageGenerationLease &candidate,
+                                                        std::function<Result<void>()> afterWriterAcquired = {}) {
                 auto lock = files.native.TryAcquireExclusive(root.path / ".cook-writer.lock", "virtual texture fixture");
                 REQUIRE(lock.HasValue());
                 Application::VirtualTexturePublication host{root.path, profile.target, options.limits, maximumBytes, {.files = &files}};
                 host.policy.writerLease = &lock.Value();
+                host.policy.afterWriterAcquired = std::move(afterWriterAcquired);
                 host.policy.newOperationId = [&] {
                     return Result<Assets::AssetId>::Success(Assets::AssetId::FromBytes({99, ++operation}));
                 };
@@ -116,6 +145,42 @@ namespace Horo::VirtualTexture {
         CHECK(project.Publish({}, first).HasError());
         CHECK(Assets::ResolveCurrentCookGeneration(project.files, project.root.path).Value().manifestDigest ==
               published.Value().manifestDigest);
+    }
+
+    TEST_CASE("Texture publication pins the admitted leases across the writer checkpoint", "[vtx][publication][native]") {
+        Project project;
+        auto previous = project.Cook();
+        REQUIRE(project.Publish({}, previous).HasValue());
+        ++project.request.sourceRevision;
+        const auto current = project.Cook();
+        const auto ready = project.Publish(previous, current);
+        REQUIRE(ready.HasValue());
+        ++project.request.sourceRevision;
+        auto candidate = project.Cook();
+        SECTION("rebinding the caller's stale base cannot authorize replacement") {
+            const auto rejected = project.Publish(previous, candidate, [&] {
+                previous = current;
+                return Result<void>::Success();
+            });
+            REQUIRE(previous == current);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        }
+        SECTION("dropping the caller's last candidate lease cannot invalidate a pending publication") {
+            const std::weak_ptr<const PageGeneration> observed = candidate;
+            const auto rejected = project.Publish(current, candidate, [&] {
+                candidate.reset();
+                CHECK_FALSE(observed.expired());
+                return Result<void>::Failure(MakeError(ExtractionCancelled));
+            });
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+            CHECK(observed.expired());
+        }
+        const auto selected = Assets::ResolveCurrentCookGeneration(project.files, project.root.path);
+        REQUIRE(selected.HasValue());
+        CHECK(selected.Value().manifestDigest == ready.Value().manifestDigest);
+        CHECK(Assets::ReadCookGenerationContents(project.files, ready.Value(), project.maximumBytes).HasValue());
     }
 
     TEST_CASE("Texture cancellation or publication failure never selects a partial replacement", "[vtx][publication][native]") {
@@ -213,6 +278,63 @@ namespace Horo::VirtualTexture {
         }
     }
 
+    TEST_CASE("Multi-mip recooks match independent caches and reject mixed pack generations", "[vtx][qualification][recook]") {
+        const auto target = GENERATE("headless-null", "linux-x64", "windows-x64");
+        const auto codec = GENERATE(Compression::Raw, Compression::Lossless);
+        CAPTURE(target, static_cast<int>(codec));
+        Project project;
+        project.profile.target = project.request.target = Support::Target(target);
+        project.profile.formats = PageFormats::R8Only;
+        project.profile.maxPages = 16;
+        project.request.settings.mips = MipPolicy::FullChain;
+        project.request.settings.compression = codec;
+        project.options.maximumRawBytes = 65536;
+        project.options.maximumArtifactBytes = 131072;
+        project.options.pagesPerPack = 3;
+        auto previous = project.Cook();
+        for (const auto index : {0U, 65U, 191U}) {
+            CAPTURE(index);
+            project.options.previous = previous;
+            project.pixels[index] = std::byte{127};
+            ++project.request.sourceRevision;
+            const auto next = project.Cook();
+            REQUIRE(next->reusedPages > 0);
+            REQUIRE(next->packs.size() > 1);
+
+            TestSupport::RecordingImmutableFiles freshStorage;
+            Assets::AssetCookCache freshCache{freshStorage};
+            auto cleanOptions = project.options;
+            cleanOptions.previous.reset();
+            const auto clean =
+                CookPageGeneration(project.request, project.request.sourceRevision, project.profile, cleanOptions, freshCache);
+            REQUIRE(clean.HasValue());
+            CHECK(clean.Value()->reusedPages == 0);
+            CHECK(clean.Value()->manifest.envelope == next->manifest.envelope);
+            REQUIRE(clean.Value()->packs.size() == next->packs.size());
+            Assets::MemoryAssetProvider published;
+            published.Insert(next->manifest.id, next->manifest.envelope);
+            for (std::size_t i = 0; i < next->packs.size(); ++i) {
+                CHECK(clean.Value()->packs[i].envelope == next->packs[i].envelope);
+                published.Insert(next->packs[i].id, next->packs[i].envelope);
+            }
+
+            const PageOpenRequest selection{next->manifest.id, next->manifest.digest, cleanOptions.dependencyFingerprint,
+                                            project.profile,   cleanOptions.limits,   cleanOptions.maximumArtifactBytes};
+            constexpr PageProviderLimits limits{1, 4096, 65536};
+            const auto pinned = PageProvider::Open(published, selection, limits);
+            REQUIRE(pinned.HasValue());
+            const auto &last = next->packs.back();
+            published.Insert(last.id, previous->packs.back().envelope);
+            const auto rejected = PageProvider::Open(published, selection, limits);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+            REQUIRE(pinned.Value()->Load(last.id, {}).Value() == last.envelope);
+            published.Insert(last.id, last.envelope);
+            CHECK(PageProvider::Open(published, selection, limits).HasValue());
+            previous = next;
+        }
+    }
+
     TEST_CASE("A published texture can reopen without cook state and survive replacement", "[vtx][publication][native]") {
         Project project;
         auto initial = project.Cook();
@@ -300,6 +422,33 @@ namespace Horo::VirtualTexture {
         REQUIRE(provider.HasValue());
         const PageReadRequest read{provider.Value()->Identity(), {0, 1, 0}, 1, 4096};
         CHECK(provider.Value()->BeginRead(read).Value().Complete().Value().bytes.front() == std::byte{1});
+    }
+
+    TEST_CASE("Texture staging retains the admitted leases and receipt through host reads", "[vtx][publication][staging]") {
+        Project project;
+        std::array selected{project.Cook()};
+        auto receipt = project.Publish({}, selected.front()).Value();
+        const auto digest = receipt.manifestDigest;
+        const Assets::AssetChunkDefinition chunk{.id = Assets::AssetChunkId::Parse("base").Value(),
+                                                 .assets = {selected.front()->manifest.id}};
+        const auto roots = Assets::AssetChunkPlan::Create(std::array{chunk}).Value();
+        const auto control = Application::StageVirtualTextureArchive(project.files, receipt, roots, selected, {});
+        REQUIRE(control.HasValue());
+
+        ArchiveReader reader;
+        const std::weak_ptr<const PageGeneration> generation = selected.front();
+        reader.onRead = [&] {
+            selected.front().reset();
+            receipt.manifestDigest = {};
+            REQUIRE_FALSE(generation.expired());
+        };
+        const auto staged = Application::StageVirtualTextureArchive(reader, receipt, roots, selected, {});
+        REQUIRE(staged.HasValue());
+        CHECK(reader.reads > 1);
+        CHECK(staged.Value().cookManifest == digest);
+        CHECK(staged.Value().bytes == control.Value().bytes);
+        CHECK(generation.expired());
+        CHECK(Application::StageVirtualTextureArchive(project.files, receipt, roots, selected, {}).HasError());
     }
 
     TEST_CASE("Virtual texture release staging rejects stale or incomplete selections atomically", "[vtx][publication][archive]") {
@@ -406,6 +555,36 @@ namespace Horo::VirtualTexture {
         const auto stage = [&](const Assets::AssetCookGeneration &generation) {
             return Application::StageNonVisualArchive(project.files, generation, roots, choices, {});
         };
+        SECTION("cancellation during manifest inspection stops before byte access") {
+            CancellationSource stop;
+            ArchiveReader reader;
+            reader.cancelAtManifestInspection = &stop;
+            reader.checkpoint = 0;
+            const auto stopped = Application::StageNonVisualArchive(reader, published.Value(), roots, choices, {}, stop.Token());
+            REQUIRE(stopped.HasError());
+            CHECK(stopped.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+            CHECK(reader.reads == 0);
+            REQUIRE(stage(published.Value()).HasValue());
+        }
+        SECTION("cancelling a server inventory stops subsequent reads and preserves the published generation") {
+            ArchiveReader reader;
+            reader.checkpoint = GENERATE(1U, 3U);
+            REQUIRE(published.Value().artifactCount >= reader.checkpoint);
+            CancellationSource stop;
+            auto caller = stop.Token();
+            reader.onRead = [&] {
+                stop.RequestCancellation();
+                caller = {};
+            };
+            const auto stopped = Application::StageNonVisualArchive(reader, published.Value(), roots, choices, {}, caller);
+            REQUIRE(stopped.HasError());
+            CHECK(stopped.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+            CHECK(reader.reads == reader.checkpoint);
+            const auto current = Assets::ResolveCurrentCookGeneration(project.files, project.root.path);
+            REQUIRE(current.HasValue());
+            CHECK(current.Value().manifestDigest == published.Value().manifestDigest);
+            REQUIRE(stage(current.Value()).HasValue());
+        }
         const auto first = stage(ordinaryOnly.Value());
         REQUIRE(first.HasValue());
         const auto second = stage(published.Value());
@@ -419,32 +598,60 @@ namespace Horo::VirtualTexture {
         for (const auto &pack : texture->packs)
             CHECK_FALSE(archive.Value().Exists(pack.id, {}).Value());
         CHECK(Application::StageVirtualTextureArchive(project.files, published.Value(), roots, std::array{texture}, {}).HasError());
-        CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots, {}, {}).HasError());
-
-        auto invalid = choices.front();
-        SECTION("missing alternative") {
-            invalid.alternative = Assets::AssetId::FromBytes({22});
+        SECTION("nonvisual products identify the exact virtual root still requiring an ordinary fallback") {
+            auto selected = chunk;
+            selected.kind = GENERATE(Assets::AssetChunkKind::Base, Assets::AssetChunkKind::DedicatedServer);
+            const auto omitted = Assets::AssetId::FromBytes({4});
+            const bool hasChoice = GENERATE(false, true);
+            if (hasChoice)
+                selected.assets.push_back(omitted);
+            const auto plan = Assets::AssetChunkPlan::Create(std::array{selected}).Value();
+            const std::array alternatives{choices.front(), Application::OrdinaryTextureFallback{omitted, ordinary, entry.artifactHash}};
+            const auto required = std::span{alternatives}.first(hasChoice ? 2 : 1);
+            const auto denied = Application::StageNonVisualArchive(project.files, published.Value(), plan, required.subspan(1), {});
+            REQUIRE(denied.HasError());
+            CHECK(denied.ErrorValue().code.Value() == ImportErrors::Unsupported.code.Value());
+            CHECK(denied.ErrorValue().message.find(texture->manifest.id.ToString()) != std::string::npos);
+            CHECK(denied.ErrorValue().message.find("fallback") != std::string::npos);
+            if (!hasChoice) {
+                const auto client = Application::StageVirtualTextureArchive(project.files, published.Value(), plan, {}, {});
+                REQUIRE(client.HasError());
+                CHECK(client.ErrorValue().code.Value() == ImportErrors::InvalidSource.code.Value());
+            }
+            const auto retry = Application::StageNonVisualArchive(project.files, published.Value(), plan, required, {});
+            REQUIRE(retry.HasValue());
+            const auto recovered = Assets::AssetArchiveProvider::Open(retry.Value().bytes, project.profile.target);
+            REQUIRE(recovered.HasValue());
+            CHECK(recovered.Value().Load(ordinary, {}).Value() == normal);
+            CHECK_FALSE(recovered.Value().Exists(texture->manifest.id, {}).Value());
         }
-        SECTION("superseded digest") {
-            invalid.digest.bytes[0] ^= 1;
+        SECTION("invalid fallback declarations") {
+            auto invalid = choices.front();
+            SECTION("missing alternative") {
+                invalid.alternative = Assets::AssetId::FromBytes({22});
+            }
+            SECTION("superseded digest") {
+                invalid.digest.bytes[0] ^= 1;
+            }
+            SECTION("unrelated type") {
+                invalid.alternative = mesh;
+                invalid.digest = entries.front().artifactHash;
+            }
+            SECTION("pack as an alternative") {
+                invalid.alternative = texture->packs.front().id;
+                invalid.digest = texture->packs.front().digest;
+            }
+            SECTION("unreachable choice") {
+                invalid.texture = Assets::AssetId::FromBytes({44});
+            }
+            SECTION("no content evidence") {
+                invalid.digest = {};
+            }
+            CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots, std::array{invalid}, {}).HasError());
+            CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots, std::array{choices.front(), choices.front()},
+                                                     {})
+                      .HasError());
         }
-        SECTION("unrelated type") {
-            invalid.alternative = mesh;
-            invalid.digest = entries.front().artifactHash;
-        }
-        SECTION("pack as an alternative") {
-            invalid.alternative = texture->packs.front().id;
-            invalid.digest = texture->packs.front().digest;
-        }
-        SECTION("unreachable choice") {
-            invalid.texture = Assets::AssetId::FromBytes({44});
-        }
-        SECTION("no content evidence") {
-            invalid.digest = {};
-        }
-        CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots, std::array{invalid}, {}).HasError());
-        CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots, std::array{choices.front(), choices.front()}, {})
-                  .HasError());
     }
 
     TEST_CASE("Server fallback resolution uses the complete inventory before consuming shared members", "[vtx][server][fallback]") {
@@ -478,7 +685,8 @@ namespace Horo::VirtualTexture {
             const auto rejected = stage();
             REQUIRE(rejected.HasError());
             CHECK(rejected.ErrorValue().code.Value() == ImportErrors::InvalidSource.code.Value());
-            return;
+            chunk.assets.back() = second;
+            choices.back() = {second, ordinary, entries.front().artifactHash};
         }
         SECTION("every consumer must pin the correct digest") {
             choices.back().digest.bytes[0] ^= 1;
@@ -493,7 +701,7 @@ namespace Horo::VirtualTexture {
             chunk.assets = {first};
             const auto roots = Assets::AssetChunkPlan::Create(std::array{chunk, split}).Value();
             CHECK(Application::StageNonVisualArchive(project.files, generation, roots, choices, {}).HasError());
-            return;
+            chunk.assets.push_back(second);
         }
         SECTION("also selected directly") {
             chunk.assets.push_back(ordinary);

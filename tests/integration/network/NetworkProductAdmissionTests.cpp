@@ -330,6 +330,85 @@ namespace Horo::Network {
         CHECK(pair.authorities[0]->issuerCalls == 0);
     }
 
+    TEST_CASE("Disabled product diagnostics never ask for client latency", "[integration][network][mode][latency]") {
+        if constexpr (!HORO_TEST_PHYSICS_NATIVE)
+            SKIP("The two real product worlds require the explicitly shared Canonical Physics owner.");
+        ProductPair pair;
+        pair.diagnosticsEnabled = false;
+        pair.Start();
+        pair.Frames();
+        REQUIRE(pair.ClientRole().session);
+        CHECK(pair.link->ends[1].queries == 0);
+    }
+
+    TEST_CASE("Product latency follows only the live admitted client and the bound diagnostic source",
+              "[integration][network][mode][latency]") {
+        if constexpr (!HORO_TEST_PHYSICS_NATIVE)
+            SKIP("The two real product worlds require the explicitly shared Canonical Physics owner.");
+        ProductPair pair;
+        auto &client = pair.link->ends[1];
+        client.ping = 37;
+        pair.Start();
+        pair.Frames(1);
+        CHECK(client.queries == 0);
+        pair.Frames();
+        REQUIRE(pair.ClientRole().session);
+        auto &debugger = *pair.debuggers[1];
+        const auto metrics = [&] {
+            return debugger.Query().snapshot.metrics;
+        };
+        const auto initial = metrics();
+        CHECK(initial.rttAvailable);
+        CHECK(initial.rttMilliseconds == 37);
+        CHECK(client.queried == client.connection);
+        CHECK(pair.link->ends[0].queries == 0);
+        const auto before = client.queries;
+
+        SECTION("unavailable samples and provider exceptions leave gameplay intact") {
+            client.ping.reset();
+            pair.Frames(1);
+            CHECK(client.queries == before + 1);
+            CHECK_FALSE(metrics().rttAvailable);
+            client.failStats = true;
+            pair.Frames(1);
+            CHECK(client.queries == before + 2);
+            CHECK_FALSE(metrics().rttAvailable);
+            CHECK(pair.ClientRole().session);
+        }
+        SECTION("a detached source cannot sample on behalf of its replacement") {
+            debugger.Producer().Detach();
+            pair.Frames(1);
+            REQUIRE(debugger.Begin(1702, 2, true, NetworkDiagnosticProvider::Deterministic));
+            const auto replacement = debugger.Query().snapshot.revision;
+            pair.Frames(1);
+            CHECK(client.queries == before);
+            CHECK_FALSE(metrics().rttAvailable);
+            CHECK(debugger.Query().snapshot.revision == replacement);
+            pair.hosts[1]->Shutdown();
+            CHECK(debugger.Query().snapshot.attached);
+            CHECK(debugger.Query().snapshot.revision == replacement);
+        }
+        SECTION("reconnecting on a reused slot samples the new generation") {
+            const auto prior = client.connection;
+            for (std::size_t side = 0; side < 2; ++side) {
+                auto &end = pair.link->ends[side];
+                end.open = false;
+                REQUIRE(pair.link->Queue(side, {.kind = NetworkTransportEventKind::Closed, .connection = end.connection}).HasValue());
+            }
+            pair.Frames(1);
+            CHECK(client.queries == before);
+            CHECK_FALSE(metrics().rttAvailable);
+            pair.Reconnect();
+            client.ping = 0;
+            pair.Frames();
+            REQUIRE(pair.ClientRole().session);
+            CHECK(client.queried != prior);
+            CHECK(client.queried == client.connection);
+            CHECK(metrics().rttAvailable);
+            CHECK(metrics().rttMilliseconds == 0);
+        }
+    }
+
     TEST_CASE("Replacement native handles authenticate again and stale closed events cannot revoke the new canonical lifecycle",
               "[integration][network][mode][admission]") {
         if constexpr (!HORO_TEST_PHYSICS_NATIVE)

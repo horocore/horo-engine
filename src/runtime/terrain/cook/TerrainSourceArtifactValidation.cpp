@@ -1,4 +1,5 @@
 #include "Horo/Terrain/TerrainSourceArtifacts.h"
+#include "Horo/Terrain/TerrainSourceImport.h"
 #include "TerrainTileCookCodec.h"
 
 #include <algorithm>
@@ -25,24 +26,13 @@ namespace Horo::Terrain {
             });
         }
 
-        /** @brief Projected artifacts preserve an explicit canonical EPSG identifier, never a geographic fallback. */
-        bool ValidProjectedCrs(const std::span<const std::uint8_t> crs) {
-            constexpr std::string_view prefix = "EPSG:";
-            if (crs.size() <= prefix.size() || !std::equal(prefix.begin(), prefix.end(), crs.begin()))
-                return false;
-            for (std::size_t index = prefix.size(); index < crs.size(); ++index)
-                if (crs[index] < '0' || crs[index] > '9')
-                    return false;
-            return true;
-        }
-
         /** @brief Validate the coordinate-system identifier independently of its numeric transform. */
         bool ValidCoordinateSystem(const std::span<const std::uint8_t> bytes, const std::size_t length) {
             switch (static_cast<TerrainCoordinateSpace>(bytes[196])) {
                 case TerrainCoordinateSpace::LocalMeters:
                     return length == 0;
                 case TerrainCoordinateSpace::ProjectedMeters:
-                    return ValidProjectedCrs(bytes.subspan(199, length));
+                    return IsValidProjectedCrs(std::string_view{reinterpret_cast<const char *>(bytes.data() + 199), length});
                 default:
                     return false;
             }

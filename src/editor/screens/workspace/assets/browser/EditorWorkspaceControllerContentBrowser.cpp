@@ -41,6 +41,14 @@
 
 namespace Horo::Editor {
     namespace {
+        /** @brief Independent registries can reuse revision numbers. Unpublished snapshots carry no source authority. */
+        bool IsDisplayedPublication(const Assets::AssetRegistrySnapshot &incoming, const Assets::AssetRegistrySnapshot &current,
+                                    const Assets::AssetRegistryRevision displayed) noexcept {
+            if (incoming.Revision() != displayed)
+                return false;
+            return incoming.SharesPublication(current) || (incoming.Revision().value == 0 && current.Revision().value == 0);
+        }
+
         /** @brief Finds the registered preview provider for one projected asset. */
         [[nodiscard]] const Assets::AssetImporterContribution *ResolvePreviewContribution(
             const ContentBrowserEntry &entry, const Assets::AssetImporterCatalogSnapshot &catalog) {
@@ -267,7 +275,7 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::RefreshAssets(const Assets::AssetRegistrySnapshot &assetRegistry) {
-        if (assetRegistry.Revision() == m_viewModel->assetRegistryRevision)
+        if (IsDisplayedPublication(assetRegistry, m_assetRegistry, m_viewModel->assetRegistryRevision))
             return;
         CancelAssetPlacementPreview();
         m_prefabHierarchy->sources.reset();

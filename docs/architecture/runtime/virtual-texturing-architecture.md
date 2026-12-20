@@ -86,12 +86,19 @@ prefix. Cancellation invalidates both staging buffers.
 
 Schema 1 uses integer box filtering. The last footprint incorporates any odd
 trailing row or column. R8 masks, linear color and straight alpha use rounded
-arithmetic means. sRGB channels use a fixed 16-bit linear-light table and nearest
-inverse lookup. Tangent normals use signed RGB sums normalized to unit length
+arithmetic means. sRGB channels use a fixed 16-bit linear-light table and select
+the nearest code to the exact mean, rounding ties upward. Recook sRGB textures
+with reduced mip levels using extraction algorithm 2. Base-only and single-texel
+textures retain their existing settings keys.
+Tangent normals use signed RGB sums normalized to unit length
 before quantization, with positive Z as the fallback for exact cancellation.
 
 `PageEncoding::Resolve` selects raw storage or zlib-wrapped DEFLATE at level 6
-for the exact target. Unsupported lossless requests fail. The effective settings
+for the exact target. The target accepts both decoded layouts by default or
+can restrict admission to R8 masks or RGBA8 color and normals. Unsupported
+layouts and lossless requests fail before extraction. No channel conversion
+is implicit. The capability word retains lossless support in bit 0 and the
+profile’s layout policy in bits 1–2, preserving the original default keys. The effective settings
 digest includes the schema, source revision, image semantics and dimensions,
 filter and page geometry, profile limits and revision, target name, codec,
 algorithm version and encoder version. The Assets host combines this digest with
@@ -242,6 +249,53 @@ safe point. Reopening identical content, replacing a reservation or cancelling
 a consumer invalidates its access. This establishes only the Decoded stage
 of ADR-166. Mapping and residency require their own later acknowledgements.
 
+At the owner safe point, `SelectDecodedPageVictim` checks the entire bounded
+inventory against the current opening and reservation. Only explicitly disposable
+CPU deliveries past the idle interval are eligible. Lower priority, older demand
+and canonical page order break ties. Recheck scope and pins before retirement.
+A selection gives no capacity credit and never retires a renderer resource.
+
+Use `AggregatePageDemand` before building the pending queue. Give each
+observation its original view, frame, provider and revision. The caller owns
+one scratch entry per sample. Keep the result only until scratch reuse.
+Frequency sums and peak coverage are independent of sample order. Optional
+overflow keeps the most frequent pages, breaking ties by canonical coordinate.
+Check source completeness and local omission counts separately. Required
+observations fail closed on either kind of loss.
+
+For an existing pending page, `ScorePageDemand` checks the observation age
+and current read scope. Version one adds half the coverage, the integer base-two
+logarithm of frequency, mip capped at 31, one eighth of motion confidence and
+a signed bias. Clamp to 0 through 255 and keep the previous priority inside
+the configured band. A prefetch suggestion covers only this optional page.
+It cannot bypass admission or change the required flag.
+
+Use `AggregatePageHints` with already projected owner snapshots. Match
+the view, origin generation and ordered owner list against the current
+host selection. A changed producer revision or expired window invalidates
+the batch. Keep owner receipts and scratch alive while using the result.
+Projection from camera or world coordinates remains with the producer.
+
+Call `SelectPageFeedback` once per ordered source frame. Supply explicit
+gaps, current hint evidence from the same view and the last accepted history.
+Use separate scratch for observations and hints. On late or incomplete
+feedback the optional policy selects a capped prefix of the current hints.
+The required policy suspends immediately. Monitor consecutive overflows,
+readback failures and starvation. Reset history at a stream or policy change.
+These CPU decisions never wait on a renderer or retry readback.
+
+Copy `FeedbackDecision::diagnostics` before reusing observation storage.
+It separates duplicate samples, local candidate truncation and source loss.
+`droppedHints` counts only the additional fallback cap. A selected candidate
+is not a submitted read. Keep these aggregate counts separate from provider
+and renderer events. Do not label metrics with page or view identities.
+
+Capture `Retirement()` on the job or group before dropping the handle.
+Cancellation alone cannot return the CPU reservation. `IsRetired()` observes
+destruction of the reserved read and any undelivered output. Continue to
+charge delivered bytes separately until disposal. The signal never transfers
+a shared charge or releases a World Streaming lease.
+
 ### Provider replacement and publication
 
 For CPU replacement the host serializes access to one `PageProviderSlot`
@@ -316,6 +370,47 @@ system and archive-provider qualification remain with Assets platform owners.
 The project host must supply a pinned provider, enforce root confinement and
 coordinate installation. Renderer owners qualify hardware residency separately.
 Passing the CPU suite alone cannot enable those capabilities.
+
+### Headless troubleshooting and support checks
+
+Select a target profile before cooking. Match the decoded channel layout to the
+semantic, enable only supported codecs and budget all pages, including partial
+edges and borders. When the source or profile revision changes, validate again
+before publishing. Retain the previous published generation until the new one
+passes validation. A failed candidate is never a reason to clear the live cache.
+
+| Symptom | Check | Owner action |
+| --- | --- | --- |
+| Unsupported slot | Compare the required tier, semantic, addressing and mip policy with the admitted descriptor. | The host can select a separately admitted conventional asset when content policy allows. Reject a required mismatch. |
+| Read queue full | Inspect `ReadPressure()` and the page byte limit. | Defer optional demand. Do not retry synchronously or refund a cancelled job before retirement. |
+| Late or missing feedback | Inspect the source frame, consecutive gaps and overflow counts. | Use only bounded current hints for optional feedback. Suspend when required feedback is unavailable. |
+| Stale page after replacement | Compare the live opening, owner generation and reservation with the original scope. | Drop the old result and obtain a fresh binding. Matching bytes alone cannot authorize reuse. |
+
+Run these commands from the headless build directory after building the test targets.
+
+```sh
+./bin/HoroVirtualTextureProviderTests "[tier-matrix]"
+./bin/HoroVirtualTextureProviderTests "[churn]"
+./bin/HoroVirtualTextureDemandTests
+./bin/HoroTerrainVirtualTextureTests
+```
+
+The tier matrix checks two required tiers against three supplied admissions.
+Only Atlas with Atlas and Sparse with Sparse yield descriptors. All six
+combinations must leave the read count unchanged. This tests matching of
+host declarations, never physical support. The demand suite uses synthetic
+CPU evidence. Its pressure case runs 256 frames of 96 samples with two
+candidate slots and one fallback hint. Require zero owner-thread C++ allocation
+requests during that loop and zero outstanding reads afterward. This excludes
+native allocator overhead, setup and other threads.
+
+The CPU interfaces above expose inspection data to a host. They do not
+establish an interactive debug overlay, capture controls or an authenticated
+flush command. Treat these controls as unverified. Renderer owners must
+qualify readback, sampling, upload, device loss and retirement on each
+target. Release owners must supply workload thresholds and native evidence
+under ADR-170. Atlas and Sparse remain **Unqualified** from headless runs,
+including when every command above passes.
 
 ## Memory And World-Streaming Boundary
 

@@ -132,6 +132,37 @@ namespace Horo::Runtime::Ui {
             CHECK(graph.CurrentFocus().Value()->element == nodes[2].element);
         }
 
+        TEST_CASE("Focus restoration rejects impossible ancestor paths without moving focus", "[runtime_ui][focus][restore]") {
+            RestorationRig rig;
+            auto path = rig.graph.CaptureRestoration().Value();
+            REQUIRE(path.ancestorCount == 1);
+            REQUIRE(rig.graph.SetFocus(rig.nodes[1].element).HasValue());
+            SECTION("an unfocused capture cannot have a parent") {
+                path.focused = {};
+                path.ancestors[0] = rig.nodes[2].id;
+            }
+            SECTION("an ancestor identity cannot be empty") {
+                path.ancestors[0] = {};
+            }
+            SECTION("the focused node cannot be its own ancestor") {
+                path.ancestors[0] = path.focused;
+            }
+            SECTION("no ancestor can recur in the same path") {
+                path.ancestors[1] = path.ancestors[0];
+                path.ancestorCount = 2;
+            }
+            SECTION("the depth bound includes the focused node") {
+                path.ancestorCount = MaximumUiFocusGraphDepth;
+                for (std::uint32_t index = 0; index < path.ancestorCount; ++index)
+                    path.ancestors[index] = Stable<UiElementId>(static_cast<std::uint8_t>(index + 10));
+            }
+            ExpectError(rig.graph.Restore(path), UiErrors::FocusInvalid);
+            const auto current = rig.graph.CurrentFocus();
+            REQUIRE(current.HasValue());
+            REQUIRE(current.Value());
+            CHECK(current.Value()->element == rig.nodes[1].element);
+        }
+
         TEST_CASE("Stable focus restoration uses actual invalid-target fallback and fails closed after retirement",
                   "[runtime_ui][focus][restore]") {
             RestorationRig rig;

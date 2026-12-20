@@ -24,8 +24,9 @@ namespace Horo::Runtime::Ui {
 
         [[nodiscard]] Result<void> ValidateRuntimeAssets(const CookedUiDocument &document, const std::vector<UiRuntimeAsset> &assets) {
             for (const UiRuntimeAsset &asset : assets) {
+                // An alias of an empty shared_ptr can point at bytes without retaining their lifetime.
                 if (!asset.dependency.asset.IsValid() || asset.dependency.expectedType.Value().empty() || !asset.payload ||
-                    asset.payload->empty() || !HasDependency(document.Dependencies(), asset))
+                    asset.payload.use_count() == 0 || asset.payload->empty() || !HasDependency(document.Dependencies(), asset))
                     return Failure(UiErrors::DependencyInvalid);
             }
             for (std::size_t index = 0; index < assets.size(); ++index)
@@ -42,6 +43,23 @@ namespace Horo::Runtime::Ui {
     /** @copydoc UiRuntimeInstance::UiRuntimeInstance */
     UiRuntimeInstance::UiRuntimeInstance(InitialState initialState) noexcept
         : document_(std::move(initialState.document)), assets_(std::move(initialState.assets)), instance_(initialState.instance) {}
+
+    /** @copydoc UiRuntimeInstance::UiRuntimeInstance */
+    UiRuntimeInstance::UiRuntimeInstance(UiRuntimeInstance &&other) noexcept
+        : document_(std::move(other.document_)), assets_(std::move(other.assets_)),
+          instance_(std::exchange(other.instance_, RuntimeUiInstanceId{})),
+          state_(std::exchange(other.state_, UiRuntimeInstanceState::Stopped)) {}
+
+    /** @copydoc UiRuntimeInstance::operator= */
+    UiRuntimeInstance &UiRuntimeInstance::operator=(UiRuntimeInstance &&other) noexcept {
+        if (this != &other) {
+            document_ = std::move(other.document_);
+            assets_ = std::move(other.assets_);
+            instance_ = std::exchange(other.instance_, RuntimeUiInstanceId{});
+            state_ = std::exchange(other.state_, UiRuntimeInstanceState::Stopped);
+        }
+        return *this;
+    }
 
     /** @copydoc UiRuntimeInstance::Create */
     Result<UiRuntimeInstance> UiRuntimeInstance::Create(CookedUiDocument document, RuntimeUiInstanceId instance) {

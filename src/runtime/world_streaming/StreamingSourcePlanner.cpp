@@ -217,7 +217,8 @@ namespace Horo::WorldStreaming {
             return Result<std::size_t>::Success(entry.row);
         if (staged.size() == config.limits.cells)
             return Failure<std::size_t>(WorldStreamingErrors::SourceCapacityExceeded);
-        entry = {cycle.cycleSequence, static_cast<std::uint32_t>(staged.size())};
+        entry.cycle = cycle.cycleSequence;
+        entry.row = static_cast<std::uint32_t>(staged.size());
         staged.push_back(row);
         readyHeap.push_back(entry.row);
         std::ranges::push_heap(readyHeap, [this](auto left, auto right) {

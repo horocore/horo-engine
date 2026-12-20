@@ -450,6 +450,50 @@ namespace Horo::Runtime::Ui {
             CHECK_FALSE(empty.Value().CurrentFocus().Value().has_value());
         }
 
+        TEST_CASE("Navigation previews distinguish an empty scope from an admitted default", "[runtime_ui][focus][spatial][preview]") {
+            Fixture f;
+            f.nodes[4].enabled = false;
+            f.nodes[5].visible = false;
+            auto graph = f.Graph();
+            const auto modal = graph.PushModal({f.nodes[3].element, f.nodes[3].id, f.nodes[4].id});
+            REQUIRE(modal.HasValue());
+            const auto blocked = graph.PreviewMove(Right);
+            REQUIRE(blocked.HasValue());
+            CHECK_FALSE(blocked.Value().admitted);
+            CHECK_FALSE(blocked.Value().target);
+            CHECK(graph.Move(Right).Value().kind == UiFocusChangeKind::NoTarget);
+            REQUIRE(graph.SetParticipation(graph.Owner(), {f.nodes[4].element, true, true, true}).HasValue());
+            const auto restored = graph.PreviewMove(Right);
+            REQUIRE(restored.HasValue());
+            CHECK(restored.Value().admitted);
+            REQUIRE(restored.Value().target);
+            CHECK(restored.Value().target->element == f.nodes[4].element);
+            CHECK_FALSE(graph.CurrentFocus().Value());
+            f.MovesTo(graph, Right, 4);
+        }
+
+        TEST_CASE("Navigation previews distinguish clear recovery from a missing spatial edge", "[runtime_ui][focus][spatial][preview]") {
+            Fixture f;
+            f.descriptor.recovery = UiFocusRecoveryPolicy::Clear;
+            f.nodes[1].links.targets[5] = Stable<UiElementId>(99);
+            auto graph = f.Graph();
+            f.Apply(graph);
+            CHECK_FALSE(graph.PreviewMove(Left).Value().admitted);
+            CHECK(graph.Move(Left).Value().kind == UiFocusChangeKind::NoTarget);
+            const auto preview = graph.PreviewMove(Right);
+            REQUIRE(preview.HasValue());
+            CHECK(preview.Value().admitted);
+            CHECK_FALSE(preview.Value().target);
+            CHECK(preview.Value().reason == UiFocusChangeReason::InvalidTarget);
+            REQUIRE(graph.CurrentFocus().Value());
+            CHECK(graph.CurrentFocus().Value()->element == f.nodes[1].element);
+            const auto moved = graph.Move(Right);
+            REQUIRE(moved.HasValue());
+            CHECK(moved.Value().kind == UiFocusChangeKind::FocusCleared);
+            CHECK(moved.Value().reason == preview.Value().reason);
+            CHECK_FALSE(graph.CurrentFocus().Value());
+        }
+
         TEST_CASE("Spatial participation changes are fenced and allocation-free", "[runtime_ui][focus][spatial]") {
             Fixture f;
             auto graph = f.Graph();

@@ -68,6 +68,12 @@ namespace Horo::Editor {
             return bounds;
         }
 
+        /** @brief A shared pointer may alias the same address through a different publication owner. */
+        bool SameSource(const std::weak_ptr<const PCG::PCGGraphAsset> &captured,
+                        const std::shared_ptr<const PCG::PCGGraphAsset> &current) noexcept {
+            return current && !captured.owner_before(current) && !current.owner_before(captured) && captured.lock() == current;
+        }
+
         /** @brief One transient compilation. Source identity is weak and the plan owns its exact executable catalog. */
         struct PreviewPlan final {
             DocumentSessionId session;
@@ -82,8 +88,8 @@ namespace Horo::Editor {
             bool Matches(const PCGPreviewRequest &request) const noexcept {
                 const auto &document = request.document;
                 return session == document.session && asset == document.asset && catalogRevision == document.catalogRevision &&
-                       state == document.state && source.lock() == document.source && plan.Catalog().SharesPublication(request.catalog) &&
-                       plan.Generation() == document.source->Data().generation;
+                       state == document.state && SameSource(source, document.source) &&
+                       plan.Catalog().SharesPublication(request.catalog) && plan.Generation() == document.source->Data().generation;
             }
         };
 
@@ -134,8 +140,8 @@ namespace Horo::Editor {
 
         /** @brief Checks the exact immutable document owner independently from executable/provider memory. */
         bool ValidDocument(const PCGDocumentSnapshot &document) {
-            return document.source && document.asset.IsValid() && document.session.IsValid() && document.revision != 0 &&
-                   document.catalogRevision != 0;
+            return document.source && document.source.use_count() != 0 && document.asset.IsValid() && document.session.IsValid() &&
+                   document.revision != 0 && document.catalogRevision != 0;
         }
 
         /** @brief Checks the closed worker envelope before an older accepted intent is superseded. */
@@ -347,8 +353,7 @@ namespace Horo::Editor {
         if (auto access = CheckAccess(); access.HasError())
             return Result<PCGPreviewSnapshot>::Failure(access.ErrorValue());
         // An identical state hash and revision do not authorize a different immutable source root.
-        const bool sameSource =
-            document && document->source && state_->currentAsset == document->asset && state_->currentSource.lock() == document->source;
+        const bool sameSource = document && state_->currentAsset == document->asset && SameSource(state_->currentSource, document->source);
         if (!sameSource || (state_->lastPlan && state_->lastPlan->session != document->session))
             state_->lastPlan.reset();
         const bool sameSpatial = spatial && state_->currentSpatial.Matches(*spatial);

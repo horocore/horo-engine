@@ -219,6 +219,32 @@ namespace Horo::Audio {
             CHECK(renderer.Target().pitch == 1.0);
         }
 
+        TEST_CASE("Spatial gain reaches and holds a quiet nonzero target on the final ramp frame", "[audio][spatial][core]") {
+            Scene scene;
+            scene.source.motion.current.position = {-1, 0, 0};
+            auto renderer = Renderer();
+            scene.Update(renderer);
+            REQUIRE(renderer.Target().matrix[0] == 1.0F);
+
+            // Smaller than half a float step below the penultimate gain of 0.25.
+            constexpr float quiet = 0x1p-28F;
+            scene.source.playback.gain = quiet;
+            scene.settings.smoothingFrames = 4;
+            SECTION("Spatial update") {
+                scene.Update(renderer);
+            }
+            SECTION("Prepared target") {
+                REQUIRE(renderer.ApplyPreparedTarget(scene.Target(), scene.settings.smoothingFrames, false));
+            }
+            REQUIRE(renderer.Target().matrix[0] == quiet);
+            Buffers buffers;
+            buffers.left.fill(1.0F);
+            REQUIRE(buffers.Run(renderer, 1, 16, 5).produced == 5);
+            CHECK(buffers.outputLeft[2] == 0.25F);
+            CHECK(buffers.outputLeft[3] == quiet);
+            CHECK(buffers.outputLeft[4] == quiet);
+        }
+
         TEST_CASE("Spatial ramps and resampling are invariant to callback block partition", "[audio][spatial][core]") {
             Scene scene;
             scene.source.playback.enableDoppler = true;

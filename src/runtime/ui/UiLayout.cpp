@@ -67,14 +67,15 @@ namespace Horo::Runtime::Ui {
         /** @brief Coalesces validated work in preallocated scratch; callers publish only after complete capacity admission. */
         [[nodiscard]] Result<void> MergeInvalidations(std::vector<UiLayoutInvalidation> &candidate,
                                                       const std::span<const UiLayoutInvalidation> items, const std::size_t capacity) {
+            if (std::ranges::find(candidate, UiLayoutDirtyKind::All, &UiLayoutInvalidation::kind) != candidate.end())
+                return Result<void>::Success();
+            // A full pass subsumes the entire validated batch, regardless of its position in the producer's list.
+            if (const auto all = std::ranges::find(items, UiLayoutDirtyKind::All, &UiLayoutInvalidation::kind); all != items.end()) {
+                candidate.clear();
+                candidate.push_back(*all);
+                return Result<void>::Success();
+            }
             for (const auto &item : items) {
-                if (std::ranges::find(candidate, UiLayoutDirtyKind::All, &UiLayoutInvalidation::kind) != candidate.end())
-                    continue;
-                if (item.kind == UiLayoutDirtyKind::All) {
-                    candidate.clear();
-                    candidate.push_back(item);
-                    continue;
-                }
                 if (const auto existing = std::ranges::find(candidate, item.element, &UiLayoutInvalidation::element);
                     existing != candidate.end()) {
                     existing->kind = std::max(existing->kind, item.kind);

@@ -257,6 +257,22 @@ TEST_CASE("Accessibility projection uses resolved owner text and preserves the c
     CHECK(ProjectUiElementAccessibility(element, live).HasError());
 }
 
+TEST_CASE("Inspector validation and preview projections reject a panel parented to itself", "[runtime_ui][authoring][catalog]") {
+    const auto document = Document(UiElementKind::Panel, {}).Value();
+    auto tree = Tree(document);
+    auto candidate = document.Elements()[1];
+    const auto handle = tree.Find(candidate.id).Value();
+    REQUIRE(ValidateCoreUiElement(candidate).HasValue());
+    REQUIRE(ProjectUiElementSurface(candidate, handle).HasValue());
+
+    candidate.parent = candidate.id;
+    CHECK(CreateUiElement(UiElementKind::Panel, candidate.id, candidate.parent).HasError());
+    CHECK(ValidateCoreUiElement(candidate).HasError());
+    CHECK(ProjectUiElementLayout(candidate, handle).HasError());
+    CHECK(ProjectUiElementStyle(candidate, handle).HasError());
+    CHECK(ProjectUiElementSurface(candidate, handle).HasError());
+}
+
 TEST_CASE("Authored style projection uses the same initial disabled checked mask as cascade validation",
           "[runtime_ui][authoring][styles]") {
     UiElementPresentation value;

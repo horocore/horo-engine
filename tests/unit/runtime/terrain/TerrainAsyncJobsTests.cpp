@@ -127,6 +127,48 @@ namespace Horo::Terrain {
             REQUIRE(jobs->Snapshot(submitted.Value()).ErrorValue().code.Value() == TerrainErrors::WorkUnknown.code.Value());
         }
 
+        TEST_CASE("Terrain load IDs never alias another owner with the same fence", "[unit][terrain][jobs]") {
+            JobSystem scheduler({.workerCount = 1, .maxQueuedJobs = 4});
+            int publications{};
+            const auto submit = [&](TerrainAsyncJobs &jobs) {
+                return jobs.SubmitLoad(Request([](const JobExecutionContext &) {
+                    return Result<void>::Success();
+                }, [&](const CancellationToken &) {
+                    ++publications;
+                    return Result<void>::Success();
+                }));
+            };
+            auto original = TerrainAsyncJobs::Create(scheduler, Fence(), Capabilities()).Value();
+            const auto earlier = submit(*original).Value();
+            REQUIRE(AdvanceUntilTerminal(*original, earlier).state == TerrainAsyncWorkState::Succeeded);
+            REQUIRE(publications == 1);
+
+            SECTION("retired owner") {
+                original->BeginShutdown();
+                REQUIRE(original->IsDrained());
+                original.reset();
+            }
+            SECTION("concurrent owners") {
+                REQUIRE(original->Snapshot(earlier).HasValue());
+            }
+
+            auto replacement = TerrainAsyncJobs::Create(scheduler, Fence(), Capabilities()).Value();
+            const auto current = submit(*replacement).Value();
+            CHECK(current != earlier);
+            const auto requireUnknown = [](const auto &result) {
+                REQUIRE(result.HasError());
+                CHECK(result.ErrorValue().code.Value() == TerrainErrors::WorkUnknown.code.Value());
+            };
+            requireUnknown(replacement->Snapshot(earlier));
+            requireUnknown(replacement->RequestCancel(earlier));
+            requireUnknown(replacement->Advance(earlier));
+            CHECK(publications == 1);
+            REQUIRE(AdvanceUntilTerminal(*replacement, current).state == TerrainAsyncWorkState::Succeeded);
+            CHECK(publications == 2);
+            requireUnknown(replacement->Forget(earlier));
+            REQUIRE(replacement->Forget(current).HasValue());
+        }
+
         TEST_CASE("Terrain async admission is bounded and preserves exact capability requirements", "[unit][terrain][jobs]") {
             JobSystem scheduler({.workerCount = 1, .maxQueuedJobs = 4});
             auto created = TerrainAsyncJobs::Create(scheduler, Fence(), Capabilities(), {.maximumTracked = 1, .maximumWorkUnits = 4});

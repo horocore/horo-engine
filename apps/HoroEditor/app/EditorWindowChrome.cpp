@@ -1,5 +1,7 @@
 #include "EditorWindowChrome.h"
+
 #include "Horo/Editor/EditorGuiContext.h"
+
 #include <utility>
 
 #if defined(_WIN32)
@@ -32,8 +34,8 @@ namespace Horo::Editor {
                 if (left || right)
                     return left ? SDL_HITTEST_RESIZE_LEFT : SDL_HITTEST_RESIZE_RIGHT;
             }
-            return point->y < bar.height && point->x >= bar.dragStart && point->x < bar.dragEnd
-                       ? SDL_HITTEST_DRAGGABLE : SDL_HITTEST_NORMAL;
+            return point->y < bar.height && point->x >= bar.dragStart && point->x < bar.dragEnd ? SDL_HITTEST_DRAGGABLE
+                                                                                                : SDL_HITTEST_NORMAL;
         }
 
         /** @brief Restores native chrome on routes with no workspace menu. */

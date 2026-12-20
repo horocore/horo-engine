@@ -107,6 +107,8 @@ namespace Horo::Network {
         SpatialInterest(const SpatialInterestIndex &index, InterestQuery query, const Math::WorldCoordinate64 &viewer,
                         SpatialInterestRadii radii, std::span<const NetworkObjectId> previous) noexcept;
         [[nodiscard]] bool Visit(std::span<const SpatialInterestPoint> points, InterestWriter &writer) const noexcept;
+        /** @brief Restrict one identity-sorted cluster to its entry or retention radius. */
+        [[nodiscard]] bool VisitCoincident(std::span<const SpatialInterestPoint> points, InterestWriter &writer) const noexcept;
         [[nodiscard]] bool Consider(const SpatialInterestPoint &point, InterestWriter &writer) const noexcept;
 
         InterestQuery query_;

@@ -1,6 +1,8 @@
+#include "AllocationProbe.h"
 #include "Horo/Runtime/Ui/UiErrors.h"
 #include "Horo/Runtime/Ui/UiGlyphAtlas.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
@@ -133,6 +135,41 @@ namespace Horo::Runtime::Ui {
             REQUIRE(atlas.Discard(admitted.Value()).HasValue());
         }
 
+        TEST_CASE("Glyph upload failure preserves staged bytes when allocating the diagnostic fails", "[runtime_ui][glyph_atlas][retry]") {
+            auto atlas = MakeAtlas();
+            std::array<std::byte, 16> bytes{std::byte{42}};
+            const auto request = atlas.RequestUpload(Raster(Key(1), bytes));
+            REQUIRE(request.HasValue());
+            const auto upload = request.Value();
+            auto expected = UiGlyphAtlasUploadState::Pending;
+            SECTION("pending") {}
+            SECTION("submitted") {
+                REQUIRE(atlas.MarkSubmitted(upload, {1, 1}).HasValue());
+                expected = UiGlyphAtlasUploadState::Submitted;
+            }
+            auto diagnostic = MakeError(UiErrors::GlyphAtlasUploadInvalid);
+            diagnostic.message.assign(512, 'x');
+            const auto rejected = [&] {
+                Tests::AllocationProbe::ScopedFailure fail;
+                return atlas.Fail(upload, diagnostic);
+            }();
+            RequireError(rejected, UiErrors::GlyphAtlasCapacityExceeded);
+            REQUIRE(atlas.State(upload).Value() == expected);
+            CHECK(atlas.Snapshot().pendingUploadBytes == bytes.size());
+            CHECK(atlas.Snapshot().pendingEntries == 1);
+            if (expected == UiGlyphAtlasUploadState::Pending) {
+                const auto payload = atlas.Payload(upload);
+                REQUIRE(payload.HasValue());
+                CHECK(std::ranges::equal(payload.Value(), bytes));
+            }
+            REQUIRE(atlas.Fail(upload, diagnostic).HasValue());
+            CHECK(atlas.Snapshot().pendingUploadBytes == 0);
+            REQUIRE(atlas.Discard(upload).HasValue());
+            const auto retry = CompleteUpload(atlas, Key(1), bytes, 2);
+            REQUIRE(atlas.Discard(retry).HasValue());
+            RequireError(atlas.State(upload), UiErrors::GlyphAtlasUploadStale);
+        }
+
         TEST_CASE("Glyph atlas retries failed uploads and deduplicates repeated frame pins", "[runtime_ui][glyph_atlas][retry]") {
             auto atlas = MakeAtlas();
             std::array<std::byte, 16> bytes{};
@@ -155,6 +192,60 @@ namespace Horo::Runtime::Ui {
             REQUIRE(atlas.RetireFrame(frame.Value(), UiGlyphAtlasFrameOutcome::Presented).HasValue());
             REQUIRE(atlas.Discard(retry.Value()).HasValue());
             RequireError(atlas.State(failed.Value()), UiErrors::GlyphAtlasUploadStale);
+        }
+
+        TEST_CASE("Interleaved frame lookups preserve pin capacity for a second glyph scale", "[runtime_ui][glyph_atlas][eviction]") {
+            auto atlas = MakeAtlas();
+            std::array<std::byte, 16> bytes{};
+            const auto glyph = Key(1);
+            auto scaled = glyph;
+            scaled.variant.scale = UiTextScale::Create(2 * UiTextLayoutScaleUnit).Value();
+            static_cast<void>(CompleteUpload(atlas, glyph, bytes, 1));
+            static_cast<void>(CompleteUpload(atlas, scaled, bytes, 2));
+
+            const auto first = atlas.BeginFrame().Value();
+            const auto second = atlas.BeginFrame().Value();
+            REQUIRE(atlas.Resolve(first, glyph).HasValue());
+            REQUIRE(atlas.Resolve(second, glyph).HasValue());
+            REQUIRE(atlas.Resolve(first, glyph).HasValue());
+            REQUIRE(atlas.Resolve(first, scaled).HasValue());
+            CHECK(atlas.Snapshot().pinnedEntries == 2);
+            REQUIRE(atlas.RetireFrame(first, UiGlyphAtlasFrameOutcome::Presented).HasValue());
+            CHECK(atlas.Evict({2}).Value().evictedEntries == 1);
+
+            const auto reused = atlas.BeginFrame().Value();
+            REQUIRE(reused.slot == first.slot);
+            REQUIRE(reused != first);
+            REQUIRE(atlas.Resolve(reused, glyph).HasValue());
+            REQUIRE(atlas.RetireFrame(second, UiGlyphAtlasFrameOutcome::Skipped).HasValue());
+            CHECK(atlas.Evict({1}).Value().evictedEntries == 0);
+            REQUIRE(atlas.RetireFrame(reused, UiGlyphAtlasFrameOutcome::Presented).HasValue());
+            CHECK(atlas.Evict({1}).Value().evictedEntries == 1);
+        }
+
+        TEST_CASE("Glyph atlas recycles bounded storage under sustained frame and upload pressure", "[runtime_ui][glyph_atlas][soak]") {
+            auto atlas = MakeAtlas();
+            std::array<std::byte, 16> bytes{};
+            const auto fallback = CompleteUpload(atlas, Key(0), bytes, 1);
+            constexpr std::uint32_t frames = 1024;
+            for (std::uint32_t index = 1; index <= frames; ++index) {
+                const auto glyph = Key(index);
+                const auto upload = CompleteUpload(atlas, glyph, bytes, index + 1);
+                const auto frame = atlas.BeginFrame().Value();
+                REQUIRE(atlas.Resolve(frame, glyph).HasValue());
+                RequireError(atlas.RequestUpload(Raster(Key(index + 1), bytes)), UiErrors::GlyphAtlasPressure);
+                const auto outcome = index % 2 == 0 ? UiGlyphAtlasFrameOutcome::Presented : UiGlyphAtlasFrameOutcome::Skipped;
+                REQUIRE(atlas.RetireFrame(frame, outcome).HasValue());
+                REQUIRE(atlas.Discard(upload).HasValue());
+                const auto state = atlas.Snapshot();
+                REQUIRE(state.pinnedEntries == 0);
+                REQUIRE(state.pendingUploadBytes == 0);
+                REQUIRE(state.occupiedTiles == 2);
+            }
+            CHECK(atlas.Snapshot().pressureCount == frames);
+            CHECK(atlas.Evict({2}).Value().evictedEntries == 1);
+            CHECK(atlas.Snapshot().occupiedTiles == 1);
+            REQUIRE(atlas.Discard(fallback).HasValue());
         }
 
         TEST_CASE("Recycling a failed glyph rejects stale discard after atlas entry reuse", "[runtime_ui][glyph_atlas][retry]") {

@@ -188,6 +188,37 @@ namespace Horo::Prefab {
         CHECK(std::ranges::equal(saved, original.Value().Bytes()));
     }
 
+    TEST_CASE("Repeated projected mesh roles preserve template bytes at the exact work ceiling", "[prefab][template-cook]") {
+        Fixture fixture;
+        const PrefabProjectPolicy policy{.maximumObjectCount = 2, .maximumOverrideRecords = 1, .maximumConflictAndOrphanRecords = 1};
+        const auto limits = Profile(policy);
+        const auto baseline = fixture.Cook(policy);
+        REQUIRE(baseline.HasValue());
+        const PrefabTemplateCookResource resource{Test::Asset(3), fixture.resource};
+        const Assets::AssetDependency mesh{resource.asset, Type("core.mesh")};
+        const std::vector roles(limits.MaximumExpansionWorkItems() + 1, mesh);
+        const auto cook = [&](std::size_t count, const CancellationToken &stop = {}) {
+            return CookPrefabTemplate(fixture.sources, fixture.registry.Snapshot(), Test::Asset(), std::span{&resource, 1}, Target(),
+                                      limits, {.cancellation = stop, .projectedResourceDependencies = std::span{roles}.first(count)});
+        };
+        const auto exact = cook(limits.MaximumExpansionWorkItems());
+        REQUIRE(exact.HasValue());
+        CHECK(exact.Value().Data().dependencies.size() == 1);
+        CHECK(std::ranges::equal(exact.Value().Bytes(), baseline.Value().Bytes()));
+
+        const auto excessive = cook(roles.size());
+        REQUIRE(excessive.HasError());
+        CHECK(excessive.ErrorValue().code.Value() == PrefabErrors::WorkBudgetExceeded.code.Value());
+        CancellationSource stop;
+        stop.RequestCancellation();
+        const auto cancelled = cook(roles.size(), stop.Token());
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == PrefabErrors::Cancelled.code.Value());
+        const auto retry = cook(1);
+        REQUIRE(retry.HasValue());
+        CHECK(std::ranges::equal(retry.Value().Bytes(), baseline.Value().Bytes()));
+    }
+
     TEST_CASE("Template cook rejects a registry replacement before resolution", "[prefab][template-cook]") {
         Fixture fixture;
         REQUIRE(fixture.registry.Publish({Record(1, "core.prefab"), Record(2, "core.prefab"), Record(3, "core.mesh")}).status ==

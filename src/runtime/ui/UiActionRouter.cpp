@@ -188,14 +188,16 @@ namespace Horo::Runtime::Ui {
 
         const auto lifetime = storage_;
         DispatchGuard guard{storage->dispatching};
-        auto result = InvokeActionHandler([&request, &handler] {
-            return handler.Handle(request);
+        // The caller can reuse its request slot while the synchronous handler is running.
+        const auto admitted = request;
+        auto result = InvokeActionHandler([&admitted, &handler] {
+            return handler.Handle(admitted);
         });
         if (lifetime->state == UiActionRouterState::Stopped)
             return Failure<UiActionResult>(UiErrors::ActionLifecycleUnavailable);
         if (result.HasError())
             return Result<UiActionResult>::Failure(std::move(result).ErrorValue());
-        if (result.Value().request != request.id)
+        if (result.Value().request != admitted.id)
             return Failure<UiActionResult>(UiErrors::ActionResultStale);
         if (const auto valid = result.Value().Validate(); valid.HasError())
             return Result<UiActionResult>::Failure(valid.ErrorValue());

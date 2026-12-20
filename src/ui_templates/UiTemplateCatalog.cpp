@@ -1,5 +1,6 @@
 #include "Horo/UiTemplates/UiTemplateCatalog.h"
 
+#include "Horo/Runtime/Ui/UiElementCatalog.h"
 #include "Horo/UiTemplates/UiTemplateErrors.h"
 #include "UiTemplateBudget.h"
 #include "UiTemplateParameterValidation.h"
@@ -9,6 +10,7 @@
 #include <memory>
 #include <new>
 #include <set>
+#include <string_view>
 
 namespace Horo::UiTemplates {
     namespace {
@@ -45,6 +47,7 @@ namespace Horo::UiTemplates {
         /** @brief Checks unique property identities only after the complete registered element-type set is admitted. */
         Result<void> ValidateSchemaProperties(const UiTemplateSchemaSnapshot &schemas, const std::set<Assets::AssetTypeId> &types) {
             std::set<std::pair<Assets::AssetTypeId, Runtime::Ui::UiStylePropertyId>> properties;
+            std::set<std::pair<std::string_view, std::string_view>> documentKeys;
             for (const auto &property : schemas.properties) {
                 if (!types.contains(property.elementType) || !property.property.IsValid())
                     return Invalid("Template property schema identities are invalid or duplicated.");
@@ -52,6 +55,8 @@ namespace Horo::UiTemplates {
                     return Invalid("Template property schema identities are invalid or duplicated.");
                 if (const auto shape = ValidateSchemaShape(property); shape.HasError())
                     return shape;
+                if (!property.documentKey.empty() && !documentKeys.emplace(property.elementType.Value(), property.documentKey).second)
+                    return Invalid("Template properties on one element kind cannot share a document key.");
             }
             return Result<void>::Success();
         }
@@ -65,8 +70,15 @@ namespace Horo::UiTemplates {
             for (const auto &type : schemas.elementTypes) {
                 if (type.Value().empty())
                     return Invalid("Template element schema identities are invalid or duplicated.");
+                if (type.Value().starts_with("horo.ui.") && !Runtime::Ui::UiElementCatalog::Find(type.Value()))
+                    return Invalid("Template schema cannot extend the reserved core element namespace.");
                 if (!types.insert(type).second)
                     return Invalid("Template element schema identities are invalid or duplicated.");
+            }
+            std::set<std::string_view> providerTypes;
+            for (const auto &provider : schemas.bindingProviders) {
+                if (!provider.Type().IsValid() || !providerTypes.insert(provider.Type().Value()).second)
+                    return Invalid("Template binding provider types are invalid or duplicated.");
             }
             return ValidateSchemaProperties(schemas, types);
         }
@@ -84,18 +96,11 @@ namespace Horo::UiTemplates {
         Result<void> ValidateStyleLiteral(const Runtime::Ui::UiStyleValue &style, const Runtime::Ui::UiStylePropertyDescriptor &schema) {
             if (style.valueless_by_exception() || Runtime::Ui::UiStyleValueCategoryOf(style) != schema.category)
                 return Invalid("Template style value category differs from its registered property.");
-            if (const bool valid = std::visit(
-                    []<typename Value>(const Value &item) {
-                if constexpr (requires { item.IsValid(); })
-                    return item.IsValid();
-                else
-                    return true;
-            }, style);
-                !valid)
-                return Invalid("Template style literal is invalid.");
-            if (const auto *scalar = std::get_if<Runtime::Ui::UiStyleScalar>(&style);
-                scalar && (scalar->value < schema.minimumScalar || scalar->value > schema.maximumScalar))
-                return Invalid("Template style scalar exceeds registered constraints.");
+            // Validate the literal under the same constraints as a registered runtime default.
+            auto candidate = schema;
+            candidate.defaultValue = style;
+            if (!candidate.IsValid())
+                return Invalid("Template style literal violates the registered property constraints.");
             return Result<void>::Success();
         }
 
@@ -213,7 +218,8 @@ namespace Horo::UiTemplates {
         }
 
         /** @brief Admits declared slot cardinality and registered parent identity. */
-        Result<void> ValidateSlots(const UiTemplateDocument &document, const UiTemplateLimits &limits) {
+        Result<void> ValidateSlots(const UiTemplateDocument &document, const UiTemplateSchemaSnapshot &schemas,
+                                   const UiTemplateLimits &limits) {
             std::set<UiTemplateSlotId> slots;
             for (const auto &slot : document.slots) {
                 if (!slot.id.IsValid() || slot.minimumChildren > slot.maximumChildren || slot.maximumChildren > limits.maximumElements ||
@@ -221,6 +227,9 @@ namespace Horo::UiTemplates {
                     slot.defaultContent.size() > limits.maximumElements ||
                     std::ranges::find(document.elements, slot.parent, &UiTemplateElement::id) == document.elements.end())
                     return Invalid("Template slot identity, parent, cardinality or source budget is invalid.");
+                for (const auto &kind : slot.allowedRootKinds)
+                    if (std::ranges::find(schemas.elementTypes, kind) == schemas.elementTypes.end())
+                        return Invalid("Template slot root kind has no registered element schema.");
                 if (!slots.insert(slot.id).second)
                     return Invalid("Template slot identity, parent, cardinality or source budget is invalid.");
             }
@@ -242,13 +251,14 @@ namespace Horo::UiTemplates {
         }
 
         /** @brief Rejects malformed public interface identities and unbounded target/slot declarations. */
-        Result<void> ValidateInterface(const UiTemplateDocument &document, const UiTemplateLimits &limits) {
+        Result<void> ValidateInterface(const UiTemplateDocument &document, const UiTemplateSchemaSnapshot &schemas,
+                                       const UiTemplateLimits &limits) {
             if (document.parameters.size() > limits.maximumParameters || document.slots.size() > limits.maximumSlots ||
                 document.nested.size() > limits.maximumInstances)
                 return Result<void>::Failure(MakeError(UiErrors::TemplateGraphBudgetExceeded));
             if (const auto parameters = ValidateParameters(document, limits); parameters.HasError())
                 return parameters;
-            if (const auto slots = ValidateSlots(document, limits); slots.HasError())
+            if (const auto slots = ValidateSlots(document, schemas, limits); slots.HasError())
                 return slots;
             return ValidateNestedInstances(document, limits);
         }
@@ -362,7 +372,7 @@ namespace Horo::UiTemplates {
                                       const UiTemplateSchemaSnapshot &schemas, const UiTemplateLimits &limits) {
             if (const auto valid = ValidateElements(document, schemas, limits); valid.HasError())
                 return valid;
-            if (const auto valid = ValidateInterface(document, limits); valid.HasError())
+            if (const auto valid = ValidateInterface(document, schemas, limits); valid.HasError())
                 return valid;
             if (const auto valid = ValidateTargets(document, documents, schemas); valid.HasError())
                 return valid;

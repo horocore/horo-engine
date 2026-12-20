@@ -57,8 +57,11 @@ supplies the operation owners and manages their lifetimes.
 
 `HoroMcpEditorCommandPanelInternal` owns the local MCP command panel. It uses
 presentation contracts for workspace attachment and the shared design system
-for drawing. `HoroEditorMcpCommandPanelTests` exercises visible approval and
-localization. `HoroEditorWorkspaceCliIntegrationTests` exercises the native
+for drawing. Changing the tool or its arguments clears the previous command's
+feedback. The panel continues polling an approved operation until it finishes
+and keeps late results out of the edited draft. `HoroEditorMcpCommandPanelTests`
+covers these transitions, visible approval and localization.
+`HoroEditorWorkspaceCliIntegrationTests` exercises the native
 terminal, live Scene state and GUI-approved undo flow on Windows.
 
 The terminal and the Editor panel share `HoroWorkspaceLiveProtocolInternal`
@@ -688,6 +691,35 @@ Run MCP tests:
 python3 scripts/dev.py test -- test_mcp
 python3 scripts/dev.py test -- contract
 ```
+
+### Local and embedded discovery measurements
+
+Build `HoroMcpControllerTests` in Release mode. From the build directory, run
+`./tests/HoroMcpControllerTests '[mcp-discovery-cost]' -s` to print per-request
+latency. The opt-in test opens two authenticated sessions on one controller
+with one visible tool. It compares discovery results before timing, checks
+every subsequent response against its baseline and verifies that discovery
+never invokes the tool.
+
+Each run measures 2,000 sequential `tools/list` calls per adapter. The embedded
+path receives a prepared request. The local path receives a complete JSON-RPC
+line and includes parsing and response serialization. Both exclude startup,
+client-side response checks, pipe I/O and application execution.
+
+Three Linux x86-64 Release runs with GCC 14.2 produced these ranges in
+microseconds. The ranges show the minimum and maximum of each run's percentile.
+Shared CPU scheduling can affect the tail. These observations apply to the
+single-tool fixture and do not establish a production latency budget.
+
+| Adapter | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Embedded | 2.965–3.104 | 3.104–3.686 | 5.889–27.491 |
+| Local JSON-RPC | 6.589–6.680 | 7.181–8.282 | 37.135–62.242 |
+
+The ordinary controller tests separately exercise cancellation and retention.
+With `maximumRecent` set to one, cancelling two successive requests with the
+same ID evicts the older result. Another session's pending call stays queued
+until its owner pumps it exactly once.
 
 ## Debugging
 

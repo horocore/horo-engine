@@ -566,6 +566,39 @@ namespace Horo::Audio::StreamingTests {
         CHECK(fixture.opens.load() == 0);
     }
 
+    TEST_CASE("Only successful stream reattachment resumes fills suspended by the detached owner", "[unit][audio][streaming]") {
+        JobSystem jobs({.workerCount = 1});
+        PackageFixture fixture;
+        auto service = Service(jobs, fixture);
+        const auto handle = service->Admit(Request()).Value();
+        {
+            auto previous = service->RetainedRenderPort(handle).Value();
+            previous.SuspendFills(true);
+            REQUIRE(service->RenderPort(handle).HasError());
+            CHECK(service->Snapshot(handle).Value().starvationCause == AudioStreamStarvationCause::Suspended);
+        }
+        service->Pump();
+        CHECK(service->Snapshot(handle).Value().starvationCause == AudioStreamStarvationCause::Suspended);
+        CHECK(fixture.opens.load() == 0);
+
+        {
+            auto current = service->RetainedRenderPort(handle).Value();
+            CHECK(service->Snapshot(handle).Value().starvationCause == AudioStreamStarvationCause::AwaitingPump);
+            REQUIRE(PumpUntil(*service, handle, 4));
+            CallbackBlock block;
+            const auto result = block.Render(current, 4);
+            CHECK(result.availableFrames == 4);
+            CHECK(result.silentFrames == 0);
+            CHECK(block.left[0] == 1.0F);
+            CHECK(block.right[3] == 4.0F);
+            CHECK(service->Retire(handle).HasError());
+        }
+        REQUIRE(service->Retire(handle).HasValue());
+        CHECK(fixture.opens.load() == 1);
+        CHECK(fixture.releases.load() == 1);
+        CHECK(service->Snapshot().reservedBytes == 0);
+    }
+
     TEST_CASE("Stream module release waits for callback port detachment and decoder release", "[audio][streaming][unload]") {
         JobSystem jobs({.workerCount = 1});
         PackageFixture fixture;

@@ -647,11 +647,14 @@ horo_configure_target_header_boundary(HoroNetworkApi PUBLIC_HEADERS
     Horo/Network/NetworkFailure.h
     Horo/Network/NetworkInputLimits.h
     Horo/Network/NetworkIoService.h
+    Horo/Network/NetworkDiagnosticCapture.h
+    Horo/Network/NetworkTrace.h
     Horo/Network/NetworkMetrics.h
     Horo/Network/NetworkMetricTransport.h
     Horo/Network/NetworkLifecycle.h
     Horo/Network/NetworkObjectIdentity.h
     Horo/Network/NetworkSchemaManifest.h
+    Horo/Network/NetworkServiceDiscovery.h
     Horo/Network/NetworkTargetCapabilities.h
     Horo/Network/NetworkTransport.h
     Horo/Network/PacketBuffer.h
@@ -674,6 +677,9 @@ horo_configure_target_header_boundary(HoroNetworkInputHistory PUBLIC_HEADERS
 )
 horo_configure_target_header_boundary(HoroNetworkPhysicsPrediction PUBLIC_HEADERS
     Horo/Network/NetworkPhysicsPrediction.h
+)
+horo_configure_target_header_boundary(HoroNetworkHistoricalQuery PUBLIC_HEADERS
+    Horo/Network/ServerHistoricalQuery.h
 )
 horo_configure_target_header_boundary(HoroNetworkStreamingInterest PUBLIC_HEADERS
     Horo/Network/StreamingInterest.h
@@ -702,6 +708,9 @@ horo_configure_target_header_boundary(HoroNetworkRuntime PUBLIC_HEADERS
     Horo/Network/LocalCorrectionPresentation.h
     Horo/Network/ReplicationInspection.h
     Horo/Network/PeerSessionLifecycle.h
+    Horo/Network/NetworkGameSession.h
+    Horo/Network/NetworkPlayerHandoff.h
+    Horo/Network/NetworkPlayerRoster.h
     Horo/Network/ReplicationWorldLifecycle.h
     Horo/Network/ReplicationStateCapture.h
     Horo/Network/ReplicationStateCodec.h
@@ -1519,6 +1528,10 @@ horo_configure_target_header_boundary(HoroVirtualTextureProvider PUBLIC_HEADERS
     Horo/VirtualTexture/PageProviderSlot.h
 )
 horo_configure_target_header_boundary(HoroVirtualTextureDemand PUBLIC_HEADERS
+    Horo/VirtualTexture/PageDemand.h
+    Horo/VirtualTexture/PageHints.h
+    Horo/VirtualTexture/PagePriority.h
+    Horo/VirtualTexture/PageFeedback.h
     Horo/VirtualTexture/PageReadAdmission.h
     Horo/VirtualTexture/PageReadGroup.h
 )

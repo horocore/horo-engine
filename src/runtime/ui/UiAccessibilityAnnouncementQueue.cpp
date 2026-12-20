@@ -65,15 +65,19 @@ namespace Horo::Runtime::Ui::AccessibilityInternal {
     void AnnouncementQueue::Commit(const UiAccessibilitySnapshot &snapshot, const std::span<const UiAccessibilityAnnouncementInput> input,
                                    const std::span<const std::uint8_t> admitted) noexcept {
         const bool changed = OwnerChanged(snapshot);
+        bool cancelled = false;
         for (auto &record : records_) {
-            if (changed) {
-                Cancel(record, UiAccessibilityAnnouncementCancellation::OwnerChanged);
+            if (record.state != UiAccessibilityAnnouncementState::Pending)
                 continue;
+            if (!changed) {
+                const auto node = std::ranges::find(snapshot.Nodes(), record.node, &UiAccessibilityNode::id);
+                if (node != snapshot.Nodes().end() && !node->state.Has(UiAccessibilityStateFlag::Disabled) &&
+                    (node->exposure == UiAccessibilityExposure::Visible || node->exposure == UiAccessibilityExposure::Offscreen))
+                    continue;
             }
-            const auto node = std::ranges::find(snapshot.Nodes(), record.node, &UiAccessibilityNode::id);
-            if (node == snapshot.Nodes().end() || node->state.Has(UiAccessibilityStateFlag::Disabled) ||
-                (node->exposure != UiAccessibilityExposure::Visible && node->exposure != UiAccessibilityExposure::Offscreen))
-                Cancel(record, UiAccessibilityAnnouncementCancellation::NodeUnavailable);
+            Cancel(record, changed ? UiAccessibilityAnnouncementCancellation::OwnerChanged
+                                   : UiAccessibilityAnnouncementCancellation::NodeUnavailable);
+            cancelled = true;
         }
         for (std::size_t index = 0; index < input.size(); ++index) {
             if (admitted[index] == 0)
@@ -93,6 +97,9 @@ namespace Horo::Runtime::Ui::AccessibilityInternal {
                                 UiAccessibilityAnnouncementCancellation::None,
                                 {offset, static_cast<std::uint32_t>(event.text.text.size()), event.text.source}});
         }
+        // Preserve cancelled cursors for acknowledgment, but release their bytes after copying all borrowed input.
+        if (cancelled)
+            CompactText();
         source_ = snapshot.Descriptor();
         const auto state = snapshot.FocusState();
         focus_ = state ? std::optional<UiFocusSnapshot>{*state} : std::nullopt;

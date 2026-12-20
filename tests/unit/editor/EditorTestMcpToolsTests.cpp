@@ -1008,7 +1008,10 @@ namespace {
                               .regionBounds = request.viewportRegion->rect,
                               .clipped = true,
                               .largestOverlap = InspectionViewportOverlap{request.objects.at(1), 0.25}},
-                             {.object = request.objects.at(1)}}});
+                             {.object = request.objects.at(1),
+                              .regionBounds = InspectionViewportRect{{0.25, 0}, {0.5, 1}},
+                              .largestOverlap = InspectionViewportOverlap{request.objects.at(0), 0.25}},
+                             {.object = request.objects.at(2)}}});
         }});
         const EditorCommandMcpAdmission admission{"local-client", "project-one", 3, {std::string{EditorSceneInspectionGrant}}};
         auto opened = EditorCommandMcpSession::Create({.inspection = endpoint}, admission, Test::Authorization());
@@ -1019,13 +1022,14 @@ namespace {
         CHECK(Execute(session, Command("pages", "inspect.visual_issues", {{"objects", {42, 9}}, {"viewportRegion", region}, {"limit", 1}}))
                   .at("status") == "failed");
         const auto status =
-            Execute(session, Command("visual", "inspect.visual_issues", {{"objects", {42, 9}}, {"viewportRegion", region}}));
+            Execute(session, Command("visual", "inspect.visual_issues", {{"objects", {42, 9, 17}}, {"viewportRegion", region}}));
         REQUIRE(status.at("status") == "succeeded");
         const auto &rows = status["result"]["records"];
         CHECK(rows[0]["clipped"] == true);
         CHECK(rows[0]["largestOverlap"]["area"] == 0.25);
         CHECK(rows[0]["largestOverlap"]["object"] == 9);
-        CHECK_FALSE(rows[1].contains("regionBounds"));
+        CHECK(rows[1]["largestOverlap"]["object"] == 42);
+        CHECK_FALSE(rows[2].contains("regionBounds"));
     }
 
     TEST_CASE("Bounds pages and explicit unavailable errors match across MCP adapters", "[unit][editor][mcp][inspection]") {

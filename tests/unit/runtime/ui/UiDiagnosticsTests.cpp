@@ -242,6 +242,10 @@ namespace Horo::Runtime::Ui {
             RequireUiFailure(MakeUiDiagnosticRecord(UiDiagnosticCategory::Text, error), UiErrors::DiagnosticInvalid);
             REQUIRE(error.message == original);
 
+            error.message = "Hatalı ölçü";
+            REQUIRE(MakeUiDiagnosticRecord(UiDiagnosticCategory::Text, error).HasValue());
+            error.message.pop_back();
+            RequireUiFailure(MakeUiDiagnosticRecord(UiDiagnosticCategory::Text, error), UiErrors::DiagnosticInvalid);
             error.message.clear();
             RequireUiFailure(MakeUiDiagnosticRecord(UiDiagnosticCategory::Text, error), UiErrors::DiagnosticInvalid);
             RequireUiFailure(MakeUiDiagnosticRecord(static_cast<UiDiagnosticCategory>(255), MakeError(UiErrors::DocumentInvalid)),

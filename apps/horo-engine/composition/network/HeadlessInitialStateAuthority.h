@@ -4,6 +4,7 @@
 
 #include "Horo/Network/NetworkInitialStateStream.h"
 #include "Horo/Network/NetworkProjectSettings.h"
+#include "Horo/Network/NetworkTrace.h"
 #include "Horo/Network/ReplicationScheduler.h"
 
 #include <memory>
@@ -52,6 +53,7 @@ namespace Horo::Application::Internal {
         std::size_t serializedFields{};
         std::shared_ptr<const Network::NetworkProjectSettings> scheduling; /**< Enables per-connection admission before encoding. */
         Network::ReplicationUpdateProbe probe{};                           /**< Pins the host's scheduling diagnostics through capture. */
+        std::weak_ptr<Network::NetworkTrace> trace{};                      /**< Optional host-owned timing for connection-bound updates. */
     };
 
     /** @brief Adds canonical capture and optional replica Scene application while retaining existing client recipient admission. */

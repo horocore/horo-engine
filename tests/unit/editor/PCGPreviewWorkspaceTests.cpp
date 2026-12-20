@@ -3,6 +3,7 @@
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <thread>
+#include <utility>
 
 namespace Horo::Editor {
     using namespace PCGCanvasTestSupport;
@@ -39,6 +40,21 @@ namespace Horo::Editor {
             REQUIRE(fixture.controller->ExecutePCGDocument(before.identity.instance, Edit(before, 82)).HasValue());
             CHECK_FALSE(fixture.View().preview.overlay);
             CHECK(fixture.View().preview.phase == PCGPreviewPhase::Cancelled);
+        }
+        SECTION("A transferred spatial lease cannot displace the current preview") {
+            auto inputs = CreatePCGPreviewSandbox().Value();
+            auto spatial = std::move(inputs.spatial);
+            REQUIRE_FALSE(inputs.spatial.IsValid());
+            const auto rejected = fixture.controller->ReplacePCGPreviewInputs(inputs);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == PCGDocumentError(PCGDocumentCommandFailureReason::Invalid).code.Value());
+            fixture.controller->UpdatePCGPreviews();
+            CHECK(fixture.View().preview.overlay == overlay);
+            CHECK(fixture.View().preview.phase == PCGPreviewPhase::Ready);
+            inputs.spatial = std::move(spatial);
+            REQUIRE(fixture.controller->ReplacePCGPreviewInputs(std::move(inputs)).HasValue());
+            CHECK_FALSE(fixture.View().preview.overlay);
+            fixture.Unchanged(before);
         }
         SECTION("provider replacement revokes output") {
             REQUIRE(fixture.controller->ReplacePCGPreviewInputs(CreatePCGPreviewSandbox().Value()).HasValue());

@@ -153,6 +153,9 @@ namespace Horo::Network::Detail {
             std::uint64_t authoredDeadline{};
             std::optional<std::vector<ReplicationInitialOwnership>> initialOwnership;
             NetworkInitialStateTarget stateUpdates;
+            // Keep the latest accepted PREPARE on the published world so cancelling a candidate cannot reuse its identity.
+            NetworkSessionGeneration preparedSession{binding.worldSession};
+            ReplicationAuthorityEpoch preparedEpoch{binding.remoteEpoch};
         };
 
         [[nodiscard]] Result<void> CheckOwner() const;
@@ -163,6 +166,9 @@ namespace Horo::Network::Detail {
         /** @brief Validate the matching prepared travel occurrence without publishing client authority. */
         [[nodiscard]] Result<void> AcceptTravel(const NetworkWorldBindingRecord &record, const InboundMessageContext &context,
                                                 std::size_t index);
+        /** @brief Stage a fresh client occurrence and retain both generations only after successful preparation. */
+        [[nodiscard]] Result<void> StageTravel(const NetworkWorldBindingRecord &record, std::size_t index,
+                                               const InboundMessageContext &context);
         /** @brief Stage only the host-selected local Scene, checking a listen server's exact occurrence first. */
         [[nodiscard]] Result<void> StageClient(const NetworkWorldBindingRecord &record, std::size_t index, std::uint64_t nowTick);
         [[nodiscard]] Result<std::unique_ptr<World>> PrepareClientWorld(Runtime::SceneRuntimeId scene,
@@ -171,6 +177,10 @@ namespace Horo::Network::Detail {
         /** @brief Transfers a complete assembly into a detached client mapping candidate. */
         [[nodiscard]] Result<void> AppendAuthored(World &world, std::size_t index, const NetworkAuthoredScenePage &page,
                                                   const CancellationToken &cancellation);
+        /** @brief Release per-attempt travel state after publication or cancellation. */
+        void ClearTravel() noexcept;
+        /** @brief Swap fully committed worlds only after every candidate has passed its fallible commit. */
+        void PublishCandidates() noexcept;
         /** @brief Commits a complete eligible candidate without publishing its role. */
         [[nodiscard]] Result<void> CommitCandidate(std::size_t index, Runtime::RuntimePhase phase);
         /** @brief Releases an unpublished initial authored acquisition when its control scope retires. */
@@ -194,6 +204,7 @@ namespace Horo::Network::Detail {
         NetworkOperationGeneration peerGeneration_;
         std::uint64_t nowTick_{};
         const std::thread::id owner_{std::this_thread::get_id()};
+        CancellationToken travelDelivery_; /**< Dispatcher registration that admitted this client PREPARE. */
         std::uint64_t travelDeadline_{};
         const ErrorCodeDescriptor *travelFailure_{};
         bool travelPending_{};

@@ -140,8 +140,14 @@ namespace Horo::Network::Detail {
                 candidate->BeginShutdown();
             candidate.reset();
         }
+        ClearTravel();
+    }
+
+    /** @copydoc NetworkModeWorldState::ClearTravel */
+    void NetworkModeWorldState::ClearTravel() noexcept {
         travelPending_ = false;
         travelClientAuthored_ = {};
+        travelDelivery_ = {};
         remoteCommit_ = false;
         travelDeadline_ = 0;
     }
@@ -152,7 +158,7 @@ namespace Horo::Network::Detail {
             return owner;
         // A terminal between PREPARE and publication takes precedence over concurrent frame cancellation.
         Reconcile(nowTick_);
-        if (cancellation.IsCancellationRequested())
+        if (cancellation.IsCancellationRequested() || travelDelivery_.IsCancellationRequested())
             CancelTravel(&NetworkErrors::ReplicationWorldCancelled);
         if (travelPending_)
             return Result<void>::Success();
@@ -348,21 +354,35 @@ namespace Horo::Network::Detail {
         const auto prior = NetworkWorldBindingDigest(current_[index]->binding);
         if (prior.HasError())
             return Result<void>::Failure(prior.ErrorValue());
-        if (record.expectedPriorBinding != prior.Value() || record.worldSession <= current_[index]->binding.worldSession ||
-            record.remoteEpoch <= current_[index]->binding.remoteEpoch)
+        if (record.expectedPriorBinding != prior.Value())
             return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeStale));
-        auto prepared = record;
-        prepared.kind = NetworkWorldBindingKind::PrepareTravel;
-        if (record.kind == NetworkWorldBindingKind::CommitTravel) {
-            if (!candidate_[index] || candidate_[index]->binding != prepared)
+        if (candidate_[index]) {
+            auto prepared = record;
+            prepared.kind = NetworkWorldBindingKind::PrepareTravel;
+            if (candidate_[index]->binding != prepared || context.cancellation != travelDelivery_)
                 return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeStale));
-            remoteCommit_ = true;
+            if (record.kind == NetworkWorldBindingKind::CommitTravel)
+                remoteCommit_ = true;
             return Result<void>::Success();
         }
-        if (candidate_[index])
-            return candidate_[index]->binding == prepared ? Result<void>::Success()
-                                                          : Result<void>::Failure(MakeError(NetworkErrors::NetworkModeStale));
-        return StageClient(record, index, context.ownerTick);
+        if (record.kind != NetworkWorldBindingKind::PrepareTravel)
+            return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeStale));
+        return StageTravel(record, index, context);
+    }
+
+    /** @copydoc NetworkModeWorldState::StageTravel */
+    Result<void> NetworkModeWorldState::StageTravel(const NetworkWorldBindingRecord &record, std::size_t index,
+                                                    const InboundMessageContext &context) {
+        auto &published = *current_[index];
+        if (record.worldSession <= published.preparedSession || record.remoteEpoch <= published.preparedEpoch)
+            return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeStale));
+        auto staged = StageClient(record, index, context.ownerTick);
+        if (staged.HasValue()) {
+            travelDelivery_ = context.cancellation;
+            published.preparedSession = record.worldSession;
+            published.preparedEpoch = record.remoteEpoch;
+        }
+        return staged;
     }
 
     /** @copydoc NetworkModeWorldState::StageClient */
@@ -400,6 +420,12 @@ namespace Horo::Network::Detail {
         for (std::size_t index = 0; index < plan_.worldCount; ++index)
             if (auto committed = CommitCandidate(index, phase); committed.HasError())
                 return committed;
+        PublishCandidates();
+        return Result<void>::Success();
+    }
+
+    /** @copydoc NetworkModeWorldState::PublishCandidates */
+    void NetworkModeWorldState::PublishCandidates() noexcept {
         for (std::size_t index = 0; index < plan_.worldCount; ++index) {
             if (!candidate_[index] || candidate_[index]->lifecycle.State() != ReplicationWorldLifecycleState::Active)
                 continue;
@@ -416,10 +442,8 @@ namespace Horo::Network::Detail {
             clientAuthored_ = std::move(travelClientAuthored_);
             for (std::size_t index = 0; index < plan_.worldCount; ++index)
                 current_[index]->binding.kind = NetworkWorldBindingKind::CommitTravel;
-            travelPending_ = false;
-            remoteCommit_ = false;
+            ClearTravel();
         }
-        return Result<void>::Success();
     }
 
     /** @copydoc NetworkModeWorldState::CommitCandidate */

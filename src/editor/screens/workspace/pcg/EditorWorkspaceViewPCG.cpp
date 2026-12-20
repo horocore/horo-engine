@@ -77,12 +77,8 @@ namespace Horo::Editor {
                 state.zoom = 1;
             }
             ImGui::SameLine();
-            if (frame.Button("focus", !frame.State().selection.empty())) {
-                const auto &state = frame.State();
-                const auto found = std::ranges::find(state.placements, state.selection.front(), &PCGNodePlacement::node);
-                if (found != state.placements.end())
-                    frame.Edit().presentation.pan = {-found->position.x * state.zoom, -found->position.y * state.zoom};
-            }
+            if (frame.Button("focus", !frame.State().selection.empty()))
+                FocusPCGSelection(frame.Edit().presentation);
             if (float zoom = frame.State().zoom; Ui::DrawFloatPropRow(frame.Text("zoom").c_str(), "##zoom", zoom, frame.fonts,
                                                                       {.speed = 0.01F, .minimum = 0.25F, .maximum = 2.0F})
                                                      .changed)
@@ -246,12 +242,9 @@ namespace Horo::Editor {
                 state.pan.y = std::clamp(state.pan.y + ImGui::GetIO().MouseDelta.y, -1'000'000.0F, 1'000'000.0F);
             }
             if (hovered && ImGui::GetIO().KeyCtrl && ImGui::GetIO().MouseWheel != 0) {
-                const auto before = frame.State();
                 auto &state = frame.Edit().presentation;
-                state.zoom = std::clamp(before.zoom + ImGui::GetIO().MouseWheel * 0.1F, 0.25F, 2.0F);
-                const float ratio = state.zoom / before.zoom;
-                state.pan = {ImGui::GetIO().MousePos.x - origin.x - (ImGui::GetIO().MousePos.x - origin.x - before.pan.x) * ratio,
-                             ImGui::GetIO().MousePos.y - origin.y - (ImGui::GetIO().MousePos.y - origin.y - before.pan.y) * ratio};
+                const auto mouse = ImGui::GetIO().MousePos;
+                ZoomPCGCanvas(state, {mouse.x - origin.x, mouse.y - origin.y}, state.zoom + ImGui::GetIO().MouseWheel * 0.1F);
             }
             if ((frame.State().draggingNode || frame.State().connectingPin) &&
                 (ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::GetIO().AppFocusLost))

@@ -27,6 +27,12 @@ namespace Horo::VirtualTexture {
     /** @brief Immutable single-source lease. Capture, update and cook are worker operations. */
     class TextureCookInput final {
     public:
+        /** @brief Derived projections must be recaptured with new dependency evidence. */
+        enum class EditPolicy {
+            RegionUpdates,
+            RecaptureOnly
+        };
+
         using Lease = std::shared_ptr<const TextureCookInput>;
         TextureCookInput(const TextureCookInput &) = delete;
         TextureCookInput &operator=(const TextureCookInput &) = delete;
@@ -39,11 +45,13 @@ namespace Horo::VirtualTexture {
          * @param profile Active target limits including the maximum owned pixel bytes per lease.
          * @param revision Current source, operation and canonical dependency evidence.
          * @param cancellation Stop signal checked between copy blocks.
+         * @param edits Whether the producer permits independent pixel edits.
          * @return Immutable cook input or a typed rejection before publication.
          */
         [[nodiscard]] static Result<Lease> Capture(const ImportRequest &source, const TextureReference &reference, TextureTier admitted,
                                                    const TargetProfile &profile, const TextureCookRevision &revision,
-                                                   const CancellationToken &cancellation = {});
+                                                   const CancellationToken &cancellation = {},
+                                                   EditPolicy edits = EditPolicy::RegionUpdates);
 
         /**
          * @brief Applies one source edit to a private copy. Changed material or import settings require recapture.
@@ -75,10 +83,12 @@ namespace Horo::VirtualTexture {
                                                        const CancellationToken &cancellation = {}) const;
 
     private:
-        TextureCookInput(ImportPlan image, TextureCookRevision revision) : image_(std::move(image)), revision_(revision) {}
+        TextureCookInput(ImportPlan image, TextureCookRevision revision, EditPolicy edits)
+            : image_(std::move(image)), revision_(revision), edits_(edits) {}
 
         ImportPlan image_;
         TextureCookRevision revision_;
+        EditPolicy edits_;
         std::vector<std::byte> pixels_;
     };
 }  // namespace Horo::VirtualTexture

@@ -227,15 +227,17 @@ namespace Horo::VirtualTexture {
     Result<PageCacheRecovery> RecoverPageCache(const PageGeneration &expected, const Assets::AssetCookCache &current,
                                                const Assets::AssetCookCache &replacement, const CancellationToken &cancellation) {
         using Return = Result<PageCacheRecovery>;
-        if (&current == &replacement)
-            return Return::Failure(MakeError(ImportErrors::InvalidSource, "Supply a separate staging cache for recovery."));
+        if (current.SharesStorageWith(replacement))
+            return Return::Failure(MakeError(ImportErrors::InvalidSource, "Supply separate staging storage for recovery."));
         try {
-            auto original = Inspect(expected, current, cancellation);
+            // Keep the admitted cancellation state even if storage callbacks replace the caller's token.
+            const auto stop = cancellation;
+            auto original = Inspect(expected, current, stop);
             if (original.HasError() || original.Value().condition == PageCacheCondition::Verified)
                 return original;
-            if (auto stored = StoreGeneration(replacement, expected, cancellation); stored.HasError())
+            if (auto stored = StoreGeneration(replacement, expected, stop); stored.HasError())
                 return Return::Failure(stored.ErrorValue());
-            auto staged = Inspect(expected, replacement, cancellation);
+            auto staged = Inspect(expected, replacement, stop);
             if (staged.HasError())
                 return Return::Failure(staged.ErrorValue());
             if (staged.Value().condition != PageCacheCondition::Verified)
@@ -253,7 +255,8 @@ namespace Horo::VirtualTexture {
                                                    const TargetProfile &profile, const PageCookOptions &options,
                                                    const Assets::AssetCookCache &cache, const CancellationToken &cancellation) {
         try {
-            return Cook(request, currentSourceRevision, profile, options, cache, cancellation);
+            const auto stop = cancellation;
+            return Cook(request, currentSourceRevision, profile, options, cache, stop);
         } catch (const std::bad_alloc &) {
             return CookResult::Failure(MakeError(ImportErrors::Capacity));
         } catch (const std::length_error &) {

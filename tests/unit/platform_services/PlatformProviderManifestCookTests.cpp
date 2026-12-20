@@ -279,6 +279,64 @@ namespace Horo::PlatformServices {
         CHECK(CookPlatformProviderManifest(optionalOmission.Input()).HasValue());
     }
 
+    TEST_CASE("Manifest cook locates invalid mapping evidence and retries with the original generation",
+              "[platform-services][manifest-cook]") {
+        Fixture fixture;
+        const auto clean = CookPlatformProviderManifest(fixture.Input());
+        REQUIRE(clean.HasValue());
+        auto &row = fixture.mappings.back();
+        const auto original = row;
+        SECTION("A second declaration maps an existing ID") {
+            row.evidence.kind = fixture.mappings.front().evidence.kind;
+            row.evidence.id = fixture.mappings.front().evidence.id;
+        }
+        SECTION("Distinct IDs reuse private provider evidence") {
+            row.evidence.providerValueDigest = fixture.mappings.front().evidence.providerValueDigest;
+        }
+        SECTION("An empty digest is not mapping evidence") {
+            row.evidence.providerValueDigest = {};
+        }
+        CheckFieldError(CookPlatformProviderManifest(fixture.Input()), PlatformProviderManifestCookErrors::InvalidMapping, row.source);
+        row = original;
+        const auto retry = CookPlatformProviderManifest(fixture.Input());
+        REQUIRE(retry.HasValue());
+        CHECK(retry.Value().neutralBytes == clean.Value().neutralBytes);
+        CHECK(retry.Value().mappingBytes == clean.Value().mappingBytes);
+        CHECK(retry.Value().generationFingerprint == clean.Value().generationFingerprint);
+    }
+
+    TEST_CASE("Manifest cook rejects misleading diagnostic locations before reporting stale evidence",
+              "[platform-services][manifest-cook]") {
+        Fixture fixture;
+        auto &row = fixture.mappings.front();
+        ++row.evidence.mappingRevision;
+        for (const char control : {'\0', '\n', '\r'}) {
+            row.source = "mappings.json:" + std::string(1, control) + "other.json";
+            CheckFieldError(CookPlatformProviderManifest(fixture.Input()), PlatformProviderManifestCookErrors::InvalidInput,
+                            "mappings.source");
+        }
+        row.source.assign(257, 'a');
+        CheckFieldError(CookPlatformProviderManifest(fixture.Input()), PlatformProviderManifestCookErrors::InvalidInput, "mappings.source");
+        row.source.resize(256);
+        CheckFieldError(CookPlatformProviderManifest(fixture.Input()), PlatformProviderManifestCookErrors::StaleGeneration, row.source);
+    }
+
+    TEST_CASE("Manifest diagnostic byte limits preserve whole UTF-8 scalars across retry", "[platform-services][manifest-cook]") {
+        Fixture fixture;
+        const auto clean = CookPlatformProviderManifest(fixture.Input());
+        REQUIRE(clean.HasValue());
+        auto &source = fixture.mappings.front().source;
+        source.assign(254, 'a');
+        source += "\xc4";
+        CheckFieldError(CookPlatformProviderManifest(fixture.Input()), PlatformProviderManifestCookErrors::InvalidInput, "mappings.source");
+        source += "\xb0";
+        const auto accepted = CookPlatformProviderManifest(fixture.Input());
+        REQUIRE(accepted.HasValue());
+        CHECK(accepted.Value().generationFingerprint == clean.Value().generationFingerprint);
+        source += 'b';
+        CheckFieldError(CookPlatformProviderManifest(fixture.Input()), PlatformProviderManifestCookErrors::InvalidInput, "mappings.source");
+    }
+
     TEST_CASE("Cook fails closed for stale project, cancellation and explicit Null", "[platform-services][manifest-cook]") {
         Fixture fixture;
         const auto otherConfiguration = BuildConfiguration(true, "project.other");

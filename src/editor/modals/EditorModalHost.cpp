@@ -233,9 +233,14 @@ namespace Horo::Editor {
             if (const Result<void> result = entry.modal->OnOpen(m_context); result.HasError()) {
                 LOG_ERROR("editor.modal_host", "Modal %llu OnOpen failed (%s: %s) — removing from stack.", entry.modal->Id().Value(),
                           result.ErrorValue().code.Value().c_str(), result.ErrorValue().message.c_str());
-                entry.modal->OnClose(ModalCloseReason::Cancelled);
-                m_stack.erase(m_stack.begin() + static_cast<std::ptrdiff_t>(index));
-                continue;
+                // Children may have been queued before this boundary or by OnOpen itself.
+                // Release their input contexts first. Only the failed modal entered OnOpen.
+                entry.pendingClose = ModalCloseReason::Cancelled;
+                m_pendingChildOpens.clear();
+                while (m_stack.size() > index + 1)
+                    m_stack.pop_back();
+                RemoveTop(ModalCloseReason::Cancelled);
+                return;
             }
             LOG_DEBUG("editor.modal_host", "Modal %llu opened successfully.", entry.modal->Id().Value());
             entry.opened = true;

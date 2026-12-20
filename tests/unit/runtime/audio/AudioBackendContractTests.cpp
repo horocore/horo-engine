@@ -1,3 +1,4 @@
+#include "AllocationProbe.h"
 #include "Horo/Audio/AudioErrors.h"
 #include "Horo/Audio/Internal/AudioBackend.h"
 
@@ -82,6 +83,36 @@ namespace Horo::Audio::Backend {
             CHECK(value.permissionChange->previous == AudioCapturePermission::Granted);
             CHECK(value.permissionChange->current == AudioCapturePermission::Denied);
             CHECK(AudioCaptureDiscovery::Between(current, previous).HasError());
+        }
+
+        TEST_CASE("Capture discovery reports allocation failure without losing a permission transition", "[audio][backend][capture]") {
+            const auto owner = Epoch().device.owner;
+            const AudioCaptureDeviceId input{owner, 1, 1};
+            const AudioCaptureDeviceSnapshot previous{.owner = owner,
+                                                      .backend = AudioBackendKind::WASAPI,
+                                                      .revision = 7,
+                                                      .devices = {{input, "Synthetic input"}},
+                                                      .permission = AudioCapturePermission::Granted};
+            auto current = previous;
+            ++current.revision;
+            current.permission = AudioCapturePermission::Denied;
+            const auto failed = [&] {
+                Tests::AllocationProbe::ScopedFailure failure;
+                return AudioCaptureDiscovery::Between(previous, current);
+            }();
+            REQUIRE(failed.HasError());
+            CHECK(failed.ErrorValue().code.Value() == AudioErrors::MemoryAllocationFailed.code.Value());
+
+            const auto retry = AudioCaptureDiscovery::Between(previous, current);
+            REQUIRE(retry.HasValue());
+            current.devices.clear();
+            const auto &discovery = retry.Value();
+            CHECK(discovery.snapshot.devices == previous.devices);
+            CHECK(discovery.snapshot.revision == current.revision);
+            CHECK(discovery.changes.empty());
+            REQUIRE(discovery.permissionChange);
+            CHECK(discovery.permissionChange->previous == AudioCapturePermission::Granted);
+            CHECK(discovery.permissionChange->current == AudioCapturePermission::Denied);
         }
 
         TEST_CASE("Capture discovery detects a communications-only change without rerouting other roles", "[audio][backend][capture]") {

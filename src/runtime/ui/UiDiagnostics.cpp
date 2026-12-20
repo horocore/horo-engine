@@ -1,5 +1,6 @@
 #include "Horo/Runtime/Ui/UiDiagnostics.h"
 
+#include "Horo/Foundation/Utf8.h"
 #include "Horo/Runtime/Ui/UiErrors.h"
 #include "UiDiagnosticDescriptors.h"
 
@@ -103,7 +104,8 @@ namespace Horo::Runtime::Ui {
         if (!code.has_value())
             return Result<UiDiagnosticRecord>::Failure(
                 MakeError(UiErrors::DiagnosticUnsupported, "Unknown or foreign Runtime UI diagnostic source error."));
-        if (!severity.has_value() || error.message.empty() || error.message.size() > MaximumUiDiagnosticMessageBytes)
+        if (!severity.has_value() || error.message.empty() || error.message.size() > MaximumUiDiagnosticMessageBytes ||
+            !IsValidUtf8ScalarSequence(error.message))
             return Result<UiDiagnosticRecord>::Failure(
                 MakeError(UiErrors::DiagnosticInvalid, "Runtime UI diagnostic evidence is malformed or exceeds its bounds."));
         if (!IsValidCorrelation(correlation))

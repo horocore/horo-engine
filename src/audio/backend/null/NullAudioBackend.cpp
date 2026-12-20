@@ -176,6 +176,7 @@ namespace Horo::Audio::Backend {
         clock_ = {.nanoseconds = clock_.nanoseconds};
         lastCallbackEpoch_ = epoch_.callbackEpoch;
         lost_ = false;
+        faulted_ = false;
         state_ = NullAudioBackendState::Opened;
         completion_ = Completion{operation, Opened{std::move(negotiated), timing, AccessMode::Shared}};
     }
@@ -241,7 +242,7 @@ namespace Horo::Audio::Backend {
 
     /** @copydoc AudioBackend::CommitRendering */
     Result<void> NullAudioBackend::CommitRendering(const AudioDeviceEpoch &epoch) {
-        if (state_ != NullAudioBackendState::Priming || lost_ || !ready_ || epoch != epoch_)
+        if (state_ != NullAudioBackendState::Priming || lost_ || faulted_ || !ready_ || epoch != epoch_)
             return Failure(AudioErrors::RuntimeInactive);
         state_ = NullAudioBackendState::Rendering;
         return Result<void>::Success();
@@ -313,23 +314,28 @@ namespace Horo::Audio::Backend {
     }
 
     Result<void> NullAudioBackend::ValidateRenderResult(const RenderResult &result) noexcept {
-        if (const bool finite = std::ranges::all_of(planes_,
-                                                    [this](const AudioSample *plane) {
+        const bool finite = std::ranges::all_of(planes_, [this](const AudioSample *plane) {
             return std::all_of(plane, plane + callbackFrames_, [](const AudioSample sample) {
                 return std::isfinite(sample);
             });
         });
-            !finite || result.disposition == RenderDisposition::Fault) {
-            const auto code = finite ? result.fault : AudioCallbackFaultCode::NonFiniteOutput;
-            static_cast<void>(PushEvent(
-                {config_.owner,
-                 AudioCallbackEvent{epoch_, clock_.sampleFrame, {config_.clockDomain, clock_.nanoseconds}, AudioCallbackFault{code}}}));
-            return Failure(AudioErrors::BackendFailed);
-        }
         const bool expected = (state_ == NullAudioBackendState::Priming && result.disposition == RenderDisposition::Ready) ||
                               (state_ == NullAudioBackendState::Rendering && result.disposition == RenderDisposition::Rendered) ||
                               (state_ == NullAudioBackendState::Quiescing && result.disposition == RenderDisposition::Quiesced);
-        return expected ? Result<void>::Success() : Failure(AudioErrors::BackendFailed);
+        if (finite && expected && result.fault == AudioCallbackFaultCode::None)
+            return Result<void>::Success();
+        if (!faulted_) {
+            auto code = result.fault;
+            if (!finite)
+                code = AudioCallbackFaultCode::NonFiniteOutput;
+            else if (code == AudioCallbackFaultCode::None || code > AudioCallbackFaultCode::BackendFailure)
+                code = AudioCallbackFaultCode::BackendFailure;
+            faulted_ = true;
+            static_cast<void>(PushEvent(
+                {config_.owner,
+                 AudioCallbackEvent{epoch_, clock_.sampleFrame, {config_.clockDomain, clock_.nanoseconds}, AudioCallbackFault{code}}}));
+        }
+        return Failure(AudioErrors::BackendFailed);
     }
 
     Result<void> NullAudioBackend::AdvanceSampleClock() noexcept {
@@ -364,11 +370,27 @@ namespace Horo::Audio::Backend {
         return Result<void>::Success();
     }
 
+    /** @copydoc NullAudioBackend::PumpCallback */
+    Result<void> NullAudioBackend::PumpCallback() {
+        using enum NullAudioBackendState;
+        // A lost epoch still needs a final callback to acknowledge explicit quiescence.
+        if (state_ != Quiescing && (lost_ || (state_ != Priming && state_ != Rendering)))
+            return Result<void>::Success();
+        auto rendered = AdvanceCallback();
+        if (rendered.HasError())
+            return Result<void>::Failure(std::move(rendered).ErrorValue());
+        return Result<void>::Success();
+    }
+
     /** @copydoc NullAudioBackend::AdvanceCallback */
     Result<AudioClockCorrelationSnapshot> NullAudioBackend::AdvanceCallback() noexcept {
         using enum NullAudioBackendState;
         if ((state_ != Priming && state_ != Rendering && state_ != Quiescing) || !render_.process || callbackFrames_ == 0)
             return Result<AudioClockCorrelationSnapshot>::Failure(MakeError(AudioErrors::RuntimeInactive));
+        if (lost_ && state_ != Quiescing)
+            return Result<AudioClockCorrelationSnapshot>::Failure(MakeError(AudioErrors::DeviceLost));
+        if (faulted_ && state_ != Quiescing)
+            return Result<AudioClockCorrelationSnapshot>::Failure(MakeError(AudioErrors::BackendFailed));
         for (auto *plane : planes_)
             std::fill_n(plane, callbackFrames_, 0.0F);
         const RenderInvocation invocation{.epoch = epoch_,

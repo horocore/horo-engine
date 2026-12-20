@@ -255,6 +255,24 @@ namespace Horo::PCG {
         RequireFailureCode(CreatePCGGenerationPlan(std::move(wrongOwnership), context), PCGErrors::GenerationOwnershipMismatch);
     }
 
+    TEST_CASE("PCG updates and removals respect the graph generation of the target-owned output",
+              "[unit][pcg][generation-plan][ownership]") {
+        for (const auto kind : {PCGOutputDeltaKind::Update, PCGOutputDeltaKind::Remove}) {
+            const auto replace = [kind](ExecutionId prior) {
+                const std::array ownership{Owned(100, 1, prior)};
+                return CreatePCGGenerationPlan(ReplacementCandidate(kind, ownership.front()), Context(ownership));
+            };
+            auto foreign = Execution(2, 20);
+            foreign.generation.graph = Id<GraphId>(99);
+            RequireFailureCode(replace(foreign), PCGErrors::GenerationOwnershipMismatch);
+            RequireFailureCode(replace(Execution(3, 20)), PCGErrors::GenerationPlanStale);
+
+            // The new execution is 21 at revision 2. Earlier output from the same graph can advance.
+            REQUIRE(replace(Execution(2, 20)).HasValue());
+            REQUIRE(replace(Execution(1, 20)).HasValue());
+        }
+    }
+
     TEST_CASE("PCG generation plan replacement preserves old roots and advances exact lineage", "[unit][pcg][generation-plan]") {
         auto original = CreatePCGGenerationPlan(Candidate(), Context());
         REQUIRE(original.HasValue());

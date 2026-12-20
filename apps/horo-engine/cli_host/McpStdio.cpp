@@ -53,7 +53,8 @@ namespace Horo::Application::Internal {
         /** @brief Owns native stdio/signal changes only for this synchronous process invocation. */
         class Stdio final {
         public:
-            Stdio() = default;
+            explicit Stdio(const Cli::CliExecutionContext &context) : context_(context) {}
+
             Stdio(const Stdio &) = delete;
             Stdio &operator=(const Stdio &) = delete;
             Stdio(Stdio &&) = delete;
@@ -115,7 +116,7 @@ namespace Horo::Application::Internal {
             }
 
             bool Stopped() const {
-                return Interrupted() != 0;
+                return Interrupted() != 0 || context_.IsStopRequested();
             }
 
             Result<McpChannelRead> Read() const {
@@ -161,10 +162,8 @@ namespace Horo::Application::Internal {
                 const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
                 std::size_t offset{};
                 while (offset < bytes.size()) {
-                    if (Stopped())
-                        return Result<void>::Failure(MakeError(Cli::CliErrors::ExecutionCancelled));
-                    if (std::chrono::steady_clock::now() >= deadline)
-                        return Result<void>::Failure(MakeError(Cli::CliErrors::ExecutionTimedOut));
+                    if (const auto *reason = WriteStopReason(deadline))
+                        return Result<void>::Failure(MakeError(*reason));
 #if defined(_WIN32)
                     // The inherited pipe is synchronous. Own and join its writer, cancelling blocked I/O on stop/deadline.
                     WriteOperation operation{output_, bytes.data() + offset, static_cast<DWORD>(bytes.size() - offset)};
@@ -172,13 +171,16 @@ namespace Horo::Application::Internal {
                     if (writer == nullptr)
                         return Failure();
                     while (WaitForSingleObject(writer, 10) == WAIT_TIMEOUT) {
-                        if (Stopped() || std::chrono::steady_clock::now() >= deadline)
+                        if (WriteStopReason(deadline))
                             CancelSynchronousIo(writer);
                     }
                     CloseHandle(writer);
                     const DWORD count = operation.count;
-                    if (!operation.written || count == 0)
+                    if (!operation.written || count == 0) {
+                        if (const auto *reason = WriteStopReason(deadline))
+                            return Result<void>::Failure(MakeError(*reason));
                         return Failure();
+                    }
 #else
                     pollfd descriptor{STDOUT_FILENO, POLLOUT, 0};
                     const int ready = poll(&descriptor, 1, 20);
@@ -198,8 +200,17 @@ namespace Horo::Application::Internal {
             }
 
         private:
+            const Cli::CliExecutionContext &context_;
+
             static Result<void> Failure() {
                 return Result<void>::Failure(MakeError(Cli::CliErrors::HostFailure));
+            }
+
+            /** @brief The invocation can stop before the independent allowance for a single reply expires. */
+            const ErrorCodeDescriptor *WriteStopReason(const std::chrono::steady_clock::time_point deadline) const {
+                if (Stopped())
+                    return &Cli::CliErrors::ExecutionCancelled;
+                return std::chrono::steady_clock::now() >= deadline ? &Cli::CliErrors::ExecutionTimedOut : nullptr;
             }
 #if defined(_WIN32)
             /** @brief Stack storage stays alive until the owned synchronous writer has joined. */
@@ -337,7 +348,7 @@ namespace Horo::Application::Internal {
     /** @copydoc ServeNativeMcp */
     Result<void> ServeNativeMcp(const Cli::CliExecutionContext &context, std::shared_ptr<HostObservabilitySession> session,
                                 McpPackageBinding packages, McpNavigationBinding navigation) {
-        Stdio stdio;
+        Stdio stdio{context};
         if (const auto started = stdio.Start(); started.HasError())
             return started;
         if (!session || !context.HasCapability(Cli::CliCapabilityId{"horo.observability.smoke"}))
@@ -372,8 +383,8 @@ namespace Horo::Application::Internal {
             return stdio.Write(bytes);
         },
                          .stopped =
-                             [&stdio, &context] {
-            return stdio.Stopped() || context.IsStopRequested();
+                             [&stdio] {
+            return stdio.Stopped();
         },
                          .pumpApplication =
                              [&packages, &navigation] {

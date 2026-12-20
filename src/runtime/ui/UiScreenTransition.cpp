@@ -79,6 +79,19 @@ namespace Horo::Runtime::Ui {
             return Result<void>::Failure(*failures.detail);
         }
 
+        /** @brief Consume the result once, then recheck its publication on every composition request. */
+        Result<void> AdmitAssets() {
+            if (!loaded) {
+                auto result = loading->TakeResult();
+                if (result.HasError())
+                    return Reject(result.ErrorValue());
+                loaded.emplace(std::move(result).Value());
+            }
+            if (!loading->HasCurrentPublication())
+                return Reject(MakeError(UiErrors::AssetRegistryStale));
+            return Result<void>::Success();
+        }
+
         /** @brief Reads the current exact route guard without changing route ownership. */
         Result<UiRouteStackGuard> Guard() const {
             if (!current || !current->Current())
@@ -265,13 +278,14 @@ namespace Horo::Runtime::Ui {
             return {{}, Stopped, 0, 0};
         auto &s = *storage_;
         const bool pending = Pending(s.progress.state);
-        if (s.collecting || s.progress.state == Stopped || (!pending && s.startup.minimumTicks == 0))
+        if (s.collecting || s.progress.state == Stopped)
             return s.progress;
         if (now < s.timing.lastTick) {
             if (pending)
                 s.progress.state = Failed;
             return s.progress;
         }
+        // The owner clock spans operations, even when terminal progress is frozen.
         s.timing.lastTick = now;
         if (!pending)
             return s.progress;
@@ -310,19 +324,17 @@ namespace Horo::Runtime::Ui {
         if (const auto progress = Poll(now); progress.state != LoadCompleted && progress.state != AwaitingComposition)
             return Failure() ? Result<void>::Failure(*Failure()) : Fail<void>(UiErrors::AssetLoadNotReady);
         auto &s = *storage_;
-        if (s.loaded)
-            return Result<void>::Success();
-        auto loaded = s.loading->TakeResult();
-        if (loaded.HasError())
-            return s.Reject(loaded.ErrorValue());
-        s.loaded.emplace(std::move(loaded).Value());
+        if (auto admitted = s.AdmitAssets(); admitted.HasError())
+            return admitted;
         s.progress.state = AwaitingComposition;
         return Result<void>::Success();
     }
 
     /** @copydoc UiScreenTransition::LoadedDocument */
     const CookedUiDocument *UiScreenTransition::LoadedDocument() const noexcept {
-        return storage_ && !storage_->collecting && storage_->loaded ? &storage_->loaded->document : nullptr;
+        if (!storage_ || storage_->collecting || storage_->progress.state != UiScreenTransitionState::AwaitingComposition)
+            return nullptr;
+        return storage_->loaded && storage_->loading && storage_->loading->HasCurrentPublication() ? &storage_->loaded->document : nullptr;
     }
 
     /** @copydoc UiScreenTransition::Prepare */

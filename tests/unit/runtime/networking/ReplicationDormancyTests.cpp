@@ -34,11 +34,17 @@ namespace Horo::Network {
             }
 
             ReplicationDecision Decision(ReplicationSelection status = ReplicationSelection::Selected) const {
-                return {.object = activity.authority.object, .status = status, .cut = cut};
+                return {.object = activity.authority.object,
+                        .status = status,
+                        .cut = cut,
+                        .traffic = ReplicationTraffic::State,
+                        .eligibleSince = cut.tick};
             }
 
-            void Send(ReplicationDormancy &ledger) const {
-                REQUIRE(ledger.CommitSent(cut, activity, Decision()).HasValue());
+            void Send(ReplicationDormancy &ledger, std::uint64_t eligibleSince) const {
+                auto decision = Decision();
+                decision.eligibleSince = eligibleSince;
+                REQUIRE(ledger.CommitSent(cut, activity, decision).HasValue());
             }
 
             ReplicationDormancy Sleeping() {
@@ -47,7 +53,7 @@ namespace Horo::Network {
                 REQUIRE(initial.wake == ReplicationWake::Entry);
                 REQUIRE(initial.fullState);
                 REQUIRE(initial.eligibleSince == cut.tick);
-                Send(ledger);
+                Send(ledger, cut.tick);
                 cut.tick += policy.sleepAfter.value;
                 const auto idle = ledger.Evaluate(cut, activity).Value();
                 REQUIRE(idle.previous == ReplicationFrequency::Reduced);
@@ -79,23 +85,58 @@ namespace Horo::Network {
         CHECK(delayed.eligibleSince == wakeTick);
         CHECK(delayed.required);
         CHECK(delayed.frequency != ReplicationFrequency::Dormant);
-        Send(ledger);
+        Send(ledger, wakeTick);
         CHECK(ledger.CommitSent(cut, activity, Decision()).HasError());
         ++cut.tick;
         CHECK_FALSE(ledger.Evaluate(cut, activity).Value().eligibleSince);
+    }
+
+    TEST_CASE_METHOD(DormancyFixture, "Only a selected state or spawn can retire a required wake", "[network][dormancy]") {
+        auto ledger = Sleeping();
+        const auto wakeTick = ++cut.tick;
+        ++activity.publicationRevision;
+        activity.required = true;
+        auto scheduler = ReplicationScheduler::Create(settings, cut, {1, 100, 4, 100}).Value();
+        const auto select = [&](ReplicationTraffic traffic) {
+            const auto pending = ledger.Evaluate(cut, activity).Value();
+            REQUIRE(pending.eligibleSince == wakeTick);
+            REQUIRE(pending.required);
+            const std::array candidates{ReplicationCandidate{activity.authority.object, traffic, *pending.eligibleSince, 1, 1, 1, 1, 1}};
+            std::array<ReplicationDecision, 1> output{};
+            REQUIRE(scheduler.Schedule(cut, candidates, output).Value().selected == 1);
+            return output.front();
+        };
+        for (auto traffic : {ReplicationTraffic::Cosmetic, ReplicationTraffic::Control}) {
+            const auto unrelated = select(traffic);
+            CHECK(ledger.CommitSent(cut, activity, unrelated).HasError());
+            activity.required = false;
+            ++cut.tick;
+        }
+        SECTION("state update") {
+            const auto update = select(ReplicationTraffic::State);
+            REQUIRE(ledger.CommitSent(cut, activity, update).HasValue());
+        }
+        SECTION("full spawn") {
+            const auto spawn = select(ReplicationTraffic::Spawn);
+            REQUIRE(ledger.CommitSent(cut, activity, spawn).HasValue());
+        }
+        ++cut.tick;
+        const auto clean = ledger.Evaluate(cut, activity).Value();
+        CHECK_FALSE(clean.eligibleSince);
+        CHECK_FALSE(clean.required);
     }
 
     TEST_CASE_METHOD(DormancyFixture, "Distant updates coalesce without resetting cadence and nearby movement accelerates them",
                      "[network][dormancy]") {
         auto ledger = Make();
         REQUIRE(ledger.Evaluate(cut, activity).HasValue());
-        Send(ledger);
+        Send(ledger, cut.tick);
         for (cut.tick = 2; cut.tick < 5; ++cut.tick) {
             ++activity.publicationRevision;
             CHECK_FALSE(ledger.Evaluate(cut, activity).Value().eligibleSince);
         }
         CHECK(ledger.Evaluate(cut, activity).Value().eligibleSince == 5u);
-        Send(ledger);
+        Send(ledger, cut.tick);
         ++cut.tick;
         ++activity.publicationRevision;
         CHECK_FALSE(ledger.Evaluate(cut, activity).Value().eligibleSince);
@@ -105,7 +146,7 @@ namespace Horo::Network {
         CHECK(near.previous == ReplicationFrequency::Reduced);
         CHECK(near.frequency == ReplicationFrequency::Active);
         CHECK(near.eligibleSince == cut.tick);
-        Send(ledger);
+        Send(ledger, cut.tick);
         ++cut.tick;
         activity.proximity = ReplicationProximity::Irrelevant;
         ++activity.publicationRevision;
@@ -143,7 +184,7 @@ namespace Horo::Network {
             CHECK(update.fullState);
         }
         CHECK(ledger.CommitSent(cut, previous, Decision()).HasError());
-        Send(ledger);
+        Send(ledger, cut.tick);
         ++cut.tick;
         CHECK(ledger.Evaluate(cut, previous).HasError());
         CHECK_FALSE(ledger.Evaluate(cut, activity).Value().eligibleSince);
@@ -183,6 +224,42 @@ namespace Horo::Network {
         auto current = ReplicationScheduler::Create(settings, cut, {1, 100, 4, 100}).Value();
         REQUIRE(current.Schedule(cut, candidates, output).Value().selected == 1);
         REQUIRE(ledger.CommitSent(cut, activity, output.front()).HasValue());
+    }
+
+    TEST_CASE_METHOD(DormancyFixture, "Dormancy handoff requires the exact continuous eligibility tick", "[network][dormancy]") {
+        auto ledger = Make();
+        const auto first = ledger.Evaluate(cut, activity).Value();
+        REQUIRE(first.eligibleSince);
+        const auto newer = ++cut.tick;
+        const auto deadline = settings.Profile().maxEligibleStarvationTicks.value;
+        SECTION("a fresh candidate cannot retire an older required update") {}
+        SECTION("different eligibility ticks have the same saturated age") {
+            cut.tick += deadline;
+        }
+        const auto pending = ledger.Evaluate(cut, activity).Value();
+        REQUIRE(pending.required);
+        REQUIRE(pending.fullState);
+        REQUIRE(pending.eligibleSince == first.eligibleSince);
+        const auto select = [&](std::uint64_t since) {
+            auto scheduler = ReplicationScheduler::Create(settings, cut, {1, 100, 4, 100}).Value();
+            const std::array candidates{ReplicationCandidate{activity.authority.object, ReplicationTraffic::State, since, 1, 1, 1, 1, 1}};
+            std::array<ReplicationDecision, 1> output{};
+            REQUIRE(scheduler.Schedule(cut, candidates, output).Value().selected == 1);
+            return output.front();
+        };
+        const auto unrelated = select(newer);
+        const auto current = select(*pending.eligibleSince);
+        if (cut.tick != newer) {
+            CHECK(unrelated.age == deadline);
+            CHECK(current.age == unrelated.age);
+        }
+        CHECK(ledger.CommitSent(cut, activity, unrelated).HasError());
+        REQUIRE(ledger.CommitSent(cut, activity, current).HasValue());
+        ++cut.tick;
+        const auto clean = ledger.Evaluate(cut, activity).Value();
+        CHECK_FALSE(clean.eligibleSince);
+        CHECK_FALSE(clean.required);
+        CHECK_FALSE(clean.fullState);
     }
 
     TEST_CASE_METHOD(DormancyFixture, "Coalescing leaves a deferred object older than a competing fresh publication",
@@ -232,7 +309,7 @@ namespace Horo::Network {
         replacement.authority.localPeer = cut.recipient;
         CHECK(ledger.Evaluate(cut, replacement).HasError());
         CHECK(ledger.Evaluate(cut, activity).Value().eligibleSince == 1u);
-        Send(ledger);
+        Send(ledger, 1);
         cut.tick = std::numeric_limits<std::uint64_t>::max();
         REQUIRE(ledger.Evaluate(cut, activity).Value().frequency == ReplicationFrequency::Dormant);
         ledger.Shutdown();
@@ -243,7 +320,7 @@ namespace Horo::Network {
     TEST_CASE_METHOD(DormancyFixture, "A waiting optional update can become required without a second change", "[network][dormancy]") {
         auto ledger = Make();
         REQUIRE(ledger.Evaluate(cut, activity).HasValue());
-        Send(ledger);
+        Send(ledger, cut.tick);
         ++cut.tick;
         ++activity.publicationRevision;
         CHECK_FALSE(ledger.Evaluate(cut, activity).Value().eligibleSince);
@@ -262,7 +339,8 @@ namespace Horo::Network {
         ++cut.tick;
         CHECK(ledger.Evaluate(cut, old).HasError());
         CHECK(ledger.Evaluate(cut, activity).Value().eligibleSince == promoted.eligibleSince);
-        Send(ledger);
+        REQUIRE(promoted.eligibleSince);
+        Send(ledger, *promoted.eligibleSince);
         ++cut.tick;
         const auto clean = ledger.Evaluate(cut, activity).Value();
         CHECK_FALSE(clean.required);

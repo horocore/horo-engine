@@ -28,8 +28,9 @@ namespace Horo::Audio {
                 return false;
             const auto &actual = registration.acoustics;
             const auto &required = profile.requiredAcoustics;
+            // A null alias can still keep an unrelated activation alive.
             if (!actual)
-                return !required && !registration.acousticOwner;
+                return !required && !registration.acousticOwner && registration.acousticOwner.use_count() == 0;
             if (!registration.acousticOwner || registration.acousticOwner.use_count() == 0 ||
                 !ValidateAudioAcousticProviderCapabilities(*actual) || actual->generation != registration.generation)
                 return false;

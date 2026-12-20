@@ -286,6 +286,35 @@ namespace Horo::Runtime::Ui {
             CHECK(allocationsAfter == allocationsBefore);
         }
 
+        TEST_CASE("Gameplay dispatch retains the admitted request when the caller reuses its slot", "[runtime_ui][actions][router]") {
+            struct ReusingHandler final : UiActionHandler {
+                UiActionRequest slot;
+                UiActionRequest next;
+                bool replyToNext{};
+
+                Result<UiActionResult> Handle(const UiActionRequest &request) override {
+                    slot = next;
+                    return UiActionResult::Handled(replyToNext ? next.id : request.id);
+                }
+            } handler;
+
+            auto router = Router();
+            const auto first = router.Enqueue(Source(), UiGameplayActionCommand{AuthoredId<UiActionId>(5), {}});
+            REQUIRE(first.HasValue());
+            REQUIRE(router.Enqueue(Source(), UiGameplayActionCommand{AuthoredId<UiActionId>(6), {}}).HasValue());
+            handler.slot = router.TryDequeue().Value().value();
+            handler.next = router.TryDequeue().Value().value();
+            SECTION("the handler sees the original request throughout dispatch") {
+                const auto result = router.Dispatch(handler.slot, handler);
+                REQUIRE(result.HasValue());
+                CHECK(result.Value().request == first.Value());
+            }
+            SECTION("a reply for the next command is stale") {
+                handler.replyToNext = true;
+                ExpectError(router.Dispatch(handler.slot, handler), UiErrors::ActionResultStale);
+            }
+        }
+
         TEST_CASE("Action router contains handler failures and reentrant queue access", "[runtime_ui][actions][router]") {
             auto router = Router();
             REQUIRE(router.Enqueue(Source(), UiButtonActionCommand{AuthoredId<UiActionId>(5), {}}).HasValue());

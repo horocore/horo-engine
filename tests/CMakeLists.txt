@@ -680,6 +680,9 @@ add_executable(HoroNetworkRuntimeTests
         unit/runtime/networking/LocalCorrectionPresentationTests.cpp
         unit/runtime/networking/ReplicationInspectionTests.cpp
         unit/runtime/networking/PeerSessionLifecycleTests.cpp
+        unit/runtime/networking/NetworkGameSessionTests.cpp
+        unit/runtime/networking/NetworkPlayerHandoffTests.cpp
+        unit/runtime/networking/NetworkPlayerRosterTests.cpp
         unit/runtime/networking/ReplicationScaleTests.cpp
         unit/runtime/networking/ReplicationWorldLifecycleTests.cpp
         unit/runtime/networking/RpcGameplayDispatchTests.cpp
@@ -695,6 +698,7 @@ target_link_libraries(HoroNetworkRuntimeTests PRIVATE HoroEngine::NetworkRuntime
 horo_register_catch_test(HoroNetworkRuntimeTests LABELS "unit;network;headless")
 add_executable(HoroReplicationStateCaptureTests
         support/AllocationProbe.cpp
+        unit/runtime/networking/ServerHistoricalQueryTests.cpp
         unit/runtime/networking/ReplicationStateCaptureTests.cpp
         unit/runtime/networking/ReplicationCaptureContainerTests.cpp
         unit/runtime/networking/ReplicationCaptureSchedulingTests.cpp
@@ -703,6 +707,8 @@ add_executable(HoroReplicationStateCaptureTests
 target_compile_features(HoroReplicationStateCaptureTests PRIVATE cxx_std_20)
 target_include_directories(HoroReplicationStateCaptureTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(HoroReplicationStateCaptureTests PRIVATE HoroEngine::NetworkRuntime)
+target_link_libraries(HoroReplicationStateCaptureTests PRIVATE HoroEngine::NetworkHistoricalQuery)
+add_dependencies(HoroReplicationStateCaptureTests HoroNetworkHistoricalQueryPublicHeaderConsumer)
 horo_register_catch_test(HoroReplicationStateCaptureTests LABELS "unit;network;headless;replication_capture")
 add_executable(HoroReplicationStateCodecTests
         unit/runtime/networking/ReplicationStateCodecTests.cpp
@@ -810,6 +816,7 @@ if(UNIX)
         COMMAND /bin/sh "${PROJECT_SOURCE_DIR}/tests/integration/network_product_interrupt.sh"
             "$<TARGET_FILE:horo-engine>" ${_interrupt_mode})
     set_tests_properties(HoroNetworkProductInterrupt PROPERTIES TIMEOUT 25 LABELS "integration;network;headless;product"
+        ENVIRONMENT "HORO_TEST_PYTHON=${Python3_EXECUTABLE}"
         RESOURCE_LOCK horo-gns-native-loopback)
     unset(_interrupt_mode)
 endif()
@@ -2155,7 +2162,8 @@ horo_register_catch_test(HoroProjectAssetAuthoredPublicationTests LABELS "unit;a
 add_executable(HoroTerrainAuthoringCookHostTests unit/editor/TerrainAuthoringCookHostTests.cpp
         unit/editor/TerrainAuthoringFoliageCookHostTests.cpp)
 target_compile_features(HoroTerrainAuthoringCookHostTests PRIVATE cxx_std_20)
-target_include_directories(HoroTerrainAuthoringCookHostTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_include_directories(HoroTerrainAuthoringCookHostTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support
+        ${PROJECT_SOURCE_DIR}/src/application/terrain)
 target_link_libraries(HoroTerrainAuthoringCookHostTests PRIVATE HoroEngine::TerrainAuthoringApplication
         HoroEngine::ProjectAssetImportApplication HoroEngine::Platform HoroEngine::PlatformImmutableFileStorage)
 horo_register_catch_test(HoroTerrainAuthoringCookHostTests LABELS "unit;terrain;assets;headless;lifecycle")
@@ -2314,6 +2322,7 @@ add_test(NAME HoroWorldArtifactCodecConsumer COMMAND HoroWorldArtifactCodecConsu
 set_tests_properties(HoroWorldArtifactCodecConsumer PROPERTIES LABELS "unit;world_streaming;headless;ci-windows")
 
 add_executable(HoroWorldStreamingTests
+        support/AllocationProbe.cpp
         unit/runtime/world_streaming/CellAttachmentManifestTests.cpp
         unit/runtime/world_streaming/NetworkStreamingAuthorityTests.cpp
         unit/runtime/world_streaming/OriginFrameTests.cpp
@@ -5849,9 +5858,11 @@ set_tests_properties(HoroAssetPayloadReleaseOrderTests PROPERTIES LABELS "unit;a
 
 add_executable(HoroAssetProviderTests
         unit/runtime/assets/AssetProviderTests.cpp
+        support/AllocationProbe.cpp
 )
 target_compile_features(HoroAssetProviderTests PRIVATE cxx_std_20)
 target_include_directories(HoroAssetProviderTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/support
         ${PROJECT_SOURCE_DIR}/src/runtime/assets/runtime_provider
 )
 target_link_libraries(HoroAssetProviderTests PRIVATE HoroEngine::AssetRuntime HoroEngine::Platform)

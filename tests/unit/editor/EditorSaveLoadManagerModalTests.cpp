@@ -81,17 +81,26 @@ namespace Horo::Editor {
                 Render();
             }
 
-            void Render() {
+            void Render(std::string *text = nullptr) {
                 host.OnUpdate(0.0F);
                 gui.imgui.BeginFrame();
+                if (text)
+                    ImGui::LogToBuffer();
                 host.Draw();
+                if (text) {
+                    *text = GImGui->LogBuffer.c_str();
+                    ImGui::LogFinish();
+                }
                 gui.imgui.EndFrame();
             }
 
-            void SelectFirstSlot(std::string_view name = "Slot") {
-                auto &body = Child("##PlaySaveBody");
-                const auto firstRow = body.GetID(0);
-                ImGui::ActivateItemByID(ImHashStr(name.data(), name.size(), firstRow));
+            void SelectFirstSlot(std::uint8_t generation = 1) {
+                const auto row = Runtime::Test::Entry(1, generation).publication;
+                const auto slot = static_cast<int>(Runtime::PersistentSaveIdentityHash<Runtime::SaveGameSlotIdentityTag>{}(row.slot));
+                const auto version =
+                    static_cast<int>(Runtime::PersistentSaveIdentityHash<Runtime::SlotGenerationIdentityTag>{}(row.generation));
+                const auto scope = ImHashData(&version, sizeof(version), Child("##PlaySaveBody").GetID(slot));
+                ImGui::ActivateItemByID(ImHashStr("##slot", 0, scope));
                 Render();
             }
 
@@ -106,8 +115,8 @@ namespace Horo::Editor {
                 Render();
             }
 
-            void OpenConfirmation(std::string_view name = "Slot") {
-                SelectFirstSlot(name);
+            void OpenConfirmation(std::uint8_t generation = 1) {
+                SelectFirstSlot(generation);
                 const auto parent = host.TopModalId();
                 Press("delete");
                 Render();
@@ -141,17 +150,17 @@ namespace Horo::Editor {
 
         modal.Press(action);
         CHECK_FALSE(binding->saveCommand);
-        const auto admit = [&] {
+        const auto admit = [&](std::uint8_t generation) {
             if (command == PlaySaveCommandKind::Delete) {
-                modal.OpenConfirmation();
+                modal.OpenConfirmation(generation);
                 REQUIRE_FALSE(binding->saveCommand);
                 modal.Press("confirm_delete", "##DeleteBody", "PlayDeleteConfirmation");
             } else {
-                modal.SelectFirstSlot();
+                modal.SelectFirstSlot(generation);
                 modal.Press(action);
             }
         };
-        admit();
+        admit(1);
         REQUIRE(binding->saveCommand);
         REQUIRE(binding->saveCommand->selection);
         CHECK(binding->saveCommand->kind == command);
@@ -169,7 +178,7 @@ namespace Horo::Editor {
         modal.Render();
         modal.Press(action);
         REQUIRE_FALSE(binding->saveCommand);
-        admit();
+        admit(2);
         REQUIRE(binding->saveCommand);
         REQUIRE(binding->saveCommand->selection);
         CHECK(latest->ValidateCommand(firstConsent).HasError());
@@ -180,6 +189,28 @@ namespace Horo::Editor {
         CHECK(binding->saveCommand);
         CHECK(binding->save == &save);
         CHECK(save.ownerCalls == 0);
+    }
+
+    TEST_CASE("Play Save Manager wraps literal slot names and preserves keyboard selection on narrow surfaces",
+              "[editor][save][modal][localization]") {
+        SaveSession save;
+        auto binding = std::make_shared<EditorPlayRuntimeBinding>();
+        binding->save = &save;
+        const auto name = std::string{"##Dünya 100% "} + std::string(96, 'x') + "###son";
+        const auto manager = ProjectSlots(1, 1, name);
+        save.publication = std::make_shared<const PlaySaveSnapshot>(
+            PlaySaveSnapshot{.revision = 1, .availability = PlaySaveAvailability::Ready, .manager = manager});
+        SaveModalDriver modal{binding, "tr-TR", {400, 620}};
+        std::string text;
+        modal.Render(&text);
+        CHECK(text.find(name) != std::string::npos);
+        CHECK(modal.Child("##PlaySaveBody").ScrollMax.x == 0);
+        modal.SelectFirstSlot();
+        modal.Press("load");
+        REQUIRE(binding->saveCommand);
+        REQUIRE(binding->saveCommand->selection);
+        CHECK(binding->saveCommand->kind == PlaySaveCommandKind::Load);
+        CHECK(manager->ValidateCommand(*binding->saveCommand->selection).HasValue());
     }
 
     TEST_CASE("Play Save Manager never retargets a pending delete to another publication", "[editor][save][modal]") {
@@ -236,7 +267,7 @@ namespace Horo::Editor {
         Theme::SetUiScalePercent(150);
         modal.Render();
         const auto parent = modal.host.TopModalId();
-        modal.OpenConfirmation(longName);
+        modal.OpenConfirmation();
         modal.Render();
         CHECK(GImGui->NavId == modal.Control("keep", "##ModalFooter", "PlayDeleteConfirmation"));
         const auto &body = modal.Child("##DeleteBody", "PlayDeleteConfirmation");

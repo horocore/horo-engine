@@ -49,6 +49,20 @@ namespace Horo::Network {
         bool missing{};
     };
 
+    namespace Detail {
+        /** @brief Weak storage identity shared by a bound ledger and its detached local evidence. */
+        struct InputRoleObservation final {
+            std::weak_ptr<const ReplicationRoleState> role;
+            std::uint64_t generation{};
+
+            /** @brief Recheck storage and publication together. @param binding Original grant. @return True only while both match. */
+            [[nodiscard]] bool IsCurrent(const ReplicationRoleBinding &binding) const noexcept {
+                const auto state = role.lock();
+                return state && state->StorageGeneration() == generation && state->IsCurrent(binding);
+            }
+        };
+    }  // namespace Detail
+
     /** @brief Cumulative decision through one tick, including late/lost commands decided as neutral. */
     struct NetworkInputAcknowledgement final {
         Input::SimulationTick throughTick{};
@@ -63,7 +77,7 @@ namespace Horo::Network {
 
             NetworkInputGrant grant_{};
             std::weak_ptr<const Input::GameplayInputFrame[]> ring_;
-            std::optional<std::weak_ptr<const ReplicationRoleState>> role_;
+            std::optional<Detail::InputRoleObservation> role_;
             Input::SimulationTick previousTick_{};
             Input::SimulationTick throughTick_{};
             Input::SimulationTick latestMissingTick_{};
@@ -88,15 +102,20 @@ namespace Horo::Network {
 
         /** @brief Compare live ring identities without exposing or retaining command storage.
          * @param other Another checked cursor.
-         * @return True only while both cursors refer to the same active allocation.
+         * @return True only on the owning thread while the same ring and its original role publication are live.
          */
         [[nodiscard]] bool SameActivation(const NetworkPredictionPosition &other) const noexcept {
-            return !ring_.expired() && !ring_.owner_before(other.ring_) && !other.ring_.owner_before(ring_);
+            if (ring_.expired() || ring_.owner_before(other.ring_) || other.ring_.owner_before(ring_))
+                return false;
+            // Each bound ring has one immutable role binding, even before its next operation observes revocation.
+            return role_.IsCurrent(binding_);
         }
 
     private:
         friend class NetworkInputHistory;
         std::weak_ptr<Input::GameplayInputFrame[]> ring_;
+        Detail::InputRoleObservation role_;
+        ReplicationRoleBinding binding_;
     };
 
     /**
@@ -121,7 +140,7 @@ namespace Horo::Network {
          * @param limits Hard history and wire bounds.
          * @param role Owner-thread authority state or local autonomous projection. Must match the entire grant binding.
          * @return Active ledger or a typed role, policy or allocation failure.
-         * @details Staging does not affect the ledger. Commit of a new revision, shutdown or destruction invalidates
+         * @details Staging does not affect the ledger. A new revision, role move or replacement, shutdown or destruction invalidates
          * every pending command and receipt immediately. The next ledger operation releases the ring and reports
          * ReplicationWorldStale. Subsequent operations report MessageDeliveryTerminal. Start a fresh stream to resume.
          */
@@ -197,6 +216,7 @@ namespace Horo::Network {
         [[nodiscard]] Result<void> Shutdown();
 
     private:
+        friend class ServerHistoricalQuery; /**< Validates server decisions without exporting ledger internals. */
         NetworkInputHistory(const NetworkInputGrant &grant, NetworkInputLimits limits);
         [[nodiscard]] Result<void> Check(const NetworkInputGrant &current, ReplicationExecutionRole expected) const;
         [[nodiscard]] Result<std::size_t> AdmitFrames(Input::SimulationTick first, std::size_t count, std::span<const std::byte> payload);
@@ -206,7 +226,7 @@ namespace Horo::Network {
         std::thread::id owner_;
         NetworkInputGrant grant_;
         NetworkInputLimits limits_;
-        std::optional<std::weak_ptr<const ReplicationRoleState>> role_;
+        std::optional<Detail::InputRoleObservation> role_;
         /** @brief Sole strong owner. Reset on any terminal path also revokes all weak receipt evidence. */
         mutable std::shared_ptr<Input::GameplayInputFrame[]> frames_;
         Input::SimulationTick retired_{};  /**< Last cumulative server decision on either end. */

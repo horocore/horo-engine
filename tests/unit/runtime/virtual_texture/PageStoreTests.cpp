@@ -17,6 +17,7 @@ namespace Horo::VirtualTexture {
             bool failRead{};
             bool damageWrite{};
             CancellationSource *stop{};
+            CancellationToken *callerToken{};
 
             Result<std::optional<std::vector<std::uint8_t>>> Load(std::string_view path, std::size_t,
                                                                   const CancellationToken &) const override {
@@ -37,6 +38,8 @@ namespace Horo::VirtualTexture {
                     entries.at(std::string(path)).back() ^= 1;
                 if (stop)
                     stop->RequestCancellation();
+                if (callerToken)
+                    *callerToken = {};
                 return Result<void>::Success();
             }
         };
@@ -183,15 +186,21 @@ namespace Horo::VirtualTexture {
     TEST_CASE("Cancelled and failed pack writes leave no selected manifest and can retry", "[vtx][store]") {
         CookFixture fixture;
         CancellationSource stop;
+        auto token = stop.Token();
+        SECTION("shutdown and caller token replacement after one pack") {
+            fixture.files.stop = &stop;
+            fixture.files.callerToken = &token;
+        }
         SECTION("second pack fails") {
             fixture.files.failAt = 2;
         }
         SECTION("shutdown after one pack") {
             fixture.files.stop = &stop;
         }
-        REQUIRE(fixture.Cook(stop.Token()).HasError());
+        REQUIRE(fixture.Cook(token).HasError());
         REQUIRE(fixture.files.entries.size() == 1);
         fixture.files.stop = nullptr;
+        fixture.files.callerToken = nullptr;
         fixture.files.failAt = 0;
         REQUIRE(fixture.Cook().HasValue());
         CHECK(fixture.files.entries.size() == 4);
@@ -277,6 +286,11 @@ namespace Horo::VirtualTexture {
         Files staging;
         const Assets::AssetCookCache replacement{staging};
         CancellationSource stop;
+        auto token = stop.Token();
+        SECTION("shutdown and caller token replacement during rebuild") {
+            staging.stop = &stop;
+            staging.callerToken = &token;
+        }
         SECTION("read error is not corruption") {
             fixture.files.failRead = true;
         }
@@ -294,7 +308,22 @@ namespace Horo::VirtualTexture {
             CHECK(fixture.files.entries.empty());
             return;
         }
-        const auto failed = RecoverPageCache(*expected, fixture.cache, replacement, stop.Token());
+        SECTION("distinct cache views cannot stage partial packs in the current storage") {
+            const Assets::AssetCookCache alias{fixture.files};
+            const auto loads = fixture.files.loads;
+            const auto stores = fixture.files.stores;
+            fixture.files.failAt = stores + 2;
+            const auto rejected = RecoverPageCache(*expected, fixture.cache, alias);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == ImportErrors::InvalidSource.code.Value());
+            CHECK(fixture.files.loads == loads);
+            CHECK(fixture.files.stores == stores);
+            CHECK(fixture.files.entries.empty());
+            REQUIRE(RecoverPageCache(*expected, fixture.cache, replacement).HasValue());
+            CHECK(staging.entries == canonical);
+            return;
+        }
+        const auto failed = RecoverPageCache(*expected, fixture.cache, replacement, token);
         REQUIRE(failed.HasError());
         CHECK(fixture.files.entries.empty());
         if (fixture.files.failRead) {
@@ -307,7 +336,10 @@ namespace Horo::VirtualTexture {
             return;
         }
         fixture.files.failRead = false;
+        if (staging.stop)
+            CHECK(staging.entries.size() == 1);
         staging.stop = nullptr;
+        staging.callerToken = nullptr;
         staging.failAt = 0;
         REQUIRE(RecoverPageCache(*expected, fixture.cache, replacement).HasValue());
         CHECK(staging.entries == canonical);
@@ -350,6 +382,34 @@ namespace Horo::VirtualTexture {
         REQUIRE(replacement->packs.size() == full->packs.size());
         for (std::size_t pack = 0; pack < full->packs.size(); ++pack)
             CHECK(replacement->packs[pack].envelope == full->packs[pack].envelope);
+    }
+
+    TEST_CASE("Texture producer retries a stale second edit against the latest lease", "[vtx][producer]") {
+        ProducerFixture source;
+        const auto initial = source.Capture().Value();
+        const std::array firstPixel{std::byte{23}};
+        const std::array lastPixel{std::byte{59}};
+        const auto first = initial->ReplaceRegion(source.base, source.next, {0, 0, 1, 1, firstPixel}).Value();
+        auto finalRevision = source.next;
+        ++finalRevision.operation;
+        ++finalRevision.sourceRevision;
+        const TextureRegionUpdate lastEdit{128, 0, 1, 1, lastPixel};
+        const auto stale = first->ReplaceRegion(source.base, finalRevision, lastEdit);
+        REQUIRE(stale.HasError());
+        CHECK(stale.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        CHECK(source.files.stores == 0);
+
+        const auto second = first->ReplaceRegion(source.next, finalRevision, lastEdit).Value();
+        CHECK(initial->Revision() == source.base);
+        CHECK(first->Revision() == source.next);
+        const auto edited = second->Cook(finalRevision, source.profile, source.options, source.cache).Value();
+        CookFixture expected;
+        expected.pixels.front() = firstPixel.front();
+        expected.pixels.back() = lastPixel.front();
+        expected.request.sourceRevision = finalRevision.sourceRevision;
+        const auto full =
+            CookPageGeneration(expected.request, finalRevision.sourceRevision, expected.profile, expected.options, expected.cache).Value();
+        CHECK(edited->manifest.envelope == full->manifest.envelope);
     }
 
     TEST_CASE("Texture producer edits preserve exact multi-row RGBA offsets and wrapped borders", "[vtx][producer]") {

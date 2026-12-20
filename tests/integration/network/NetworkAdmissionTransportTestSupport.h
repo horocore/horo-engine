@@ -5,6 +5,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -17,6 +18,10 @@ namespace Horo::Network::AdmissionTests {
         NetworkTransportConfig config;
         NetworkTransportStats stats;
         ConnectionHandle lastOtherClosed;
+        ConnectionHandle queried;
+        std::optional<std::uint32_t> ping;
+        std::size_t queries{};
+        bool failStats{};
         bool initialized{};
         bool listening{};
         bool open{};
@@ -149,8 +154,15 @@ namespace Horo::Network::AdmissionTests {
             return link_->ends[side_].stats;
         }
 
-        Result<NetworkConnectionStats> ConnectionStats(ConnectionHandle) const override {
-            return Result<NetworkConnectionStats>::Success({});
+        Result<NetworkConnectionStats> ConnectionStats(ConnectionHandle connection) const override {
+            auto &endpoint = link_->ends[side_];
+            ++endpoint.queries;
+            endpoint.queried = connection;
+            if (endpoint.failStats)
+                throw std::runtime_error("diagnostic provider failure");
+            if (!endpoint.open || endpoint.connection != connection)
+                return Result<NetworkConnectionStats>::Failure(MakeError(NetworkErrors::TransportHandleInvalid));
+            return Result<NetworkConnectionStats>::Success({.pingMilliseconds = endpoint.ping});
         }
 
         TransportCapabilities Capabilities() const noexcept override {

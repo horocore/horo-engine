@@ -110,6 +110,7 @@ namespace Horo::Runtime {
         [[nodiscard]] std::span<const SceneCellAttachmentStatus> ActiveStatus() const noexcept;
 
     private:
-        std::shared_ptr<Detail::SceneCellAttachmentState> state_;
+        // Shutdown relinquishes this admission pin. Active and prepared candidates hold their own references.
+        mutable std::shared_ptr<Detail::SceneCellAttachmentState> state_;
     };
 }  // namespace Horo::Runtime

@@ -541,7 +541,7 @@ namespace Horo::Editor {
         const auto geometry = DrawPreviewGeometry(document, start, available);
         ImGui::InvisibleButton("canvas_interaction", available);
         if (m_gesture &&
-            (m_gesture->document != document.identity.instance || m_gesture->state != document.state ||
+            (!ImGui::IsMousePosValid() || m_gesture->document != document.identity.instance || m_gesture->state != document.state ||
              m_gesture->element != document.selection || m_gesture->selectionRevision != document.selectionRevision ||
              m_gesture->presentation != state || m_gesture->scale != geometry.scale || m_gesture->viewportExtent.x != viewportExtent.x ||
              m_gesture->viewportExtent.y != viewportExtent.y || m_gesture->origin.x != geometry.origin.x ||

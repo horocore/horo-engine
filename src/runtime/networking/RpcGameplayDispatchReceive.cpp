@@ -319,7 +319,8 @@ namespace Horo::Network {
                           event.sender,
                           event.direction,
                           event.delivery,
-                          event.tick};
+                          event.tick,
+                          event.target};
         event.outcome = NetworkRpcOutcome::Rejected;
         if (const auto current = RevalidateAdmission(candidate, target, context.ownerTick, revision); current.HasError())
             return current;
@@ -351,6 +352,9 @@ namespace Horo::Network {
             ValidateLive(peer, *object, *binding->descriptor, recipient, context.ownerTick, Runtime::RuntimePhase::NetworkPoll, entity);
         if (live.HasError())
             return Result<AdmittedInvocation>::Failure(live.ErrorValue());
+        event.target = binding->descriptor->target;
+        if (event.direction == RpcDirection::AuthorityToClient)
+            event.recipient = peer.localRecipient;
         const auto scope = CheckReplay(peer, identity, *binding->descriptor, sequence);
         if (scope.HasError()) {
             if (scope.ErrorValue().code.Value() == NetworkErrors::MessageDeliveryInvalid.code.Value())
@@ -361,7 +365,7 @@ namespace Horo::Network {
         if (const auto charged = ChargeRate(peer, *binding->descriptor, context.ownerTick); charged.HasError())
             return Result<AdmittedInvocation>::Failure(charged.ErrorValue());
         // Adapter callbacks can revoke bindings. Pin their code and storage through decoding.
-        const auto pinnedRole = object->role->Snapshot();
+        const auto pinnedRole = object->Publication();
         if (pinnedRole.HasError())
             return Result<AdmittedInvocation>::Failure(pinnedRole.ErrorValue());
         return Result<AdmittedInvocation>::Success(
@@ -370,7 +374,7 @@ namespace Horo::Network {
 
     /** @copydoc RpcGameplayDispatch::RevalidateAdmission */
     Result<void> RpcGameplayDispatch::RevalidateAdmission(const Pending &command, const AdmittedInvocation &target,
-                                                          const std::uint64_t nowTick, const std::uint64_t revision) const {
+                                                          const std::uint64_t nowTick, const std::uint64_t revision) {
         if (stopped_ || revision != revocationRevision_ || command.cancellation.IsCancellationRequested() || target.live.IsRevoked())
             return Result<void>::Failure(MakeError(NetworkErrors::GameplayDispatchRejected));
         Runtime::EntityRef entity;
@@ -378,7 +382,7 @@ namespace Horo::Network {
                                               Runtime::RuntimePhase::NetworkPoll, entity);
             current.HasError())
             return Result<void>::Failure(current.ErrorValue());
-        if (const auto currentRole = target.object.role->Snapshot();
+        if (const auto currentRole = target.object.Publication();
             currentRole.HasError() || currentRole.Value() != command.role || entity != command.entity)
             return Result<void>::Failure(MakeError(NetworkErrors::RpcPermissionDenied));
         return Result<void>::Success();

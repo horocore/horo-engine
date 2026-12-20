@@ -11,9 +11,9 @@ namespace Horo::Editor {
     namespace {
         namespace WS = WorldStreaming;
 
-        /** @brief Draws one localized shared action without allowing a second action to overwrite the first. */
+        /** @brief Keeps navigation bound to the action and enclosing layer ID across locale changes. */
         bool Action(const char *key, const bool enabled, const EditorGuiContext &context) {
-            const auto label = context.localization.Get("editor", key);
+            const auto label = context.localization.Get("editor", key) + "###" + key;
             return Ui::Button(
                 {.label = label.c_str(), .variant = Ui::ButtonVariant::Secondary, .enabled = enabled, .font = context.theme.fonts.sans});
         }

@@ -2,6 +2,7 @@
 
 #include "Horo/Runtime/Ui/UiDocumentSerialization.h"
 
+#include <cstdint>
 #include <nlohmann/json.hpp>
 
 namespace Horo::Runtime::Ui::SerializationInternal {
@@ -13,6 +14,9 @@ namespace Horo::Runtime::Ui::SerializationInternal {
     [[nodiscard]] std::string EncodeUiId(const SerializedUiId &bytes);
 
     [[nodiscard]] Result<double> ReadFiniteNumber(const Json &value);
+
+    /** @brief Reads a signed integer without narrowing an unsigned JSON magnitude outside the signed range. */
+    [[nodiscard]] Result<std::int64_t> ReadSignedInteger(const Json &value, const ErrorCodeDescriptor &invalid);
 
     template <typename Integer> [[nodiscard]] Result<Integer> ReadUnsigned(const Json &value);
 

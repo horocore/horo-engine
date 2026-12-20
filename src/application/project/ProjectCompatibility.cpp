@@ -164,6 +164,9 @@ namespace Horo::Application {
         Result<Json> ParseJson(const std::string_view contents, const bool legacy = false) {
             if (contents.empty() || contents.size() > (legacy ? kMaximumMetadataBytes : 1024U * 1024U))
                 return Result<Json>::Failure(MetadataError(ProjectErrors::MetadataSizeInvalid));
+            // A raw NUL terminates the JSON lexer early even if more captured bytes follow.
+            if (contents.find('\0') != std::string_view::npos)
+                return Result<Json>::Failure(MetadataError(ProjectErrors::MetadataInvalidJson));
             ParserState state;
             if (legacy) {
                 state.maximumDepth = kMaximumDepth;

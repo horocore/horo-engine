@@ -483,8 +483,11 @@ namespace Horo::Editor {
             return Result<void>::Failure(latest.ErrorValue());
         if (explicitRecord && (!latest.Value() || *explicitRecord != *latest.Value()))
             return Failure(UiCanvasDocumentErrors::Conflict);
-        if (!latest.Value())
+        if (!latest.Value()) {
+            acceptedRecovery_.reset();
+            recoveredState_ = {};
             return Result<void>::Success();
+        }
         const auto &record = *latest.Value();
         const bool owned = record.sessionOwner == sessionOwner && record.sessionGeneration == identity_.instance.Value();
         if (!explicitRecord && !owned && (!acceptedRecovery_ || *acceptedRecovery_ != record))

@@ -404,6 +404,8 @@ namespace Horo::Audio {
         // A late first attachment must not pin a generation after worker failure, cancellation or shutdown.
         if (closed_ || state->portIssued || !slots_[handle.slot - 1].CanAttach())
             return Result<AudioStreamRenderPort>::Failure(MakeError(AudioErrors::VoiceAdmissionClosed));
+        // Suspension belongs to the previous consumer. Keep a detached stream idle until admission succeeds.
+        state->transport.fillsSuspended.store(false);
         state->portIssued = true;
         state->retainedPort = retained;
         return Result<AudioStreamRenderPort>::Success(AudioStreamRenderPort(state, retained));

@@ -4,21 +4,42 @@
 
 #include <algorithm>
 #include <string>
+#include <string_view>
 
 namespace Horo::VirtualTexture {
     namespace {
         constexpr std::array<std::uint8_t, 4> Header{'V', 'T', 'R', '1'};
 
+        /** @brief Anchor diagnostics to the authored asset even when the resolver supplied a different source. */
+        Error FieldError(const TextureReference &reference, const ErrorCodeDescriptor &descriptor, const std::string_view path,
+                         const std::string_view reason) {
+            const auto source = reference.asset.ToString();
+            auto error = MakeError(descriptor, source + " " + std::string{reason});
+            error.diagnostics.push_back({.code = DiagnosticCode{descriptor.code.Value()},
+                                         .message = std::string{reason},
+                                         .location = {.source = source},
+                                         .path = std::string{path}});
+            return error;
+        }
+
+        Error MissingSource(const TextureReference &reference) {
+            return FieldError(reference, ImportErrors::InvalidSource, "/asset", "No matching texture source.");
+        }
+
         /** @brief Keep the persisted enum domain closed in both directions. */
         Result<void> ValidateField(const TextureReference &reference) {
+            using Return = Result<void>;
             if (!reference.asset.IsValid())
-                return Result<void>::Failure(MakeError(ImportErrors::InvalidSource, "Select a nonzero virtual texture asset ID."));
-            if (reference.semantic > Semantic::TangentNormal || reference.address > AddressMode::Repeat ||
-                reference.mips > MipPolicy::FullChain ||
-                (reference.required != TextureTier::Atlas && reference.required != TextureTier::Sparse))
-                return Result<void>::Failure(
-                    MakeError(ImportErrors::Unsupported,
-                              reference.asset.ToString() + " Invalid VTR1 semantic, addressing, mip policy or required tier."));
+                return Return::Failure(
+                    FieldError(reference, ImportErrors::InvalidSource, "/asset", "Select a nonzero virtual texture asset ID."));
+            if (reference.semantic > Semantic::TangentNormal)
+                return Return::Failure(FieldError(reference, ImportErrors::Unsupported, "/semantic", "Invalid VTR1 sampling semantic."));
+            if (reference.address > AddressMode::Repeat)
+                return Return::Failure(FieldError(reference, ImportErrors::Unsupported, "/address", "Invalid VTR1 address mode."));
+            if (reference.mips > MipPolicy::FullChain)
+                return Return::Failure(FieldError(reference, ImportErrors::Unsupported, "/mips", "Invalid VTR1 mip policy."));
+            if (reference.required != TextureTier::Atlas && reference.required != TextureTier::Sparse)
+                return Return::Failure(FieldError(reference, ImportErrors::Unsupported, "/required", "Select an atlas or sparse tier."));
             return Result<void>::Success();
         }
     }  // namespace
@@ -60,8 +81,8 @@ namespace Horo::VirtualTexture {
                                                const std::uint64_t currentSourceRevision, const TargetProfile &profile,
                                                const TextureTier admitted) {
         using Return = Result<ImportPlan>;
-        if (!source)
-            return Return::Failure(MakeError(ImportErrors::InvalidSource, reference.asset.ToString() + " No matching texture source."));
+        if (!source || source->asset != reference.asset)
+            return Return::Failure(MissingSource(reference));
         auto plan = ValidateImport(*source, currentSourceRevision, profile);
         if (plan.HasError())
             return plan;
@@ -75,16 +96,17 @@ namespace Horo::VirtualTexture {
         if (auto valid = ValidateField(reference); valid.HasError())
             return valid;
         if (image.asset != reference.asset)
-            return Result<void>::Failure(
-                MakeError(ImportErrors::InvalidSource, reference.asset.ToString() + " No matching texture source."));
+            return Result<void>::Failure(MissingSource(reference));
         if (admitted != reference.required)
+            return Result<void>::Failure(FieldError(reference, ImportErrors::Unsupported, "/required", "Required tier is not admitted."));
+        if (reference.semantic != image.settings.semantic)
             return Result<void>::Failure(
-                MakeError(ImportErrors::Unsupported, reference.asset.ToString() + " Required tier is not admitted."));
-        if (reference.semantic != image.settings.semantic || reference.address != image.settings.address ||
-            reference.mips != image.settings.mips)
+                FieldError(reference, ImportErrors::Unsupported, "/semantic", "Sampling semantic differs from the source."));
+        if (reference.address != image.settings.address)
             return Result<void>::Failure(
-                MakeError(ImportErrors::Unsupported,
-                          reference.asset.ToString() + " Sampling intent does not match the selected source settings."));
+                FieldError(reference, ImportErrors::Unsupported, "/address", "Address mode differs from the source."));
+        if (reference.mips != image.settings.mips)
+            return Result<void>::Failure(FieldError(reference, ImportErrors::Unsupported, "/mips", "Mip policy differs from the source."));
         return Result<void>::Success();
     }
 }  // namespace Horo::VirtualTexture

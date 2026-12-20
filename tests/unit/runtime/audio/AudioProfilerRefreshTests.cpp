@@ -80,6 +80,39 @@ namespace Horo::Audio {
             CHECK(frame.counters[Failures] == 2);
         }
 
+        TEST_CASE("Impossible queue depths preserve profiler readings and the event loss cursor", "[audio][profiler][refresh]") {
+            constexpr auto Events = static_cast<std::size_t>(AudioMetricGauge::EventQueueDepth);
+            constexpr auto Commands = static_cast<std::size_t>(AudioMetricGauge::CommandQueueDepth);
+            AudioMetrics metrics{1, true};
+            AudioProfilerFrame frame;
+            REQUIRE(metrics.ObserveEventQueue(1, {.depth = MaximumAudioEventSlots, .droppedTelemetry = 3}));
+            REQUIRE(metrics.ObserveCommandQueue({MaximumAudioCommandSlots, MaximumAudioCommandSlots}));
+            REQUIRE(metrics.Publish());
+            REQUIRE(metrics.TryRefresh(frame));
+            CHECK(frame.gauges[Events].state == Current);
+            CHECK(frame.gauges[Commands].state == Current);
+            CHECK(frame.eventDrops == 3);
+
+            CHECK_FALSE(metrics.ObserveEventQueue(2, {.depth = MaximumAudioEventSlots + 1, .droppedTelemetry = 20}));
+            CHECK_FALSE(metrics.ObserveCommandQueue({MaximumAudioCommandSlots + 1, 0}));
+            CHECK_FALSE(metrics.ObserveCommandQueue({0, MaximumAudioCommandSlots + 1}));
+            REQUIRE(metrics.Publish());
+            REQUIRE(metrics.TryRefresh(frame));
+            CHECK(frame.invalidObservations == 3);
+            CHECK(frame.gauges[Events].state == Stale);
+            CHECK(frame.gauges[Events].value == MaximumAudioEventSlots);
+            CHECK(frame.gauges[Commands].state == Stale);
+            CHECK(frame.gauges[Commands].value == 2 * MaximumAudioCommandSlots);
+            CHECK(frame.eventDrops == 0);
+
+            REQUIRE(metrics.ObserveEventQueue(1, {.depth = 1, .droppedTelemetry = 4}));
+            REQUIRE(metrics.Publish());
+            REQUIRE(metrics.TryRefresh(frame));
+            CHECK(frame.eventDrops == 1);
+            CHECK(frame.gauges[Events].state == Current);
+            CHECK(frame.gauges[Events].value == 1);
+        }
+
         TEST_CASE("Profiler reports source loss separately from skipped revisions and coalescing", "[audio][profiler][refresh]") {
             AudioMetrics metrics{7, true};
             AudioProfilerFrame frame;

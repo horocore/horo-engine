@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
 #include <memory>
 #include <numeric>
 #include <string_view>
@@ -12,12 +13,6 @@
 
 namespace Horo::PCG {
     namespace {
-        constexpr std::size_t GraphEnvelopeBytes = 46;
-        constexpr std::size_t EncodedNodeHeaderBytes = 26;
-        constexpr std::size_t EncodedPinHeaderBytes = 12;
-        constexpr std::size_t EncodedEdgeBytes = 40;
-        constexpr std::size_t EncodedInputHeaderBytes = 26;
-
         template <typename T> [[nodiscard]] Result<T> Rejected(const ErrorCodeDescriptor &descriptor) {
             return Result<T>::Failure(MakeError(descriptor));
         }
@@ -145,32 +140,27 @@ namespace Horo::PCG {
 
         [[nodiscard]] bool FitsEncodedSource(const PCGGraphSourceData &data, const std::size_t maximumBytes) noexcept {
             std::size_t remaining = maximumBytes;
-            if (!ConsumeEncodedBytes(remaining, GraphEnvelopeBytes))
+            if (!ConsumeEncodedBytes(remaining, Detail::GraphEnvelopeBytes))
                 return false;
             for (const PCGGraphNode &node : data.nodes) {
-                if (!ConsumeEncodedBytes(remaining, EncodedNodeHeaderBytes) || !ConsumeEncodedBytes(remaining, node.payload.size()))
+                if (!ConsumeEncodedBytes(remaining, Detail::EncodedNodeHeaderBytes) || !ConsumeEncodedBytes(remaining, node.payload.size()))
                     return false;
                 for (const PCGGraphPin &pin : node.pins) {
                     const std::size_t defaultBytes = pin.defaultValue.has_value() ? EncodedValueBytes(*pin.defaultValue) : 0;
-                    if (!ConsumeEncodedBytes(remaining, EncodedPinHeaderBytes + defaultBytes))
+                    if (!ConsumeEncodedBytes(remaining, Detail::EncodedPinHeaderBytes + defaultBytes))
                         return false;
                 }
             }
-            if (data.edges.size() > remaining / EncodedEdgeBytes || !ConsumeEncodedBytes(remaining, data.edges.size() * EncodedEdgeBytes))
+            if (data.edges.size() > remaining / Detail::EncodedEdgeBytes ||
+                !ConsumeEncodedBytes(remaining, data.edges.size() * Detail::EncodedEdgeBytes))
                 return false;
             for (const PCGExposedInput &input : data.exposedInputs) {
                 const std::size_t valueBytes = EncodedValueBytes(input.defaultValue);
-                if (!ConsumeEncodedBytes(remaining, EncodedInputHeaderBytes + input.key.size() + valueBytes))
+                if (!ConsumeEncodedBytes(remaining, Detail::EncodedInputHeaderBytes + input.key.size() + valueBytes))
                     return false;
             }
             return true;
         }
-
-        enum class NodeSupportState : std::uint8_t {
-            Supported,
-            Unknown,
-            VersionUnsupported
-        };
 
         [[nodiscard]] Result<std::vector<PCGNodeTypeSupport>> PrepareNodeSupport(const std::span<const PCGNodeTypeSupport> support) {
             if (support.size() > PCGGraphSourceHardLimits::NodeTypes)
@@ -187,12 +177,24 @@ namespace Horo::PCG {
             return Result<std::vector<PCGNodeTypeSupport>>::Success(std::move(sorted));
         }
 
-        [[nodiscard]] NodeSupportState FindNodeSupport(const PCGGraphNode &node, std::span<const PCGNodeTypeSupport> support) {
-            using enum NodeSupportState;
-            const auto found = std::ranges::lower_bound(support, node.type, {}, &PCGNodeTypeSupport::type);
-            if (found == support.end() || found->type != node.type)
-                return Unknown;
-            return node.version >= found->minimumVersion && node.version <= found->maximumVersion ? Supported : VersionUnsupported;
+        /** @brief Locates the authored node without retaining the host catalog or interpreting provider payloads. */
+        [[nodiscard]] Result<void> NodeSupportFailure(const GraphGeneration generation, const PCGGraphNode &node,
+                                                      const PCGNodeTypeSupport *support) {
+            auto message = std::format("Node {} requires type {} version {}.{}. ", node.id.Value(), node.type.Value(), node.version.major,
+                                       node.version.minor);
+            if (support)
+                message += std::format("The provider supports versions {}.{} to {}.{}.", support->minimumVersion.major,
+                                       support->minimumVersion.minor, support->maximumVersion.major, support->maximumVersion.minor);
+            else
+                message += "Install the missing provider or preserve the node for inert authoring.";
+            auto error =
+                MakeError(support ? PCGErrors::GraphSourceVersionUnsupported : PCGErrors::GraphNodeTypeUnknown, std::move(message));
+            error.diagnostics.push_back({.code = DiagnosticCode{error.code.Value()},
+                                         .severity = DiagnosticSeverity::Error,
+                                         .message = error.message,
+                                         .location = {.source = std::format("pcg://graph/{}/revision/{}/node/{}", generation.graph.Value(),
+                                                                            generation.revision.Value(), node.id.Value())}});
+            return Result<void>::Failure(std::move(error));
         }
 
         struct PinReference final {
@@ -208,7 +210,24 @@ namespace Horo::PCG {
             return found == pins.end() || found->pin != id ? nullptr : std::to_address(found);
         }
 
-        [[nodiscard]] Result<void> ValidateNodeContract(const PCGGraphNode &node, const PCGUnknownNodePolicy unknownNodePolicy,
+        /** @brief Distinguishes absent providers eligible for inert preservation from unsupported node versions. */
+        [[nodiscard]] Result<void> ValidateNodeSupport(const GraphGeneration generation, const PCGGraphNode &node,
+                                                       const PCGUnknownNodePolicy unknownNodePolicy,
+                                                       const std::span<const PCGNodeTypeSupport> nodeSupport,
+                                                       std::size_t &unknownNodeCount) {
+            const auto support = std::ranges::lower_bound(nodeSupport, node.type, {}, &PCGNodeTypeSupport::type);
+            if (support == nodeSupport.end() || support->type != node.type) {
+                if (unknownNodePolicy == PCGUnknownNodePolicy::Reject)
+                    return NodeSupportFailure(generation, node, nullptr);
+                ++unknownNodeCount;
+            } else if (node.version < support->minimumVersion || node.version > support->maximumVersion) {
+                return NodeSupportFailure(generation, node, std::to_address(support));
+            }
+            return Result<void>::Success();
+        }
+
+        [[nodiscard]] Result<void> ValidateNodeContract(const GraphGeneration generation, const PCGGraphNode &node,
+                                                        const PCGUnknownNodePolicy unknownNodePolicy,
                                                         const std::span<const PCGNodeTypeSupport> nodeSupport,
                                                         const PCGGraphSourceLimits &limits, std::size_t &unknownNodeCount) {
             if (node.pins.size() > limits.maximumPinsPerNode || node.payload.size() > limits.maximumNodePayloadBytes)
@@ -216,15 +235,7 @@ namespace Horo::PCG {
             if (!node.id.IsValid() || !node.type.IsValid() || !node.version.IsValid())
                 return Rejected<void>(PCGErrors::GraphSourceMalformed);
 
-            const NodeSupportState support = FindNodeSupport(node, nodeSupport);
-            if (support == NodeSupportState::VersionUnsupported)
-                return Rejected<void>(PCGErrors::GraphSourceVersionUnsupported);
-            if (support == NodeSupportState::Unknown) {
-                if (unknownNodePolicy == PCGUnknownNodePolicy::Reject)
-                    return Rejected<void>(PCGErrors::GraphNodeTypeUnknown);
-                ++unknownNodeCount;
-            }
-            return Result<void>::Success();
+            return ValidateNodeSupport(generation, node, unknownNodePolicy, nodeSupport, unknownNodeCount);
         }
 
         [[nodiscard]] Result<void> ValidatePinContract(PCGGraphPin &pin) {
@@ -270,7 +281,8 @@ namespace Horo::PCG {
             std::vector<PinReference> references;
             references.reserve(std::min(limits.maximumTotalPins, data.nodes.size() * std::min(limits.maximumPinsPerNode, std::size_t{4})));
             for (PCGGraphNode &node : data.nodes) {
-                if (auto valid = ValidateNodeContract(node, context.unknownNodePolicy, nodeSupport.Value(), limits, unknownNodeCount);
+                if (auto valid = ValidateNodeContract(data.generation, node, context.unknownNodePolicy, nodeSupport.Value(), limits,
+                                                      unknownNodeCount);
                     valid.HasError())
                     return Result<std::vector<PinReference>>::Failure(valid.ErrorValue());
                 if (auto appended = AppendNodePins(node, limits, references); appended.HasError())

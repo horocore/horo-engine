@@ -1,3 +1,4 @@
+#include "AllocationProbe.h"
 #include "Horo/Terrain/TerrainSourceImport.h"
 
 #include <algorithm>
@@ -126,6 +127,49 @@ namespace Horo::Terrain {
         };
     }  // namespace
 
+    TEST_CASE("Terrain replacement allocation failures leave the published source available for retry", "[terrain][import]") {
+        const auto heights = Bytes({1, 0, 2, 0, 3, 0, 4, 0});
+        const auto weights = Bytes({1, 1, 1, 1});
+        const auto holes = Bytes({0, 0, 1, 0});
+        TerrainSourceDocument document;
+        auto initial = NormalizeTerrainSource(Request(heights, TerrainRasterFormat::RawU16), {});
+        REQUIRE(initial.HasValue());
+        REQUIRE(document.Publish(std::move(initial).Value(), std::nullopt).HasValue());
+        const auto prior = document.Current()->revision;
+        auto replacement = Request(heights, TerrainRasterFormat::RawU16, 2);
+        replacement.weights = {Raster(weights, TerrainRasterFormat::RawU8)};
+        replacement.holes = Raster(holes, TerrainRasterFormat::RawU8);
+
+        // Visit every allocation on the successful path without assuming the allocator's exact request count.
+        const CancellationToken cancellation{};
+        std::size_t allocations{};
+        {
+            Tests::AllocationProbe::ScopedMeasurement probe;
+            auto measured = NormalizeTerrainSource(replacement, cancellation);
+            allocations = probe.Snapshot().requests;
+            REQUIRE(measured.HasValue());
+        }
+        REQUIRE(allocations > 0);
+        for (std::size_t index = 0; index < allocations; ++index) {
+            CAPTURE(index);
+            const auto failed = [&] {
+                Tests::AllocationProbe::ScopedFailure fail(index);
+                return NormalizeTerrainSource(replacement, cancellation);
+            }();
+            RequireError(failed, TerrainSourceErrors::LimitExceeded);
+            REQUIRE(document.Current());
+            CHECK(document.Current()->revision == prior);
+            CHECK(document.Current()->weights.empty());
+            CHECK(document.Current()->holes.empty());
+        }
+        auto retry = NormalizeTerrainSource(replacement, cancellation);
+        REQUIRE(retry.HasValue());
+        REQUIRE(document.Publish(std::move(retry).Value(), prior).HasValue());
+        CHECK(document.Current()->revision == replacement.revision);
+        CHECK(document.Current()->weights.size() == weights.size());
+        CHECK(document.Current()->holes.size() == holes.size());
+    }
+
     TEST_CASE("Raw height, weights and holes normalize into one canonical increasing-Z grid", "[terrain][import]") {
         const auto height = Bytes({1, 0, 2, 0, 3, 0, 4, 0});
         const auto first = Bytes({1, 0, 4, 2});
@@ -198,6 +242,69 @@ namespace Horo::Terrain {
         RequireError(NormalizeTerrainSource(request, {}), TerrainSourceErrors::DecoderFailed);
         request.decoder = std::make_shared<NonStandardThrowingDecoder>();
         RequireError(NormalizeTerrainSource(request, {}), TerrainSourceErrors::DecoderFailed);
+    }
+
+    TEST_CASE("External terrain raster probes must fit their channel before decoding", "[terrain][import][probe]") {
+        const auto bytes = Bytes({1, 0, 2, 0, 3, 0, 4, 0});
+        auto request = Request(bytes, TerrainRasterFormat::RawU16);
+        auto external = Raster(bytes, TerrainRasterFormat::External);
+        external.formatId = "test.role";
+        TerrainRasterDecodeInfo info;
+        SECTION("height requires at least sixteen bits") {
+            request.height = external;
+            info = {TerrainRasterFormat::RawU8, 4};
+        }
+        SECTION("weights cannot be floating point") {
+            request.weights = {external};
+            info = {TerrainRasterFormat::RawF32, 16};
+        }
+        SECTION("holes require exactly eight bits") {
+            request.holes = external;
+            info = {TerrainRasterFormat::RawU16, 8};
+        }
+        request.decoder = std::make_shared<InvalidProbeDecoder>(info);
+        RequireError(NormalizeTerrainSource(request, {}), TerrainSourceErrors::UnsupportedFormat);
+    }
+
+    TEST_CASE("Terrain cancellation between decoder calls prevents further channel work", "[terrain][import][probe]") {
+        struct StoppingDecoder final : ITerrainRasterDecoder {
+            CancellationSource stop;
+            bool cancelAtProbe{};
+            mutable int probes{};
+            mutable int decodes{};
+
+            Result<TerrainRasterDecodeInfo> Probe(const TerrainRasterInput &, const CancellationToken &) const override {
+                ++probes;
+                if (cancelAtProbe)
+                    stop.RequestCancellation();
+                return Result<TerrainRasterDecodeInfo>::Success({TerrainRasterFormat::RawU16, 8});
+            }
+
+            Result<void> DecodeInto(const TerrainRasterInput &, std::span<std::byte> output, const CancellationToken &) const override {
+                ++decodes;
+                std::ranges::fill(output, std::byte{1});
+                stop.RequestCancellation();
+                return Result<void>::Success();
+            }
+        };
+
+        auto decoder = std::make_shared<StoppingDecoder>();
+        const auto bytes = Bytes({1, 0, 2, 0, 3, 0, 4, 0});
+        auto request = Request(bytes, TerrainRasterFormat::External);
+        request.height.formatId = "test.constant-u16";
+        request.weights = {request.height};
+        request.decoder = decoder;
+        SECTION("probe requested cancellation") {
+            decoder->cancelAtProbe = true;
+        }
+        SECTION("first channel requested cancellation after writing") {
+            decoder->cancelAtProbe = false;
+        }
+        RequireError(NormalizeTerrainSource(request, decoder->stop.Token()), TerrainSourceErrors::Cancelled);
+        CHECK(decoder->probes == 1);
+        CHECK(decoder->decodes == (decoder->cancelAtProbe ? 0 : 1));
+        request.decoder = std::make_shared<ConstantDecoder>();
+        REQUIRE(NormalizeTerrainSource(request, {}).HasValue());
     }
 
     TEST_CASE("Unsupported or malformed grayscale PNG inputs fail before publication", "[terrain][import]") {

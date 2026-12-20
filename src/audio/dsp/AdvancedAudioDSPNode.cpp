@@ -60,6 +60,8 @@ namespace Horo::Audio {
         };
         if (!ValidateAudioProcessingFormat(format) || !std::visit(configure, settings))
             m_Descriptor.outputs.front().format = {};
+        else if (m_Descriptor.tailFrames)
+            m_Descriptor.memory.stateBytes += format.layout.orderedChannels.size() * sizeof(ChannelTail);
     }
 
     /** @copydoc AdvancedAudioDSPNode::Configure(ParametricEQSettings) */
@@ -176,15 +178,20 @@ namespace Horo::Audio {
     std::uint64_t AdvancedAudioDSPNode::MaximumOperationsPerFrame() const noexcept {
         const auto channels = m_Descriptor.inputs.front().format.layout.orderedChannels.size();
         // Cover single-frame plane checks, the linked detector and the most expensive channel path.
-        return 256 + 8 * channels * channels + 128 * channels;
+        const auto tailWork = m_Descriptor.tailFrames ? 16 * channels : 0;
+        return 256 + 8 * channels * channels + 128 * channels + tailWork;
     }
 
     /** @copydoc AdvancedAudioDSPNode::Prepare */
     Result<void> AdvancedAudioDSPNode::Prepare(const AudioDSPPrepareContext &context) {
         if (const auto valid = ValidateAudioDSPPreparation(m_Descriptor, context); valid.HasError())
             return valid;
-        const std::size_t count = m_Descriptor.memory.stateBytes / sizeof(double);
-        m_Storage = count == 0 ? nullptr : ::new (context.stateStorage.data()) double[count];
+        const auto tails = m_Descriptor.tailFrames ? m_Descriptor.inputs.front().format.layout.orderedChannels.size() : 0;
+        const auto historyBytes = m_Descriptor.memory.stateBytes - tails * sizeof(ChannelTail);
+        auto *base = context.stateStorage.data();
+        m_Storage = historyBytes ? ::new (base) double[historyBytes / sizeof(double)] : nullptr;
+        if (tails)
+            m_Tails = {::new (base + historyBytes) ChannelTail[tails], tails};
         m_MaximumFrames = context.maximumFrames;
         Reset();
         return Result<void>::Success();
@@ -193,20 +200,20 @@ namespace Horo::Audio {
     /** @copydoc AdvancedAudioDSPNode::Reset */
     void AdvancedAudioDSPNode::Reset() noexcept {
         m_Phase = 0.0;
-        ClearHistory();
+        m_Cursor = 0;
+        if (m_Storage && std::holds_alternative<Expander>(m_Effect))
+            m_Storage[0] = 1.0;
+        for (std::size_t channel = 0; channel < m_Tails.size(); ++channel)
+            ClearHistory(channel);
     }
 
     /** @copydoc AdvancedAudioDSPNode::ClearHistory */
-    void AdvancedAudioDSPNode::ClearHistory() noexcept {
-        m_Remaining = 0;
-        m_Cursor = 0;
-        m_Primed = false;
-        if (!m_Storage)
+    void AdvancedAudioDSPNode::ClearHistory(const std::size_t channel) noexcept {
+        m_Tails[channel] = {};
+        if (std::holds_alternative<Delay>(m_Effect))
             return;
-        if (std::holds_alternative<Expander>(m_Effect))
-            m_Storage[0] = 1.0;
-        else if (!std::holds_alternative<Delay>(m_Effect))
-            std::fill_n(m_Storage, m_Descriptor.memory.stateBytes / sizeof(double), 0.0);
+        const auto count = std::holds_alternative<Biquad>(m_Effect) ? 2U : PhaserStages;
+        std::fill_n(m_Storage + channel * count, count, 0.0);
     }
 
     /** @copydoc AdvancedAudioDSPNode::Modulate */
@@ -242,11 +249,12 @@ namespace Horo::Audio {
     }
 
     /** @copydoc AdvancedAudioDSPNode::ReadTap */
-    double AdvancedAudioDSPNode::ReadTap(const double *ring, const std::uint32_t length, const double frames) const noexcept {
+    double AdvancedAudioDSPNode::ReadTap(const double *ring, const std::uint32_t length, const std::uint32_t written,
+                                         const double frames) const noexcept {
         const auto read = [&](const std::uint32_t offset) {
-            if (m_Cursor >= offset)
-                return ring[m_Cursor - offset];
-            return m_Primed ? ring[m_Cursor + length - offset] : 0.0;
+            if (offset > written)
+                return 0.0;
+            return ring[m_Cursor >= offset ? m_Cursor - offset : m_Cursor + length - offset];
         };
         // Cap endpoint rounding before selecting the adjacent ring slot.
         const double bounded = std::clamp(frames, 1.0, static_cast<double>(length));
@@ -257,6 +265,15 @@ namespace Horo::Audio {
 
     /** @copydoc AdvancedAudioDSPNode::Apply */
     double AdvancedAudioDSPNode::Apply(const double sample, const std::size_t channel) noexcept {
+        if (std::holds_alternative<Expander>(m_Effect))
+            return sample * m_Storage[0];
+        if (const auto *distortion = std::get_if<Distortion>(&m_Effect)) {
+            const double driven = sample * distortion->drive;
+            return std::lerp(sample, driven / (1.0 + std::abs(driven)), distortion->mix);
+        }
+        // A zero-gain EQ or zero wet mix has no history to process.
+        if (m_Tails.empty())
+            return sample;
         if (const auto *eq = std::get_if<Biquad>(&m_Effect)) {
             auto *history = m_Storage + channel * 2;
             const double result = eq->b0 * sample + history[0];
@@ -265,16 +282,14 @@ namespace Horo::Audio {
             return result;
         }
         if (const auto *delay = std::get_if<Delay>(&m_Effect)) {
+            auto &written = m_Tails[channel].written;
             auto *ring = m_Storage + channel * delay->length;
-            double echo = ReadTap(ring, delay->length, delay->firstTap);
+            double echo = ReadTap(ring, delay->length, written, delay->firstTap);
             if (delay->dual)
-                echo = 0.5 * (echo + ReadTap(ring, delay->length, delay->secondTap));
+                echo = 0.5 * (echo + ReadTap(ring, delay->length, written, delay->secondTap));
+            written = std::min(written + 1, delay->length);
             ring[m_Cursor] = Canonical(sample + delay->feedback * echo);
             return std::lerp(sample, echo, delay->mix);
-        }
-        if (const auto *distortion = std::get_if<Distortion>(&m_Effect)) {
-            const double driven = sample * distortion->drive;
-            return std::lerp(sample, driven / (1.0 + std::abs(driven)), distortion->mix);
         }
         if (const auto *phaser = std::get_if<Phaser>(&m_Effect)) {
             auto *history = m_Storage + channel * PhaserStages;
@@ -286,19 +301,18 @@ namespace Horo::Audio {
             }
             return std::lerp(sample, wet, phaser->mix);
         }
-        return sample * m_Storage[0];
+        return sample;
     }
 
     /** @copydoc AdvancedAudioDSPNode::Advance */
-    void AdvancedAudioDSPNode::Advance(const bool excited) noexcept {
-        if (const auto *delay = std::get_if<Delay>(&m_Effect); delay && ++m_Cursor == delay->length) {
-            m_Cursor = 0;
-            m_Primed = true;
-        }
+    void AdvancedAudioDSPNode::Advance(const std::size_t channel, const bool excited) noexcept {
+        if (m_Tails.empty())
+            return;
+        auto &remaining = m_Tails[channel].remaining;
         if (excited)
-            m_Remaining = m_Descriptor.tailFrames;
-        else if (m_Remaining > 0 && --m_Remaining == 0)
-            ClearHistory();
+            remaining = m_Descriptor.tailFrames;
+        else if (remaining > 0 && --remaining == 0)
+            ClearHistory(channel);
     }
 
     /** @copydoc AdvancedAudioDSPNode::Process */
@@ -319,6 +333,7 @@ namespace Horo::Audio {
             return AudioDSPProcessResult{Fault, code};
         };
         const bool active = context.bypass == AudioDSPBypassMode::Process;
+        const auto *delay = active ? std::get_if<Delay>(&m_Effect) : nullptr;
         for (std::uint32_t frame = 0; frame < context.frames; ++frame) {
             double peak{};
             if (!Measure(input, frame, peak))
@@ -330,15 +345,20 @@ namespace Horo::Audio {
             for (std::size_t channel = 0; channel < input.planes.size(); ++channel) {
                 const double dry = Canonical(input.planes[channel][frame]);
                 double result = context.bypass == AudioDSPBypassMode::Silence ? 0.0 : dry;
-                if (active)
+                if (active) {
                     result = Apply(dry, channel);
+                    Advance(channel, dry != 0.0);
+                }
                 if (!std::isfinite(result) || std::abs(result) > std::numeric_limits<float>::max())
                     return fault(AudioDSPFault::NonFiniteOutput);
                 output.planes[channel][frame] = static_cast<float>(Canonical(result));
             }
-            if (active)
-                Advance(peak != 0.0);
+            if (delay && ++m_Cursor == delay->length)
+                m_Cursor = 0;
         }
-        return {active ? Processed : Bypassed, AudioDSPFault::None, context.frames, m_Remaining};
+        std::uint32_t remaining{};
+        for (const auto &tail : m_Tails)
+            remaining = std::max(remaining, tail.remaining);
+        return {active ? Processed : Bypassed, AudioDSPFault::None, context.frames, remaining};
     }
 }  // namespace Horo::Audio

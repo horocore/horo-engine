@@ -45,16 +45,16 @@ namespace Horo::Network {
                    record.wire.size() <= MaximumRecordBytes;
         }
 
-        /** @brief Admits the exact sorted object inventory and computes the non-overflowing wire total. */
+        /** @brief Require a single live generation per slot in ascending slot order and compute the bounded wire total. */
         Result<std::size_t> InventoryBytes(const ReplicationInitialStateSnapshot &snapshot) {
             std::size_t total{};
-            NetworkObjectId previous;
+            std::uint64_t previousSlot{};
             for (const auto &record : snapshot.records) {
-                if (!ValidRecord(snapshot, record) || (previous.IsValid() && previous >= record.ownership.object))
+                if (!ValidRecord(snapshot, record) || record.ownership.object.Slot() <= previousSlot)
                     return Reject<std::size_t>();
                 if (record.wire.size() > MaximumNetworkInitialStateWireBytes - total)
                     return Reject<std::size_t>(NetworkErrors::MessageEnvelopeCapacityExceeded);
-                previous = record.ownership.object;
+                previousSlot = record.ownership.object.Slot();
                 total += record.wire.size();
             }
             return Result<std::size_t>::Success(total);
@@ -115,6 +115,18 @@ namespace Horo::Network {
         bool MatchesWorld(const FrameView &frame, const ReplicationInboundAuthority &authority) {
             return authority.networkSession.IsValid() && authority.epoch.IsValid() && frame.session == authority.networkSession.Value() &&
                    frame.epoch == authority.epoch.Value();
+        }
+
+        /** @brief Only manifest and segment frames for the admitted world may enter the inbox. */
+        Result<FrameView> ReadTransferFrame(std::span<const std::byte> payload, const ReplicationInboundAuthority &authority) {
+            auto decoded = ReadFrame(payload);
+            if (decoded.HasError())
+                return decoded;
+            if (decoded.Value().kind == FrameKind::Receipt)
+                return Reject<FrameView>();
+            if (!MatchesWorld(decoded.Value(), authority))
+                return Reject<FrameView>(NetworkErrors::ReplicationWorldStale);
+            return decoded;
         }
 
         /** @brief Snapshot chunk that borrows only the admitted envelope payload. */
@@ -309,15 +321,16 @@ namespace Horo::Network {
             return admitted;
         if (delivery_.IsCancellationRequested())
             return Reject<void>(NetworkErrors::SessionCancelled);
-        const auto decoded = ReadFrame(message.payload);
+        // A dispatcher registration owns one cancellation scope for the entire transfer.
+        if (begun_ && context.cancellation != delivery_)
+            return Reject<void>(NetworkErrors::NetworkModeStale);
+        const auto decoded = ReadTransferFrame(message.payload, authority_);
         if (decoded.HasError())
             return Result<void>::Failure(decoded.ErrorValue());
         const auto &frame = decoded.Value();
-        if (frame.kind == FrameKind::Receipt)
-            return Reject<void>();
-        if (!MatchesWorld(frame, authority_))
-            return Reject<void>(NetworkErrors::ReplicationWorldStale);
-        auto accepted = frame.kind == FrameKind::Manifest ? Begin(frame.tick, frame.body) : Append(frame.tick, frame.body);
+        if (frame.kind == FrameKind::Segment)
+            return Append(frame.tick, frame.body);
+        auto accepted = Begin(frame.tick, frame.body);
         if (accepted.HasValue())
             delivery_ = context.cancellation;
         return accepted;
@@ -381,7 +394,7 @@ namespace Horo::Network {
     Result<void> NetworkInitialStateInbox::StartRecord(const ReplicationInitialOwnership &ownership, std::size_t bytes) {
         if (snapshot_.records.size() >= expectedRecords_ || bytes > remainingBytes_)
             return Reject<void>();
-        if (!snapshot_.records.empty() && snapshot_.records.back().ownership.object >= ownership.object)
+        if (!snapshot_.records.empty() && snapshot_.records.back().ownership.object.Slot() >= ownership.object.Slot())
             return Reject<void>();
         const auto remainingRecords = expectedRecords_ - snapshot_.records.size() - 1;
         if (!ValidRecordBudget(remainingRecords, remainingBytes_ - bytes))

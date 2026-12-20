@@ -114,15 +114,24 @@ namespace Horo::PCG {
             return Result<void>::Success();
         }
 
+        /** @brief Require the exact dependency slot and one coherent mesh revision across all current receipts. */
+        bool HasCurrentMesh(const PCGSceneMeshReceipt &expected, const std::span<const PCGSceneMeshReceipt> receipts) {
+            bool found = false;
+            for (const auto &receipt : receipts) {
+                if (receipt.asset != expected.asset)
+                    continue;
+                if (receipt.dependency.revision != expected.dependency.revision || receipt.dependency.digest != expected.dependency.digest)
+                    return false;
+                if (receipt.dependency.id == expected.dependency.id)
+                    found = true;
+            }
+            return found;
+        }
+
         /** @brief Require fresh exact asset evidence for every mesh retained by a desired command. */
         Result<void> ValidateAssets(const PCGSceneOutputBatch &batch, const PCGSceneBakeContext &context) {
             for (const auto &command : batch.Commands()) {
-                if (!command.mesh)
-                    continue;
-                const auto &expected = *command.mesh;
-                if (std::ranges::none_of(context.currentMeshAssets, [&expected](const auto &v) {
-                    return v.asset == expected.asset && v.dependency == expected.dependency;
-                }))
+                if (command.mesh && !HasCurrentMesh(*command.mesh, context.currentMeshAssets))
                     return Result<void>::Failure(MakeError(PCGErrors::GenerationPlanStale));
             }
             return Result<void>::Success();

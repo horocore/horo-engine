@@ -98,6 +98,24 @@ namespace Horo::VirtualTexture {
         std::vector<PageConsumer> consumers_;
     };
 
+    /** @brief Owner-observed CPU lifecycle. Reading includes queued work until the owner consumes its outcome. */
+    enum class PageReadPhase {
+        Reading,
+        Decoded,
+        Stale,
+        Cancelled,
+        Failed
+    };
+
+    /** @brief Detached evidence for one operation. It retains neither page storage nor cancellation tokens. */
+    struct PageReadSnapshot final {
+        const PageReadScope scope;             /**< Original operation and host generations. */
+        const PageReadPhase phase;             /**< Decoded records delivery only and grants no residency or access authority. */
+        const std::uint64_t revision;          /**< Starts at one and advances on each new registration and once at termination. */
+        const std::size_t registeredConsumers; /**< All distinct admitted IDs, including cancelled recipients. */
+        bool operator==(const PageReadSnapshot &) const = default;
+    };
+
     /** @brief One bounded CPU read. The host serializes every call with provider replacement and owns scheduler shutdown. */
     class PageReadGroup final {
     public:
@@ -134,11 +152,26 @@ namespace Horo::VirtualTexture {
          */
         [[nodiscard]] Result<std::optional<DecodedPageDemand>> Poll(const PageProvider &active, const PageReadScope &current);
 
+        /** @brief Capture the CPU retirement signal before terminal polling or shutdown. Delivered demand remains host-owned. */
+        [[nodiscard]] std::optional<PageReadRetirement> Retirement() const noexcept {
+            return job_ ? job_->Retirement() : std::nullopt;
+        }
+
+        /** @brief Captures owner state without polling the scheduler. Terminal evidence survives repeated shutdown. */
+        [[nodiscard]] PageReadSnapshot Snapshot() const noexcept {
+            return {scope_, phase_, registeredConsumers_ + static_cast<std::uint64_t>(phase_ != PageReadPhase::Reading),
+                    registeredConsumers_};
+        }
+
         /** @brief Cancels all demand without joining a worker. Destruction alone abandons the underlying job. */
         void Shutdown();
 
     private:
         explicit PageReadGroup(PageReadScope scope, std::size_t maximumConsumers);
+        /** @brief Closes an admitted read once and preserves its first terminal outcome. */
+        void Finish(PageReadPhase phase);
+        PageReadPhase phase_{PageReadPhase::Reading};
+        std::size_t registeredConsumers_{1};
         PageReadScope scope_;
         std::size_t maximumConsumers_{};
         std::vector<PageConsumer> consumers_;

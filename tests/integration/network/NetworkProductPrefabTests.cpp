@@ -13,6 +13,7 @@
 #include "NetworkModeHostTestSupport.h"
 #include "NetworkProductPrefabTestSupport.h"
 
+#include <array>
 #include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <thread>
@@ -142,6 +143,29 @@ namespace Horo::Network {
             REQUIRE(delivered.Value().rejectedPackets == 0);
         }
 
+        /** @brief Check one committed update attempt and return its correlation for comparison across ticks. */
+        std::uint64_t CheckUpdateTrace(NetworkTrace &trace, ConnectionHandle connection, std::uint64_t tick, bool encoded) {
+            constexpr std::array stages{NetworkTraceStage::Schedule, NetworkTraceStage::Capture, NetworkTraceStage::Encode};
+            std::array<NetworkTraceRecord, stages.size() + 1> records{};
+            const auto drained = trace.Drain(records);
+            CHECK(drained.dropped == 0);
+            REQUIRE(drained.copied == (encoded ? stages.size() : 1));
+            REQUIRE(records.front().correlation != 0);
+            for (std::size_t i{}; i < drained.copied; ++i) {
+                const auto &record = records[i];
+                CHECK(record.connection == connection);
+                CHECK(record.tick == tick);
+                CHECK(record.stage == stages[i]);
+                CHECK(record.correlation == records.front().correlation);
+                CHECK(record.status == Telemetry::SpanStatus::Succeeded);
+                CHECK(record.duration.count() >= 0);
+                CHECK(record.operation != 0);
+                if (i)
+                    CHECK(record.operation != records[i - 1].operation);
+            }
+            return records.front().correlation;
+        }
+
         /** @brief Builds the authority wire fixture for an exact replicated parent reference. */
         std::vector<std::byte> IntentWithReplicatedParent(NetworkObjectId parent) {
             Runtime::CanonicalValueWriter writer;
@@ -244,12 +268,15 @@ namespace Horo::Network {
         const auto owners = std::make_shared<ProductOwners>();
         const auto authority = std::make_shared<PrefabInitialAuthority>();
         const auto delegate = std::make_shared<UnusedInitialReceiver>();
+        std::shared_ptr<NetworkTrace> updateTrace;
         std::optional<HeadlessAuthorityUpdateLimits> limits;
         if (streamSnapshots) {
             const auto &profile = project.Profile();
             limits = HeadlessAuthorityUpdateLimits{profile.maxCapturedObjectsPerTick.value, profile.maxCandidatesPerConnectionPerTick.value,
                                                    profile.maxSerializedFieldsPerConnectionPerTick.value};
             if (scheduled) {
+                updateTrace = std::make_shared<NetworkTrace>();
+                limits->trace = updateTrace;
                 limits->scheduling = std::make_shared<const NetworkProjectSettings>(project);
                 limits->probe = {std::make_shared<NetworkDebugger>(), {1, 2, worlds.front().scene.value, 1}};
                 REQUIRE(limits->probe.debugger->Begin(limits->probe.source, true));
@@ -519,6 +546,8 @@ namespace Horo::Network {
                 CHECK(deferred.recipient == Id<NetworkPeerId>(71));
                 CHECK(deferred.object == delivered.front());
                 CHECK(deferred.reason == NetworkBudgetOutcome::Messages);
+                std::array<NetworkTraceRecord, NetworkTraceCapacity> earlier{};
+                CHECK(updateTrace->Drain(earlier).dropped == 0);
 
                 // Enable activity on a live recipient after initial publication. Drop both full updates locally.
                 for (const auto &row : live.Mapping().Entries())
@@ -532,15 +561,21 @@ namespace Horo::Network {
                                                   InspectHeadlessScene(*sceneOwner).value());
                 };
                 const auto first = nextObject();
+                const auto correlation = CheckUpdateTrace(*updateTrace, peer->Connection(), fixedTick, true);
                 const auto second = nextObject();
+                CHECK(CheckUpdateTrace(*updateTrace, peer->Connection(), fixedTick, true) != correlation);
                 REQUIRE(first != second);
                 updates.clear();
                 nextFrame();
                 CHECK(updates.empty());
+                CheckUpdateTrace(*updateTrace, peer->Connection(), fixedTick, false);
+                updateTrace->Close();
                 auto dirty = std::ranges::find(authority->activity, second, &ReplicationUpdateActivity::object);
                 REQUIRE(dirty != authority->activity.end());
                 ++dirty->publicationRevision;
                 CHECK(nextObject() == second);
+                CHECK(updateTrace->Drain(earlier).copied == 0);
+                updateTrace.reset();
                 CHECK(nextObject() == first);
                 authority->activity.clear();
             }

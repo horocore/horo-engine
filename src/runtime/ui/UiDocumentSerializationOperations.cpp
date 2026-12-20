@@ -2,6 +2,7 @@
 #include "UiDocumentSerializationInternal.h"
 #include "UiPresentationProfileCodec.h"
 
+#include <algorithm>
 #include <memory>
 #include <new>
 #include <ranges>
@@ -133,22 +134,61 @@ namespace Horo::Runtime::Ui {
             return Result<void>::Success();
         }
 
-        [[nodiscard]] Result<void> ValidateCloneLimits(const UiDocument &document, const UiDocumentSerializationLimits &limits) {
+        /** @brief Applies the caller's text budget in addition to the localization model's field-specific ceilings. */
+        [[nodiscard]] bool FitsLocalizedText(const UiLocalizedText &text, const std::size_t maximum) {
+            if (text.Key().namespaceId.size() > maximum || text.Key().localKey.size() > maximum || text.FallbackText().size() > maximum)
+                return false;
+            return std::ranges::all_of(text.Arguments(), [maximum](const UiLocalizedArgument &argument) {
+                const auto *value = std::get_if<std::string>(&argument.value);
+                return argument.name.size() <= maximum && (!value || value->size() <= maximum);
+            });
+        }
+
+        /** @brief Each localized reference encodes at least one asset as a canonical UUID, including neutral-only references. */
+        [[nodiscard]] bool FitsLocalizedAsset(const UiLocalizedAssetReference &asset, const std::size_t maximum) {
+            constexpr std::size_t UuidBytes = 36;
+            if (maximum < UuidBytes || asset.ExpectedType().Value().size() > maximum)
+                return false;
+            return std::ranges::all_of(asset.Variants(), [maximum](const UiLocalizedAssetVariant &variant) {
+                return variant.locale.Value().size() <= maximum;
+            });
+        }
+
+        /** @brief Check the element's collection counts and owned property strings before accepting the snapshot. */
+        [[nodiscard]] bool FitsElementLimits(const UiDocumentElement &element, const UiDocumentSerializationLimits &limits) {
+            if (element.properties.size() > limits.maximumPropertiesPerElement ||
+                element.references.size() > limits.maximumReferencesPerElement)
+                return false;
+            return std::ranges::all_of(element.properties, [&](const UiTypedProperty &property) {
+                const auto *text = std::get_if<std::string>(&property.value);
+                return property.key.size() <= limits.maximumTextBytes && (!text || text->size() <= limits.maximumTextBytes);
+            });
+        }
+
+        /** @brief Enforce the caller's document, localization and element budgets before publication. */
+        [[nodiscard]] Result<void> ValidateDocumentLimits(const UiDocument &document, const UiDocumentSerializationLimits &limits) {
             if (document.Elements().size() > limits.maximumElements || document.Routes().size() > limits.maximumRoutes)
                 return Failed(UiErrors::DocumentPayloadTooLarge);
-            for (const auto &element : document.Elements()) {
-                if (element.properties.size() > limits.maximumPropertiesPerElement ||
-                    element.references.size() > limits.maximumReferencesPerElement)
+            for (const auto &text : document.LocalizedTexts())
+                if (!FitsLocalizedText(text, limits.maximumTextBytes))
                     return Failed(UiErrors::DocumentPayloadTooLarge);
-                for (const auto &property : element.properties) {
-                    if (property.key.size() > limits.maximumTextBytes)
-                        return Failed(UiErrors::DocumentPayloadTooLarge);
-                    if (const auto *text = std::get_if<std::string>(&property.value);
-                        text != nullptr && text->size() > limits.maximumTextBytes)
-                        return Failed(UiErrors::DocumentPayloadTooLarge);
-                }
-            }
+            for (const auto &asset : document.LocalizedAssets())
+                if (!FitsLocalizedAsset(asset, limits.maximumTextBytes))
+                    return Failed(UiErrors::DocumentPayloadTooLarge);
+            for (const auto &element : document.Elements())
+                if (!FitsElementLimits(element, limits))
+                    return Failed(UiErrors::DocumentPayloadTooLarge);
             return Result<void>::Success();
+        }
+
+        /** @brief Applies the same semantic limits to decoded and cloned source snapshots. */
+        [[nodiscard]] Result<UiDocument> FinishDocument(UiDocumentBuilder &&builder, const UiDocumentSerializationLimits &limits) {
+            auto document = std::move(builder).Build();
+            if (document.HasError())
+                return document;
+            if (auto valid = ValidateDocumentLimits(document.Value(), limits); valid.HasError())
+                return Result<UiDocument>::Failure(valid.ErrorValue());
+            return document;
         }
 
         struct DocumentSections final {
@@ -246,12 +286,7 @@ namespace Horo::Runtime::Ui {
             for (const auto &profiles : source.PresentationProfiles())
                 if (auto added = builder.AddPresentationProfiles(profiles); added.HasError())
                     return Result<UiDocument>::Failure(added.ErrorValue());
-            auto cloned = std::move(builder).Build();
-            if (cloned.HasError())
-                return cloned;
-            if (auto valid = ValidateCloneLimits(cloned.Value(), limits); valid.HasError())
-                return Result<UiDocument>::Failure(valid.ErrorValue());
-            return cloned;
+            return FinishDocument(std::move(builder), limits);
         }
 
         [[nodiscard]] Result<UiDocument> DecodeDocument(const Internal::Json &root, const UiDocumentSerializationLimits &limits) {
@@ -278,7 +313,7 @@ namespace Horo::Runtime::Ui {
             for (auto &table : profiles.Value())
                 if (auto added = builder.AddPresentationProfiles(std::move(table)); added.HasError())
                     return Result<UiDocument>::Failure(added.ErrorValue());
-            return std::move(builder).Build();
+            return FinishDocument(std::move(builder), limits);
         }
 
         [[nodiscard]] bool IsMigrationStepValid(const UiDocumentMigrationStep &step, const std::span<const UiDocumentMigrationStep> steps,
@@ -311,7 +346,7 @@ namespace Horo::Runtime::Ui {
                 return migrated;
             if (migrated.Value().SchemaVersion() != step.to)
                 return Failed<UiDocument>(UiErrors::DocumentMigrationInvalid);
-            if (auto valid = ValidateCloneLimits(migrated.Value(), limits); valid.HasError())
+            if (auto valid = ValidateDocumentLimits(migrated.Value(), limits); valid.HasError())
                 return Result<UiDocument>::Failure(valid.ErrorValue());
             return Result<UiDocument>::Success(std::move(migrated).Value());
         }

@@ -16,7 +16,7 @@ namespace Horo::Editor {
         using namespace PCG;
 
         struct Fixture final {
-            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 8}};
+            JobSystem jobs;
             PCGNodeCatalogSnapshot catalog;
             std::optional<PCGGraphDocument> document;
             PCGSpatialSnapshot spatial{Spatial()};
@@ -32,7 +32,7 @@ namespace Horo::Editor {
                 return CapturePCGSpatialSnapshot(std::move(value)).Value();
             }
 
-            Fixture() {
+            explicit Fixture(JobSystemConfig config = {.workerCount = 1, .maxQueuedJobs = 8}) : jobs(config) {
                 const std::array grants{PCGCapability::Validation, PCGCapability::OfflineBake, PCGCapability::EditorPreview};
                 auto created = PCGNodeCatalog::Create(
                     ProjectPCGCapabilities(PCGHostProfile::Interactive, PCGCapabilitySet::Create(grants).Value()).Value());
@@ -143,6 +143,47 @@ namespace Horo::Editor {
         CHECK_FALSE(fixture.Snapshot().dirty);
         CHECK(fixture.document->UndoCount() == 0);
         CHECK(fixture.preview.MaximumDrawPoints() == 4);
+    }
+
+    TEST_CASE("PCG preview retires outputs through repeated graph edits and provider loss", "[unit][editor][pcg][preview][soak]") {
+        Fixture fixture{{.workerCount = 1, .maxQueuedJobs = 1, .maxRetainedTerminalJobs = 4}};
+        constexpr std::uint64_t cycles = 64;
+        for (std::uint64_t cycle = 1; cycle <= cycles; ++cycle) {
+            CAPTURE(cycle);
+            REQUIRE(fixture.document->Execute(Edit(fixture.Snapshot(), cycle + 100)).HasValue());
+            REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+            auto initial = fixture.Complete();
+            REQUIRE(initial.overlay);
+            CHECK_FALSE(initial.reusedPlan);
+            std::weak_ptr<const PCGPreviewOverlay> prior = initial.overlay;
+            initial.overlay.reset();
+            const auto source = fixture.Snapshot();
+            const auto lost = fixture.preview.Advance(&source, nullptr);
+            REQUIRE(lost.HasValue());
+            CHECK(lost.Value().phase == PCGPreviewPhase::Cancelled);
+            CHECK(prior.expired());
+
+            fixture.spatial = Fixture::Spatial(cycle + 1);
+            REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+            auto retry = fixture.Complete();
+            REQUIRE(retry.overlay);
+            CHECK(retry.reusedPlan);
+            CHECK(retry.overlay->fence.sourceState == source.state);
+            CHECK(retry.overlay->fence.snapshot == Id<SpatialSnapshotId>(cycle + 1));
+            CHECK(retry.overlay->request == 2 * cycle);
+            prior = retry.overlay;
+            retry.overlay.reset();
+            REQUIRE(fixture.preview.Cancel().HasValue());
+            CHECK(prior.expired());
+
+            const auto retained = fixture.jobs.SnapshotIfChanged(0);
+            REQUIRE(retained);
+            CHECK(retained->jobs.size() <= 4);
+            CHECK(fixture.jobs.AdmissionSnapshot().queued == std::array<std::size_t, 3>{});
+        }
+        REQUIRE(fixture.preview.Shutdown(Duration::FromMilliseconds(5000)).HasValue());
+        CHECK(fixture.preview.Request(fixture.Request()).HasError());
+        CHECK(fixture.Advance().phase == PCGPreviewPhase::Closed);
     }
 
     TEST_CASE("PCG preview coalesces requests and cancelled completed work cannot replace newest output", "[unit][editor][pcg][preview]") {
@@ -388,6 +429,58 @@ namespace Horo::Editor {
         CHECK(fixture.Complete().reusedPlan);
     }
 
+    TEST_CASE("An interrupted preview edit retries identically to an independent cold compilation",
+              "[unit][editor][pcg][preview][cache][retry]") {
+        Fixture fixture;
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        const auto original = fixture.Complete();
+        REQUIRE(original.overlay);
+        const auto prior = original.overlay->candidate.SourceDigest();
+        REQUIRE(fixture.document->Execute(Edit(fixture.Snapshot(), 94)).HasValue());
+        auto edit = fixture.Request();
+        SECTION("candidate exceeds the current budget") {
+            edit.evaluation.maximumCandidateBytes = 1;
+            REQUIRE(fixture.preview.Request(std::move(edit)).HasValue());
+            const auto failed = fixture.Complete();
+            REQUIRE(failed.phase == PCGPreviewPhase::Failed);
+            CHECK_FALSE(failed.overlay);
+        }
+        SECTION("parent cancels the queued edit") {
+            CancellationSource stop;
+            edit.cancellation = stop.Token();
+            Blocker barrier{fixture.jobs};
+            REQUIRE(fixture.preview.Request(std::move(edit)).HasValue());
+            REQUIRE(fixture.Advance().phase == PCGPreviewPhase::Evaluating);
+            stop.RequestCancellation();
+            const auto cancelled = fixture.Advance();
+            REQUIRE(cancelled.phase == PCGPreviewPhase::Cancelled);
+            CHECK_FALSE(cancelled.overlay);
+        }
+
+        Fixture independent;
+        REQUIRE(independent.document->Execute(Edit(independent.Snapshot(), 94)).HasValue());
+        REQUIRE(independent.preview.Request(independent.Request()).HasValue());
+        const auto baseline = independent.Complete();
+        REQUIRE(baseline.overlay);
+        const auto &cold = baseline.overlay->candidate;
+        REQUIRE(cold.SourceDigest() != prior);
+        REQUIRE(cold.Outputs().size() == 1);
+        REQUIRE_FALSE(cold.Provenance().empty());
+        for (const bool reuse : {false, true}) {
+            REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+            const auto retry = fixture.Complete();
+            REQUIRE(retry.overlay);
+            CHECK(retry.reusedPlan == reuse);
+            const auto &candidate = retry.overlay->candidate;
+            CHECK(candidate.SourceDigest() == cold.SourceDigest());
+            REQUIRE(candidate.Provenance().size() == cold.Provenance().size());
+            CHECK(candidate.Provenance().front().Key() == cold.Provenance().front().Key());
+            REQUIRE(candidate.Outputs().size() == 1);
+            CHECK(std::ranges::equal(candidate.Outputs().front().points->Transforms(), cold.Outputs().front().points->Transforms()));
+            CHECK(original.overlay->candidate.SourceDigest() == prior);
+        }
+    }
+
     TEST_CASE("A failed or revoked preview cannot replace the accepted plan", "[unit][editor][pcg][preview][cache]") {
         Fixture fixture;
         REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
@@ -469,6 +562,20 @@ namespace Horo::Editor {
         CHECK_FALSE(witness.Matches(Fixture::Spatial()));
     }
 
+    TEST_CASE("Preview admission requires an owning source lease even when the address matches", "[unit][editor][pcg][preview][cache]") {
+        Fixture fixture;
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        const auto initial = fixture.Complete();
+        REQUIRE(initial.overlay);
+        auto request = fixture.Request();
+        auto &source = request.document.source;
+        source = std::shared_ptr<const PCGGraphAsset>{std::shared_ptr<const PCGGraphAsset>{}, source.get()};
+        REQUIRE(source);
+        REQUIRE(source.use_count() == 0);
+        CHECK(fixture.preview.Request(std::move(request)).HasError());
+        CHECK(fixture.Advance().overlay == initial.overlay);
+    }
+
     TEST_CASE("An accepted cached preview cannot cross source replacement with equal revision counters",
               "[unit][editor][pcg][preview][cache]") {
         Fixture fixture;
@@ -482,6 +589,13 @@ namespace Horo::Editor {
         }
         SECTION("different asset") {
             current.asset = Asset(8);
+        }
+        SECTION("a replacement owner keeps the exact same object alive") {
+            const auto prior = current.source;
+            const auto lease = std::make_shared<const std::shared_ptr<const PCGGraphAsset>>(prior);
+            current.source = {lease, prior.get()};
+            REQUIRE(current.source == prior);
+            REQUIRE((current.source.owner_before(prior) || prior.owner_before(current.source)));
         }
         SECTION("a new immutable source root with identical bytes") {
             current.source = std::make_shared<const PCGGraphAsset>(*current.source);

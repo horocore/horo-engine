@@ -24,9 +24,14 @@ namespace Horo::Runtime::Ui {
             timeline.origin = clock.elapsed;
         auto initial = timeline.cursor;
         const bool seek = clock.continuity == UiClockContinuity::ExplicitSeek;
+        // A controlled clock can rewind before this timeline was started. Only the part
+        // of a subsequent step after the original start belongs to the timeline.
+        const auto sinceStart = std::max<std::int64_t>(0, clock.elapsed.nanoseconds - timeline.origin.nanoseconds);
         if (seek) {
             initial = {};
-            delta = {std::max<std::int64_t>(0, clock.elapsed.nanoseconds - timeline.origin.nanoseconds)};
+            delta = {sinceStart};
+        } else {
+            delta.nanoseconds = std::min(delta.nanoseconds, sinceStart);
         }
         auto evaluated = [&] {
             if (timeline.cancellation != UiAnimationCancellation::None)

@@ -60,8 +60,7 @@ namespace Horo::XR::OpenXRInternal {
         for (std::size_t index = 0; index < bindingRequest.posePaths.size(); ++index) {
             const auto &path = bindingRequest.posePaths[index];
             const auto previous = bindingRequest.posePaths.first(index);
-            if (!PosePath(path) || path.label.empty() || path.label.size() >= XR_MAX_LOCALIZED_ACTION_NAME_SIZE ||
-                path.label.find('\0') != std::string_view::npos ||
+            if (!PosePath(path) || !ValidNativeActionLabel(path.label, XR_MAX_LOCALIZED_ACTION_NAME_SIZE) ||
                 std::ranges::find(bindingRequest.profiles, path.profile, &NativeInteractionProfilePath::profile) ==
                     bindingRequest.profiles.end() ||
                 std::ranges::find(bindingRequest.schema.actions, path.set, &XRActionDeclaration::set) ==

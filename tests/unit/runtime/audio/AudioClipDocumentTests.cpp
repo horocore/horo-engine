@@ -48,6 +48,30 @@ namespace Horo::Editor {
             CHECK(document->Source().annotations.loudness->integratedLufs == -16.0F);
         }
 
+        TEST_CASE("Waveform scrubbing seeks unmarked resident frames without editing history", "[audio][authoring][clip]") {
+            auto document = Clip();
+            const AudioMarker marker{{1}, 42, "cue"};
+            REQUIRE(document->Apply(Instance, 7, ClipRowEdit<AudioMarker>{0, {}, marker}).HasValue());
+            REQUIRE(document->Undo(Instance, 8).HasValue());
+            auto registry = PlaybackTest::Registry();
+            PlaybackTest::Samples samples;
+            auto voice = PlaybackTest::Playback(registry, samples);
+            for (const auto frame : {127U, 0U, 511U}) {
+                const auto request = document->Scrub(Instance, 9, voice.Voice(), frame);
+                REQUIRE(request);
+                REQUIRE(voice.Apply(*request) == nullptr);
+                CHECK(voice.Cursor().frame == frame);
+            }
+            CHECK_FALSE(document->Scrub(Instance, 9, voice.Voice(), 512));
+            CHECK_FALSE(document->Scrub(Instance, 8, voice.Voice(), 0));
+            CHECK_FALSE(document->Scrub({}, 9, voice.Voice(), 0));
+            CHECK_FALSE(document->Scrub(Instance, 9, {}, 0));
+            CHECK(document->Revision() == 9);
+            CHECK(document->Source().annotations.markers.empty());
+            REQUIRE(document->Redo(Instance, 9).HasValue());
+            CHECK(document->Source().annotations.markers.front() == marker);
+        }
+
         TEST_CASE("Clip edits preserve ordered markers and undo history on invalid ranges or stale rows", "[audio][authoring][clip]") {
             auto document = Clip();
             const AudioMarker a{{1}, 0, "start"};
@@ -80,6 +104,8 @@ namespace Horo::Editor {
             constexpr std::uint64_t Wide = 1ULL << 32;
             auto document = Clip(Wide + 10);
             const AudioVoiceHandle voice{PlaybackTest::Owner(), 1, 1};
+            REQUIRE(document->Scrub(Instance, 7, voice, Wide - 1));
+            CHECK_FALSE(document->Scrub(Instance, 7, voice, Wide));
             const AudioMarker marker{{1}, Wide + 1, "wide"};
             const AudioLoopRegion loop{{2}, 3, Wide + 7};
             REQUIRE(document->Apply(Instance, 7, ClipRowEdit<AudioMarker>{0, {}, marker}).HasValue());

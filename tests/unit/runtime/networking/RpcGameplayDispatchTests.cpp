@@ -1,3 +1,4 @@
+#include "Horo/Network/NetworkMetricTransport.h"
 #include "RpcGameplayDispatchTestSupport.h"
 
 namespace Horo::Network {
@@ -213,7 +214,11 @@ namespace Horo::Network {
             const auto protocol = TestSupport::WireIdentity<ProtocolId>(1);
             const auto messageId = TestSupport::WireIdentity<MessageTypeId>(2);
             const auto schema = TestSupport::WireIdentity<MessageSchemaId>(3);
-            ImpairedTransport transport(lost);
+            NetworkDebugger debugger;
+            const NetworkDiagnosticSource source{1, 2, 9, 5};
+            REQUIRE(debugger.Begin(source, true));
+            NetworkMetrics metrics{source.session, true};
+            NetworkMetricTransport transport{std::make_unique<ImpairedTransport>(lost), metrics, &debugger};
             auto router = fixture.Router(transport);
             const auto &codecs = *fixture.envelopeCodecs;
             auto envelope = fixture.Message(1);
@@ -223,7 +228,18 @@ namespace Horo::Network {
             envelope.schemaVersion = {1, 1};
             envelope.sequence = MessageSequenceNumber{1};
             const auto bytes = EncodeMessageEnvelope(envelope, codecs).Value();
-            REQUIRE(transport.Send(fixture.connection, ChannelId{}, bytes, DeliveryPolicy::ReliableOrdered).HasValue());
+            const NetworkRpcSubmission
+                submission{fixture.generation,   21, fixture.peer, RpcDirection::ClientToAuthority, fixture.rpc, fixture.object, 1,
+                           RpcTarget::Authority, {}};
+            REQUIRE(transport.SendRpc(fixture.connection, ChannelId{}, bytes, DeliveryPolicy::ReliableOrdered, submission).HasValue());
+            REQUIRE(debugger.Publish(source, 1));
+            const auto sent = debugger.Snapshot().rpcEvents;
+            REQUIRE(sent.size == 1);
+            CHECK(sent.records[0].phase == NetworkRpcPhase::Send);
+            CHECK(sent.records[0].outcome == NetworkRpcOutcome::Submitted);
+            CHECK(sent.records[0].tick == 21);
+            CHECK(sent.records[0].object == fixture.object);
+            CHECK(sent.records[0].id == fixture.rpc);
             REQUIRE(router->RunNetworkPoll(22).HasValue());
             REQUIRE(fixture.handler->calls == 0);
             const auto first = fixture.dispatch->DrainAtGameplaySafePoint(fixture.Work());
@@ -241,6 +257,8 @@ namespace Horo::Network {
                 REQUIRE(fixture.dispatch->DrainAtGameplaySafePoint(fixture.Work()).Value().consumed == 0);
                 REQUIRE(fixture.handler->calls == 1);
             }
+            REQUIRE(debugger.Publish(source, 2));
+            CHECK(debugger.Snapshot().rpcEvents.size == 1);
             router->Shutdown();
             fixture.dispatch->Shutdown();
             transport.Shutdown();
@@ -353,16 +371,51 @@ namespace Horo::Network {
         REQUIRE(fixture.handler->calls == 1);
     }
 
-    TEST_CASE("RPC delivery and expired handler bindings never invoke Gameplay", "[unit][network][rpc]") {
-        Fixture fixture;
+    TEST_CASE("RPC delivery and expired handler bindings never invoke Gameplay", "[unit][network][rpc][debugger]") {
+        NetworkDebugger debugger;
+        const NetworkDiagnosticSource source{1, 2, 9, 5};
+        REQUIRE(debugger.Begin(source, true));
+        Fixture fixture{debugger};
         auto unreliable = fixture.Context();
         unreliable.delivery = DeliveryPolicy::UnreliableUnordered;
         TestSupport::RequireError(fixture.dispatch->HandleAdmitted(unreliable, fixture.Message(1)),
                                   NetworkErrors::TransportDeliveryUnsupported);
         REQUIRE(fixture.dispatch->HandleAdmitted(fixture.Context(), fixture.Message(1)).HasValue());
         fixture.handler.reset();
-        REQUIRE(fixture.dispatch->DrainAtGameplaySafePoint(fixture.Work()).Value().rejected == 1);
-        REQUIRE(fixture.dispatch->HandleAdmitted(fixture.Context(), fixture.Message(2)).HasError());
+        const auto report = fixture.dispatch->DrainAtGameplaySafePoint(fixture.Work()).Value();
+        REQUIRE(report.rejected == 1);
+        CHECK(report.invoked == 0);
+        REQUIRE(report.lastError);
+        CHECK(report.lastError->code.Value() == NetworkErrors::GameplayDispatchRejected.code.Value());
+        auto later = fixture.Context();
+        later.ownerTick = fixture.Work().simulationTick + 1;
+        TestSupport::RequireError(fixture.dispatch->HandleAdmitted(later, fixture.Message(2)), NetworkErrors::GameplayDispatchRejected);
+        const auto totals = fixture.dispatch->TerminalTotals().Value();
+        CHECK(totals.accepted == 1);
+        CHECK(totals.failed == 1);
+        CHECK(totals.cancelled == 0);
+
+        REQUIRE(debugger.Publish(source, 100));
+        const auto events = debugger.Snapshot().rpcEvents;
+        REQUIRE(events.size == 4);
+        CHECK(events.records[0].outcome == NetworkRpcOutcome::Invalid);
+        CHECK(events.records[1].outcome == NetworkRpcOutcome::Queued);
+        const auto &execution = events.records[2];
+        CHECK(execution.phase == NetworkRpcPhase::Execute);
+        CHECK(execution.outcome == NetworkRpcOutcome::Target);
+        CHECK(execution.tick == fixture.Work().simulationTick);
+        CHECK(execution.target == RpcTarget::Authority);
+        CHECK(execution.invocation == 1);
+        CHECK(execution.id == fixture.rpc);
+        CHECK(execution.object == fixture.object);
+        const auto &receipt = events.records[3];
+        CHECK(receipt.phase == NetworkRpcPhase::Receive);
+        CHECK(receipt.outcome == NetworkRpcOutcome::Target);
+        CHECK(receipt.tick == later.ownerTick);
+        CHECK(receipt.target == RpcTarget::Count);
+        CHECK(receipt.invocation == 2);
+        CHECK(receipt.id == execution.id);
+        CHECK(receipt.object == execution.object);
     }
 
     TEST_CASE("Authority client targets resolve legitimate simulated recipients independently of ownership", "[unit][network][rpc]") {
@@ -428,6 +481,8 @@ TEST_CASE("RPC log distinguishes duplicate, target, permission and rate failures
     REQUIRE(events.size == 9);
     CHECK(events.records[0].outcome == NetworkRpcOutcome::Queued);
     CHECK(events.records[0].sender == f.peer);
+    CHECK(events.records[0].target == RpcTarget::Authority);
+    CHECK_FALSE(events.records[0].recipient.IsValid());
     CHECK(events.records[0].object == f.object);
     CHECK(events.records[0].id == f.rpc);
     CHECK(events.records[0].tick == 22);
@@ -477,4 +532,109 @@ TEST_CASE("RPC evidence evicts old events, rejects foreign producers and never b
     REQUIRE(f.dispatch->HandleAdmitted(f.Context(), f.Message(1)).HasValue());
     REQUIRE(debugger.Publish(debugger.Source(), 103));
     CHECK(debugger.Snapshot().rpcEvents.size == 0);
+}
+
+TEST_CASE("World retirement records every cancelled RPC once before discarding pending work", "[network][rpc][debugger]") {
+    using namespace Horo::Network;
+    NetworkDebugger debugger;
+    const NetworkDiagnosticSource source{1, 2, 9, 5};
+    REQUIRE(debugger.Begin(source, true));
+    RpcDispatchTestSupport::Fixture fixture{debugger};
+    REQUIRE(fixture.dispatch->HandleAdmitted(fixture.Context(), fixture.Message(1)).HasValue());
+    REQUIRE(fixture.dispatch->HandleAdmitted(fixture.Context(), fixture.Message(2)).HasValue());
+    fixture.world.BeginShutdown();
+    REQUIRE(fixture.world.CollectRetired() == ReplicationWorldLifecycleState::Closed);
+    REQUIRE(fixture.dispatch->DrainAtGameplaySafePoint(fixture.Work()).HasError());
+    REQUIRE(fixture.dispatch->DrainAtGameplaySafePoint(fixture.Work()).HasError());
+    REQUIRE(debugger.Publish(source, 100));
+    const auto snapshot = debugger.Snapshot();
+    CHECK(fixture.handler->calls == 0);
+    CHECK(fixture.dispatch->TerminalTotals().Value().cancelled == 2);
+    REQUIRE(snapshot.rpcEvents.size == 4);
+    for (std::size_t index = 0; index < 2; ++index) {
+        const auto &event = snapshot.rpcEvents.records[index + 2];
+        CHECK(event.phase == NetworkRpcPhase::Retired);
+        CHECK(event.outcome == NetworkRpcOutcome::Cancelled);
+        CHECK(event.invocation == index + 1);
+        CHECK(event.tick == snapshot.rpcEvents.records[index].tick);
+    }
+    REQUIRE(snapshot.rpc.size == 1);
+    CHECK(snapshot.rpc.records[0].cancelled == 2);
+    fixture.dispatch->Shutdown();
+    REQUIRE(debugger.Publish(source, 101));
+    CHECK(debugger.Snapshot().rpcEvents.size == 4);
+}
+
+TEST_CASE("Impossible RPC transitions cannot evict authentic events", "[network][rpc][debugger]") {
+    using namespace Horo::Network;
+    NetworkDebugger debugger;
+    const NetworkDiagnosticSource source{1, 2, 9, 5};
+    REQUIRE(debugger.Begin(source, true));
+    RpcDispatchTestSupport::Fixture fixture{debugger};
+    REQUIRE(fixture.dispatch->HandleAdmitted(fixture.Context(), fixture.Message(1)).HasValue());
+    REQUIRE(debugger.Publish(source, 100));
+    const auto receipt = debugger.Snapshot().rpcEvents.records[0];
+    const auto capacity = debugger.Snapshot().rpcEvents.records.size();
+    for (std::size_t i = 1; i < capacity; ++i)
+        REQUIRE(debugger.Observe(source, receipt));
+    auto invalid = receipt;
+    invalid.phase = NetworkRpcPhase::Execute;
+    CHECK_FALSE(debugger.Observe(source, invalid));
+    invalid.outcome = NetworkRpcOutcome::Executed;
+    invalid.phase = NetworkRpcPhase::Receive;
+    CHECK_FALSE(debugger.Observe(source, invalid));
+    invalid.phase = NetworkRpcPhase::Retired;
+    CHECK_FALSE(debugger.Observe(source, invalid));
+    invalid.phase = NetworkRpcPhase::Receive;
+    invalid.outcome = NetworkRpcOutcome::Duplicate;
+    invalid.id = {};
+    invalid.object = {};
+    invalid.invocation = 0;
+    invalid.target = RpcTarget::Count;
+    CHECK_FALSE(debugger.Observe(source, invalid));
+    invalid.outcome = NetworkRpcOutcome::Target;
+    CHECK_FALSE(debugger.Observe(source, invalid));
+    invalid = receipt;
+    invalid.outcome = NetworkRpcOutcome::Submitted;
+    CHECK_FALSE(debugger.Observe(source, invalid));
+    invalid.phase = NetworkRpcPhase::Send;
+    invalid.target = RpcTarget::Count;
+    CHECK_FALSE(debugger.Observe(source, invalid));
+    REQUIRE(debugger.Publish(source, 101));
+    CHECK(debugger.Snapshot().rpcEvents.dropped == 0);
+}
+
+TEST_CASE("Only validated RPC destinations survive receipt and retirement", "[network][rpc][debugger]") {
+    using namespace Horo::Network;
+    for (const auto target : {RpcTarget::ObjectOwner, RpcTarget::InvokingClient, RpcTarget::AllClients}) {
+        NetworkDebugger debugger;
+        const NetworkDiagnosticSource source{1, 2, 9, 5};
+        REQUIRE(debugger.Begin(source, true));
+        RpcDispatchTestSupport::Fixture fixture{true, target, true, false, [](RpcDescriptor &) {
+        }, {}, {Horo::Runtime::SceneRuntimeId{9}, Horo::Runtime::EntityId{7, 1}}, &debugger};
+        const auto foreign = NetworkPeerId::Create(98765).Value();
+        CHECK(fixture.dispatch->HandleAdmitted(fixture.Context(), fixture.Message(1, {}, foreign)).HasError());
+        REQUIRE(fixture.dispatch->HandleAdmitted(fixture.Context(), fixture.Message(1)).HasValue());
+        REQUIRE(fixture.dispatch->DrainAtGameplaySafePoint(fixture.Work()).Value().invoked == 1);
+        REQUIRE(fixture.dispatch->HandleAdmitted(fixture.Context(), fixture.Message(2)).HasValue());
+        fixture.dispatch->Shutdown();
+        REQUIRE(debugger.Publish(source, 100));
+        const auto events = debugger.Snapshot().rpcEvents;
+        REQUIRE(events.size == 5);
+        CHECK(events.records[0].outcome == NetworkRpcOutcome::Permission);
+        CHECK(events.records[0].target == RpcTarget::Count);
+        CHECK_FALSE(events.records[0].recipient.IsValid());
+        for (std::size_t index = 1; index < events.size; ++index) {
+            CHECK(events.records[index].target == target);
+            CHECK(events.records[index].recipient == fixture.localRecipient);
+        }
+        auto invalid = events.records[1];
+        invalid.recipient = {};
+        CHECK_FALSE(debugger.Observe(source, invalid));
+        invalid.target = RpcTarget::Authority;
+        CHECK_FALSE(debugger.Observe(source, invalid));
+        invalid.direction = RpcDirection::ClientToAuthority;
+        invalid.recipient = foreign;
+        CHECK_FALSE(debugger.Observe(source, invalid));
+    }
 }

@@ -80,7 +80,8 @@ namespace Horo::Network {
         std::uint64_t expectedRevision{}; /**< Current replay descriptor revision, independent of the impairment revision. */
         std::uint64_t tick{};
         NetworkConditionPreset preset{};
-        bool lagSpike{}; /**< Add four latency ticks for three send ticks, then restore. Requires an empty preset. */
+        bool lagSpike{};     /**< Add four latency ticks for three send ticks, then restore. Requires an empty preset. */
+        bool pauseTraffic{}; /**< Hold event delivery for three ticks. Exclusive with lagSpike and nonempty presets. */
     };
 
     /** @brief Closed timeline actions; no scripts, callbacks or native backend controls. */
@@ -180,7 +181,8 @@ namespace Horo::Network {
          * All checkpoints and by default all planned actions must have completed. With allowPreviewOverrides the host
          * may use an unoccupied tick before a scheduled condition on this generation. Planned conditions resume at
          * their exact ticks. Rejection preserves tick, revision and pending work. Admission increments the descriptor
-         * revision and affects only future sends.
+         * revision. Impairments affect future sends only. A pause also holds queued deliveries, without clearing them.
+         * Pauses and lag spikes reserve both transitions together and require no pending timeline or checkpoint.
          * @param grant Current owner authorization, never read from the command or the preset.
          * @param command Exact link, scope, revision, next tick and requested condition values.
          * @param output Event storage satisfying the same lifetime and bounds as Advance.
@@ -223,7 +225,8 @@ namespace Horo::Network {
 
         NetworkChaosScenario(const NetworkChaosScenarioDescriptor &descriptor, DeterministicTransport transport) noexcept;
         void RebindViews() noexcept;
-        [[nodiscard]] Result<void> ScheduleLagSpike(const NetworkPreviewConditionCommand &command);
+        [[nodiscard]] Result<void> ScheduleTemporaryChange(const NetworkPreviewConditionCommand &command);
+        [[nodiscard]] Result<void> SchedulePreset(const NetworkPreviewConditionCommand &command);
         [[nodiscard]] std::size_t TopologyIndex(ConnectionHandle connection) const noexcept;
         [[nodiscard]] Result<void> Apply(const NetworkChaosAction &action);
         [[nodiscard]] Result<void> ApplyLifecycleAction(const NetworkChaosAction &action);

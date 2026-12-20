@@ -31,39 +31,26 @@ namespace Horo::Application {
             /** @brief Selects only chunks guaranteed to accompany this scene or spawnable template. */
             bool Select(const Assets::AssetId &asset) {
                 const auto owner = owners_.find(asset);
-                if (owner == owners_.end())
+                if (owner == owners_.end() || bases_.empty())
                     return false;
                 available_.clear();
                 std::vector<const Chunk *> pending;
-                const auto enqueue = [&](const Chunk *chunk) {
-                    if (available_.insert(chunk).second)
-                        pending.push_back(chunk);
-                };
-                enqueue(owner->second);
+                Enqueue(owner->second, pending);
                 // Every player mount includes a base, even when optional chunks omit that explicit edge.
-                const auto *base = bases_.size() == 1 ? bases_.front() : nullptr;
-                if (base)
-                    enqueue(base);
-                std::optional<Sha256Digest> requiredBase;
+                MountRequirements mount;
+                if (bases_.size() == 1) {
+                    mount.base = bases_.front();
+                    Enqueue(mount.base, pending);
+                }
                 while (!pending.empty()) {
                     const auto *chunk = pending.back();
                     pending.pop_back();
-                    // A release closure must be mountable against one base, even before its final digest exists.
-                    if (base && chunk->mountPriority < base->mountPriority)
+                    if (!mount.Accept(*chunk) || !EnqueueDependencies(*chunk, pending))
                         return false;
-                    if (chunk->requiredBaseManifest) {
-                        if (requiredBase && requiredBase != chunk->requiredBaseManifest)
-                            return false;
-                        requiredBase = chunk->requiredBaseManifest;
-                    }
-                    for (const auto &id : chunk->dependencies) {
-                        const auto required = std::ranges::lower_bound(chunks_, id, {}, &Chunk::id);
-                        if (required == chunks_.end() || required->id != id || required->mountPriority > chunk->mountPriority)
-                            return false;
-                        enqueue(&*required);
-                    }
                 }
-                return true;
+                return !mount.base || std::ranges::all_of(available_, [base = mount.base](const Chunk *chunk) {
+                    return chunk->mountPriority >= base->mountPriority;
+                });
             }
 
             /** @brief Tests membership without treating unrelated optional content as a required resource. */
@@ -73,6 +60,43 @@ namespace Horo::Application {
             }
 
         private:
+            /** @brief Each mount has one compatible base and manifest requirement, independent of other roots. */
+            struct MountRequirements final {
+                const Chunk *base{};
+                std::optional<Sha256Digest> requiredBase;
+
+                bool Accept(const Chunk &chunk) {
+                    if (chunk.kind == Assets::AssetChunkKind::Base) {
+                        if (base && base != &chunk)
+                            return false;
+                        base = &chunk;
+                    }
+                    if (chunk.requiredBaseManifest) {
+                        if (requiredBase && requiredBase != chunk.requiredBaseManifest)
+                            return false;
+                        requiredBase = chunk.requiredBaseManifest;
+                    }
+                    return true;
+                }
+            };
+
+            /** @brief Schedule each reachable chunk at most once for this selection. */
+            void Enqueue(const Chunk *chunk, std::vector<const Chunk *> &pending) {
+                if (available_.insert(chunk).second)
+                    pending.push_back(chunk);
+            }
+
+            /** @brief Require every dependency to be present no later than its dependent chunk. */
+            bool EnqueueDependencies(const Chunk &chunk, std::vector<const Chunk *> &pending) {
+                for (const auto &id : chunk.dependencies) {
+                    const auto required = std::ranges::lower_bound(chunks_, id, {}, &Chunk::id);
+                    if (required == chunks_.end() || required->id != id || required->mountPriority > chunk.mountPriority)
+                        return false;
+                    Enqueue(&*required, pending);
+                }
+                return true;
+            }
+
             std::span<const Chunk> chunks_;
             std::map<Assets::AssetId, const Chunk *> owners_;
             std::vector<const Chunk *> bases_;
@@ -184,6 +208,62 @@ namespace Horo::Application {
                 return Result<Json>::Failure(MakeError(Prefab::PrefabErrors::DependencyUnavailable));
             return Result<Json>::Success(std::move(records));
         }
+
+        /** @brief Bound the inventory before copying caller-owned release inputs. */
+        Result<std::size_t> ExpectedAssetCount(const Assets::AssetChunkPlan &chunks, const Assets::AssetArchiveLimits &bounds,
+                                               std::size_t maximumAssets) {
+            if (chunks.Chunks().size() > bounds.maximumChunks)
+                return Result<std::size_t>::Failure(MakeError(Prefab::PrefabErrors::PayloadTooLarge));
+            std::size_t expectedAssets{};
+            for (const auto &chunk : chunks.Chunks()) {
+                if (chunk.assets.size() > maximumAssets - expectedAssets ||
+                    chunk.dependencies.size() > Assets::AssetChunkPlanLimits{}.maximumDependenciesPerChunk)
+                    return Result<std::size_t>::Failure(MakeError(Prefab::PrefabErrors::PayloadTooLarge));
+                expectedAssets += chunk.assets.size();
+            }
+            return Result<std::size_t>::Success(expectedAssets);
+        }
+
+        /** @brief Pin unique valid spawnable roots in manifest order before any filesystem callback. */
+        Result<std::vector<Assets::AssetId>> PinRuntimeRoots(std::span<const Assets::AssetId> runtimePrefabRoots,
+                                                             std::size_t expectedAssets) {
+            if (runtimePrefabRoots.size() > expectedAssets)
+                return Result<std::vector<Assets::AssetId>>::Failure(MakeError(PrefabSceneCookErrors::Invalid));
+            std::vector<Assets::AssetId> roots(runtimePrefabRoots.begin(), runtimePrefabRoots.end());
+            std::ranges::sort(roots);
+            if (std::ranges::adjacent_find(roots) != roots.end() || !std::ranges::all_of(roots, &Assets::AssetId::IsValid))
+                return Result<std::vector<Assets::AssetId>>::Failure(MakeError(PrefabSceneCookErrors::Invalid));
+            return Result<std::vector<Assets::AssetId>>::Success(std::move(roots));
+        }
+
+        /** @brief Build the archive and its evidence from the same verified generation and frozen chunk plan. */
+        Result<PreparedPrefabReleaseContent> PackageReleaseContent(const Assets::AssetCookGenerationContents &contents,
+                                                                   const Assets::AssetChunkPlan &plan,
+                                                                   const Assets::AssetCookGeneration &pinned,
+                                                                   const Assets::AssetArchiveLimits &bounds, Json records,
+                                                                   const CancellationToken &stop) {
+            using Return = Result<PreparedPrefabReleaseContent>;
+            std::vector<Assets::AssetArchiveInput> inputs;
+            inputs.reserve(contents.entries.size());
+            for (std::size_t index = 0; index < contents.entries.size(); ++index)
+                inputs.emplace_back(contents.entries[index].assetId, contents.artifacts[index]);
+            auto archive = Assets::BuildAssetArchive(plan, pinned.target, inputs, bounds);
+            if (archive.HasError())
+                return Return::Failure(archive.ErrorValue());
+            if (stop.IsCancellationRequested())
+                return Return::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
+            const auto digest = ComputeSha256(std::as_bytes(std::span{archive.Value()}));
+            auto json = Json{{"target", pinned.target.Value()},
+                             {"cookManifest", FormatSha256(pinned.manifestDigest)},
+                             {"archive", FormatSha256(digest)},
+                             {"assets", std::move(records)}}
+                            .dump();
+            if (stop.IsCancellationRequested())
+                return Return::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
+            if (json.size() > MaximumExtensionBytes)
+                return Return::Failure(MakeError(Prefab::PrefabErrors::PayloadTooLarge));
+            return Return::Success({std::move(archive).Value(), {"horo.prefab.content", 1, std::move(json)}});
+        }
     }  // namespace
 
     /** @copydoc PreparePrefabReleaseContent */
@@ -194,52 +274,35 @@ namespace Horo::Application {
                                                                      const Assets::AssetArchiveLimits &limits,
                                                                      const CancellationToken &cancellation) {
         using Return = Result<PreparedPrefabReleaseContent>;
-        if (cancellation.IsCancellationRequested())
+        const auto stop = cancellation;
+        const auto bounds = limits;
+        if (stop.IsCancellationRequested())
             return Return::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
         Assets::AssetCookLimits cookLimits;
-        cookLimits.maximumArtifactBytes = std::min(cookLimits.maximumArtifactBytes, limits.maximumAssetBytes);
-        cookLimits.maximumAssets = std::min(cookLimits.maximumAssets, limits.maximumAssets);
-        if (chunks.Chunks().size() > limits.maximumChunks)
-            return Return::Failure(MakeError(Prefab::PrefabErrors::PayloadTooLarge));
-        std::size_t expectedAssets{};
-        for (const auto &chunk : chunks.Chunks()) {
-            if (chunk.assets.size() > cookLimits.maximumAssets - expectedAssets)
-                return Return::Failure(MakeError(Prefab::PrefabErrors::PayloadTooLarge));
-            expectedAssets += chunk.assets.size();
-        }
-        if (!target.IsValid() || cooked.root.empty() || runtimePrefabRoots.size() > expectedAssets)
+        cookLimits.maximumArtifactBytes = std::min(cookLimits.maximumArtifactBytes, bounds.maximumAssetBytes);
+        cookLimits.maximumAssets = std::min(cookLimits.maximumAssets, bounds.maximumAssets);
+        const auto count = ExpectedAssetCount(chunks, bounds, cookLimits.maximumAssets);
+        if (count.HasError())
+            return Return::Failure(count.ErrorValue());
+        if (!target.IsValid() || cooked.root.empty())
             return Return::Failure(MakeError(PrefabSceneCookErrors::Invalid));
         try {
-            std::vector<Assets::AssetId> roots(runtimePrefabRoots.begin(), runtimePrefabRoots.end());
-            std::ranges::sort(roots);
-            if (std::ranges::adjacent_find(roots) != roots.end() || !std::ranges::all_of(roots, &Assets::AssetId::IsValid))
-                return Return::Failure(MakeError(PrefabSceneCookErrors::Invalid));
-            const Assets::AssetCookGeneration pinned{target, cooked.bytesDigest, cooked.root, expectedAssets};
-            auto loaded = Assets::ReadCookGenerationContents(files, pinned, limits.maximumArchiveBytes, cookLimits);
+            auto roots = PinRuntimeRoots(runtimePrefabRoots, count.Value());
+            if (roots.HasError())
+                return Return::Failure(roots.ErrorValue());
+            // A filesystem callback can rebind any caller-owned release input.
+            const auto plan = chunks;
+            const Assets::AssetCookGeneration pinned{target, cooked.bytesDigest, cooked.root, count.Value()};
+            auto loaded = Assets::ReadCookGenerationContents(files, pinned, bounds.maximumArchiveBytes, cookLimits, stop);
+            if (stop.IsCancellationRequested())
+                return Return::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
             if (loaded.HasError())
                 return Return::Failure(loaded.ErrorValue());
             auto &contents = loaded.Value();
-            auto records = ProjectReleaseEvidence(contents, cookLimits, roots, chunks, cancellation);
+            auto records = ProjectReleaseEvidence(contents, cookLimits, roots.Value(), plan, stop);
             if (records.HasError())
                 return Return::Failure(records.ErrorValue());
-            std::vector<Assets::AssetArchiveInput> inputs;
-            inputs.reserve(contents.entries.size());
-            for (std::size_t index = 0; index < contents.entries.size(); ++index)
-                inputs.emplace_back(contents.entries[index].assetId, std::move(contents.artifacts[index]));
-            auto archive = Assets::BuildAssetArchive(chunks, target, inputs, limits);
-            if (archive.HasError())
-                return Return::Failure(archive.ErrorValue());
-            if (cancellation.IsCancellationRequested())
-                return Return::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
-            const auto digest = ComputeSha256(std::as_bytes(std::span{archive.Value()}));
-            auto json = Json{{"target", target.Value()},
-                             {"cookManifest", FormatSha256(cooked.bytesDigest)},
-                             {"archive", FormatSha256(digest)},
-                             {"assets", std::move(records).Value()}}
-                            .dump();
-            if (json.size() > MaximumExtensionBytes)
-                return Return::Failure(MakeError(Prefab::PrefabErrors::PayloadTooLarge));
-            return Return::Success({std::move(archive).Value(), {"horo.prefab.content", 1, std::move(json)}});
+            return PackageReleaseContent(contents, plan, pinned, bounds, std::move(records).Value(), stop);
         } catch (const std::bad_alloc &) {
             return Return::Failure(MakeError(Prefab::PrefabErrors::PayloadTooLarge));
         }

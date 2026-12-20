@@ -271,6 +271,54 @@ namespace Horo::Network {
         REQUIRE(backend->stopped);
     }
 
+    TEST_CASE("RPC submission observation never changes wire decisions or crosses debugger lifetimes", "[network][metrics][rpc]") {
+        NetworkDebugger debugger;
+        const NetworkDiagnosticSource source{1, 2, 3, 4};
+        REQUIRE(debugger.Begin(source, true));
+        NetworkMetrics metrics{source.session, true};
+        auto fake = std::make_unique<FakeTransport>();
+        auto *backend = fake.get();
+        NetworkMetricTransport transport{std::move(fake), metrics, &debugger};
+        const auto connection = ConnectionHandle::Create(1, 1).Value();
+        const std::array payload{std::byte{1}, std::byte{2}};
+        const auto object = NetworkObjectId::Create(ReplicationAuthorityEpoch::Create(4).Value(), 5, 6).Value();
+        NetworkRpcSubmission submission{NetworkOperationGeneration::Create(2).Value(),
+                                        31,
+                                        NetworkPeerId::Create(3).Value(),
+                                        RpcDirection::AuthorityToClient,
+                                        RpcId::Create(7).Value(),
+                                        object,
+                                        9,
+                                        RpcTarget::ObjectOwner,
+                                        NetworkPeerId::Create(8).Value()};
+        const auto send = [&] {
+            return transport.SendRpc(connection, ChannelId{}, payload, DeliveryPolicy::ReliableOrdered, submission);
+        };
+        backend->failSend = true;
+        REQUIRE(send().ErrorValue().code.Value() == NetworkErrors::TransportCapabilityUnavailable.code.Value());
+        backend->backpressure = true;
+        REQUIRE(send().ErrorValue().code.Value() == NetworkErrors::TransportReliableBackpressure.code.Value());
+        backend->backpressure = backend->failSend = false;
+        submission.invocation = 0;
+        REQUIRE(send().HasValue());
+        REQUIRE(debugger.Publish(source, 100));
+        const auto events = debugger.Snapshot().rpcEvents;
+        REQUIRE(events.size == 2);
+        CHECK(events.records[0].outcome == NetworkRpcOutcome::TransportFailed);
+        CHECK(events.records[0].recipient == submission.recipient);
+        CHECK(events.records[1].outcome == NetworkRpcOutcome::Capacity);
+        REQUIRE(debugger.Begin({1, 3, 3, 5}, true));
+        submission.invocation = 10;
+        REQUIRE(send().HasValue());
+        REQUIRE(debugger.Publish(debugger.Source(), 101));
+        CHECK(debugger.Snapshot().rpcEvents.size == 0);
+        REQUIRE(metrics.Publish());
+        const auto counts = metrics.Snapshot();
+        CHECK(counts.messages[Sent][Wire] == 2);
+        CHECK(counts.drops[static_cast<std::size_t>(NetworkMetricDrop::Capacity)] == 1);
+        CHECK(counts.failures[static_cast<std::size_t>(NetworkMetricFailure::Transport)] == 1);
+    }
+
     TEST_CASE("disabled transport instrumentation avoids extra statistics sampling", "[network][metrics]") {
         NetworkMetrics metrics{12, false};
         auto fake = std::make_unique<FakeTransport>();

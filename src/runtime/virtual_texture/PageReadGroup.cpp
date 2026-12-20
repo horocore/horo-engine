@@ -1,5 +1,7 @@
 #include "Horo/VirtualTexture/PageReadGroup.h"
 
+#include "PageReadStatus.h"
+
 #include <algorithm>
 #include <new>
 #include <stdexcept>
@@ -9,6 +11,15 @@ namespace Horo::VirtualTexture {
         /** @brief Consumer cancellation never propagates directly to the shared worker. */
         bool Cancelled(const PageConsumer &consumer) noexcept {
             return consumer.cancellation.IsCancellationRequested();
+        }
+
+        /** @brief Keeps the delivery phase consistent with the error returned to the owner. */
+        PageReadPhase FailurePhase(const Error &error) noexcept {
+            if (error.code.Value() == ImportErrors::Stale.code.Value())
+                return PageReadPhase::Stale;
+            if (error.code.Value() == ExtractionCancelled.code.Value())
+                return PageReadPhase::Cancelled;
+            return PageReadPhase::Failed;
         }
     }  // namespace
 
@@ -82,7 +93,11 @@ namespace Horo::VirtualTexture {
         }
         if (consumers_.size() == maximumConsumers_)
             return Result<void>::Failure(MakeError(ImportErrors::Capacity, "The page consumer reservation is full."));
+        // A terminal failure still belongs to the original consumers until Poll releases their reservation.
+        if (auto ready = Detail::PageDecodeReady(job_->Snapshot()); ready.HasError())
+            return Result<void>::Failure(std::move(ready).ErrorValue());
         consumers_.push_back(std::move(consumer));
+        ++registeredConsumers_;
         return Result<void>::Success();
     }
 
@@ -92,7 +107,7 @@ namespace Horo::VirtualTexture {
         if (!job_)
             return Return::Failure(MakeError(PageReadErrors::Closed));
         if (current != scope_) {
-            Shutdown();
+            Finish(PageReadPhase::Stale);
             return Return::Failure(MakeError(ImportErrors::Stale));
         }
         if (std::ranges::all_of(consumers_, Cancelled)) {
@@ -102,22 +117,31 @@ namespace Horo::VirtualTexture {
         auto result = job_->Poll(active, current.request);
         if (result.HasValue() && !result.Value())
             return Return::Success(std::nullopt);
-        job_.reset();
         if (result.HasError()) {
-            consumers_.clear();
+            Finish(FailurePhase(result.ErrorValue()));
             return Return::Failure(std::move(result).ErrorValue());
         }
         std::erase_if(consumers_, Cancelled);
-        if (consumers_.empty())
+        if (consumers_.empty()) {
+            Finish(PageReadPhase::Cancelled);
             return Return::Failure(MakeError(ExtractionCancelled));
-        return Return::Success(DecodedPageDemand{scope_, std::move(result).Value().value(), std::move(consumers_)});
+        }
+        DecodedPageDemand delivery{scope_, std::move(result).Value().value(), std::move(consumers_)};
+        Finish(PageReadPhase::Decoded);
+        return Return::Success(std::move(delivery));
+    }
+
+    /** @copydoc PageReadGroup::Finish */
+    void PageReadGroup::Finish(const PageReadPhase phase) {
+        if (!job_)
+            return;
+        job_.reset();
+        consumers_.clear();
+        phase_ = phase;
     }
 
     /** @copydoc PageReadGroup::Shutdown */
     void PageReadGroup::Shutdown() {
-        if (job_)
-            job_->Cancel();
-        job_.reset();
-        consumers_.clear();
+        Finish(PageReadPhase::Cancelled);
     }
 }  // namespace Horo::VirtualTexture

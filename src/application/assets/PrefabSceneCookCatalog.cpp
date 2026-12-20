@@ -98,6 +98,25 @@ namespace Horo::Application::PrefabCookDetail {
             return Result<std::vector<Prefab::PrefabDependencySource>>::Success(std::move(sources));
         }
 
+        /** @brief Only these graph diagnostics locate the authored owner. Missing references identify the absent target. */
+        std::optional<Assets::AssetRecord> GraphFailureSource(const Assets::AssetCookInputSnapshot &inputs, const Error &error) {
+            const auto &revision = Prefab::PrefabErrors::DependencyRevisionMismatch;
+            const auto &type = Prefab::PrefabErrors::DependencyTypeMismatch;
+            if (error.domain.Value() != revision.domain.Value() ||
+                (error.code.Value() != revision.code.Value() && error.code.Value() != type.code.Value()) || error.diagnostics.size() != 1)
+                return std::nullopt;
+            const auto &note = error.diagnostics.front();
+            if (note.code.Value() != error.code.Value() || note.path.empty())
+                return std::nullopt;
+            const auto owner = Assets::AssetId::Parse(note.location.source);
+            if (owner.HasError())
+                return std::nullopt;
+            const auto *source = inputs.Find(owner.Value());
+            if (!source || source->record.type.Value() != "core.prefab")
+                return std::nullopt;
+            return source->record;
+        }
+
         /** @brief Immutable, fully validated domain output; no raw source or mutable resolver escapes the host operation. */
         struct PreparedScene final {
             Assets::AssetId asset;
@@ -307,7 +326,7 @@ namespace Horo::Application::PrefabCookDetail {
                 const auto dependencies = closure.Value().RuntimeDependencies();
                 return Result<std::vector<Runtime::SceneAssetDependency>>::Success({dependencies.begin(), dependencies.end()});
             }
-            if (registry.Revision() != graph.RegistryRevision())
+            if (!graph.SharesPublication(registry))
                 return Result<std::vector<Runtime::SceneAssetDependency>>::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
             if (maximumDependencies == 0 || definition.AssetDependencies().size() > maximumDependencies)
                 return Result<std::vector<Runtime::SceneAssetDependency>>::Failure(
@@ -711,8 +730,10 @@ namespace Horo::Application::PrefabCookDetail {
             return Result<PreparedCatalog>::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
         auto resolver = Prefab::BuildPrefabSourceResolverSnapshot(inputs.Registry(), std::move(sources).Value(), limits, request.metrics,
                                                                   request.overrideSchemas);
-        if (resolver.HasError())
+        if (resolver.HasError()) {
+            failedSource = GraphFailureSource(inputs, resolver.ErrorValue());
             return Result<PreparedCatalog>::Failure(resolver.ErrorValue());
+        }
         auto resources = PrepareResourceCatalogInputs(request, host, inputs, catalog, cancellation);
         if (resources.HasError())
             return Result<PreparedCatalog>::Failure(resources.ErrorValue());

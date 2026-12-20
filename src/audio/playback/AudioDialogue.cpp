@@ -143,7 +143,11 @@ namespace Horo::Audio {
         if (snapshot.terminalReason && !phoneme) {
             timing.kind = Terminal;
             active_.reset();
-        } else if (snapshot.state != AudioVoiceState::Playing || clock.state != AudioSampleClockState::Running) {
+        } else if (clock.state == AudioSampleClockState::Paused) {
+            // Fence delayed running observations without consuming the pending phoneme.
+            lastFrame_ = clock.sampleFrame;
+            return std::nullopt;
+        } else if (snapshot.state != AudioVoiceState::Playing) {
             return std::nullopt;
         } else if (phoneme && started_ && phoneme->id && phoneme->sequence > lastPhoneme_) {
             timing.kind = Phoneme;

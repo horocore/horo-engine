@@ -91,6 +91,18 @@ namespace Horo::Editor {
         Audio::AudioClipAssetSchema source;
         SemanticDocumentHistory<Change> history{{64, 1024 * 1024}};
 
+        /** @brief Marker and waveform seeks share decoded clip bounds and the runtime command width. */
+        std::optional<Audio::AudioVoiceControlRequest> Seek(const Audio::AudioVoiceHandle voice, const std::uint64_t frame) const noexcept {
+            if (frame >= source.payload.media.frameCount || !std::in_range<std::uint32_t>(frame))
+                return {};
+            const Audio::AudioVoiceControlRequest request{.voice = voice,
+                                                          .control = Audio::AudioVoiceControl::Seek,
+                                                          .seekFrame = static_cast<std::uint32_t>(frame)};
+            if (!ValidateAudioVoiceControlRequest(request))
+                return {};
+            return request;
+        }
+
         /** @brief Validate the full candidate before changing history or source revision. */
         Result<void> Commit(const DocumentInstanceId instance, const std::uint64_t expected, const Action action,
                             const ClipAnnotationEdit *command = nullptr) try {
@@ -179,6 +191,15 @@ namespace Horo::Editor {
         return state_->Commit(instance, revision, Action::Redo);
     }
 
+    /** @copydoc AudioClipDocument::Scrub */
+    std::optional<Audio::AudioVoiceControlRequest> AudioClipDocument::Scrub(const DocumentInstanceId instance, const std::uint64_t revision,
+                                                                            const Audio::AudioVoiceHandle voice,
+                                                                            const std::uint64_t frame) const noexcept {
+        if (state_->identity.instance != instance || revision != state_->revision)
+            return {};
+        return state_->Seek(voice, frame);
+    }
+
     /** @copydoc AudioClipDocument::Preview */
     std::optional<Audio::AudioVoiceControlRequest> AudioClipDocument::Preview(const DocumentInstanceId instance,
                                                                               const std::uint64_t revision,
@@ -187,23 +208,20 @@ namespace Horo::Editor {
                                                                               const Audio::AudioAssetElementId id) const noexcept {
         if (state_->identity.instance != instance || revision != state_->revision)
             return {};
-        Audio::AudioVoiceControlRequest result{.voice = voice};
         const auto &annotations = state_->source.annotations;
         if (action == ClipPreviewAction::SeekMarker) {
             const auto marker = std::ranges::find(annotations.markers, id, &Audio::AudioMarker::id);
-            if (marker == annotations.markers.end() || !std::in_range<std::uint32_t>(marker->frame))
+            if (marker == annotations.markers.end())
                 return {};
-            result.control = Audio::AudioVoiceControl::Seek;
-            result.seekFrame = static_cast<std::uint32_t>(marker->frame);
-        } else if (action == ClipPreviewAction::RepeatLoop) {
-            const auto loop = std::ranges::find(annotations.loops, id, &Audio::AudioLoopRegion::id);
-            if (loop == annotations.loops.end() || !std::in_range<std::uint32_t>(loop->endFrame))
-                return {};
-            result.control = Audio::AudioVoiceControl::SetLoop;
-            result.loop = {true, static_cast<std::uint32_t>(loop->startFrame), static_cast<std::uint32_t>(loop->endFrame)};
-        } else {
-            return {};
+            return state_->Seek(voice, marker->frame);
         }
+        if (action != ClipPreviewAction::RepeatLoop)
+            return {};
+        const auto loop = std::ranges::find(annotations.loops, id, &Audio::AudioLoopRegion::id);
+        if (loop == annotations.loops.end() || !std::in_range<std::uint32_t>(loop->endFrame))
+            return {};
+        Audio::AudioVoiceControlRequest result{.voice = voice, .control = Audio::AudioVoiceControl::SetLoop};
+        result.loop = {true, static_cast<std::uint32_t>(loop->startFrame), static_cast<std::uint32_t>(loop->endFrame)};
         if (!ValidateAudioVoiceControlRequest(result))
             return {};
         return result;

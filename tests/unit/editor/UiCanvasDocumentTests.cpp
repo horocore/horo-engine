@@ -411,6 +411,23 @@ TEST_CASE("UI Canvas recovery checkpoints survive close and fence external sourc
         CHECK(document.InspectRecovery(recovery).Value() == std::optional{checkpoint});
         CHECK(LoadUiCanvasDocument(project.DocumentPath()).Value().document.Revision().Value() == 8);
     }
+    SECTION("discard retires a restored checkpoint already removed by another workspace") {
+        REQUIRE(document.Recover(clean, checkpoint, recovery).HasValue());
+        REQUIRE(recovery.Discard(checkpoint).HasValue());
+        CHECK(document.DiscardRecovery(nextOwner, recovery, &checkpoint).HasError());
+        CHECK(document.HasRecoveryCheckpoint());
+        REQUIRE(document.DiscardRecovery(nextOwner, recovery).HasValue());
+        CHECK_FALSE(document.HasRecoveryCheckpoint());
+        CHECK(document.IsDirty());
+        REQUIRE(document.Replace(MakeDocument(3)).HasValue());
+        REQUIRE(document.Autosave(nextOwner, recovery).HasValue());
+        const auto newest = document.InspectRecovery(recovery);
+        REQUIRE(newest.HasValue());
+        REQUIRE(newest.Value());
+        CHECK(newest.Value()->sessionOwner == nextOwner);
+        CHECK(newest.Value()->revision == document.CurrentState().value);
+        CHECK(LoadUiCanvasDocument(project.DocumentPath()).Value().document.Revision().Value() == 1);
+    }
     SECTION("explicit restore transfers recovery only after editing the new owner") {
         CHECK(document.Recover(first.CurrentState(), checkpoint, recovery).HasError());
         REQUIRE(document.Recover(clean, checkpoint, recovery).HasValue());
@@ -473,6 +490,57 @@ TEST_CASE("UI Canvas loading rejects malformed presentation policy", "[unit][edi
     const auto loaded = LoadUiCanvasDocument(project.DocumentPath());
     REQUIRE(loaded.HasError());
     REQUIRE(ErrorCodeText(loaded.ErrorValue()) == "runtime_ui.document.serialization_invalid");
+}
+
+TEST_CASE("UI Canvas reload rejects hidden bytes and mismatched envelopes without discarding edits",
+          "[unit][editor][ui_canvas][persistence]") {
+    TemporaryProject project;
+    NativeDurableFileSystem files;
+    ProjectMutationCoordinator mutations(files);
+    SaveInitialDocument(project, MakeDocument(1), mutations, files);
+    DocumentIdentityRegistry registry;
+    auto session = UiCanvasDocument::Open(OpenIdentity(registry), project.DocumentPath()).Value();
+    REQUIRE(session.Replace(MakeDocument(2)).HasValue());
+    const auto state = session.CurrentState();
+    std::ifstream input(project.DocumentPath(), std::ios::binary);
+    std::string source{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
+    input.close();
+    auto envelope = nlohmann::json::parse(source);
+    std::string expected = "editor.ui_canvas_document.malformed";
+    SECTION("hidden suffix after a canonical envelope") {
+        project.Write(source + '\0' + "{}");
+    }
+    SECTION("hidden suffix after a legacy envelope") {
+        source = LegacyEnvelope(envelope).dump();
+        project.Write(source + '\0' + "{}");
+    }
+    SECTION("legacy fields under a current version") {
+        auto legacy = LegacyEnvelope(envelope);
+        legacy["formatVersion"] = UiCanvasDocumentFormatVersion;
+        project.Write(legacy.dump());
+    }
+    SECTION("legacy field shadows a current document") {
+        envelope["revision"] = 99;
+        project.Write(envelope.dump());
+    }
+    SECTION("version aliases the current format only after truncation") {
+        envelope["formatVersion"] = (std::uint64_t{1} << 32) + UiCanvasDocumentFormatVersion;
+        project.Write(envelope.dump());
+        expected = "editor.ui_canvas_document.version_unsupported";
+    }
+    const auto external = InspectUiCanvasDocumentFingerprint(project.DocumentPath()).Value();
+    const auto rejected = session.Reload(UiCanvasReloadPolicy::DiscardChanges);
+    REQUIRE(rejected.HasError());
+    CHECK(ErrorCodeText(rejected.ErrorValue()) == expected);
+    CHECK(session.CurrentState() == state);
+    CHECK(session.Document().Revision().Value() == 2);
+    CHECK(session.IsDirty());
+    REQUIRE(session.Save(project.Root(), mutations, files).Value().status == UiCanvasDocumentSaveStatus::Conflict);
+    CHECK(InspectUiCanvasDocumentFingerprint(project.DocumentPath()).Value() == external);
+    project.Write(source);
+    REQUIRE(session.Reload(UiCanvasReloadPolicy::DiscardChanges).HasValue());
+    CHECK_FALSE(session.IsDirty());
+    CHECK(session.Document().Revision().Value() == 1);
 }
 
 TEST_CASE("UI Canvas envelope rejects duplicate fields before canonical source decoding", "[unit][editor][ui_canvas]") {

@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 #include <thread>
+#include <utility>
 
 namespace Horo::Network {
     namespace {
@@ -113,6 +114,8 @@ namespace Horo::Network {
         REQUIRE(record.object == InputGrant(true).binding.object);
         REQUIRE(record.schema == Id<ReplicationSchemaId>(15));
         REQUIRE(record.ownership == Id<ReplicationRoleRevision>(5));
+        CHECK(record.recipient == Id<NetworkPeerId>(3));
+        CHECK(record.recipient != InputGrant(true).remote);
         REQUIRE(record.firstSequence == 1);
         REQUIRE(record.lastSequence == 3);
         REQUIRE(record.latestMissingTick == 41);
@@ -251,6 +254,82 @@ namespace Horo::Network {
         REQUIRE(debugger.Snapshot().capture.records.front().sequence == 3);
     }
 
+    TEST_CASE("A prediction stream retains its autonomous recipient across eviction", "[network][debugger][prediction]") {
+        NetworkDebugger debugger;
+        REQUIRE(debugger.Begin(Source, true));
+        const auto initial = Scenario(true).divergence.records.front();
+        REQUIRE(debugger.Observe(Source, initial));
+        auto other = initial;
+        other.recipient = {};
+        CHECK_FALSE(debugger.Observe(Source, other));
+        other.comparison.field = FieldId::Create(24).Value();
+        other.recipient = Id<NetworkPeerId>(13);
+        CHECK_FALSE(debugger.Observe(Source, other));
+
+        auto replacement = other;
+        replacement.ownership = Id<ReplicationRoleRevision>(6);
+        for (std::uint32_t field = 1; field <= 32; ++field) {
+            replacement.comparison.field = FieldId::Create(field).Value();
+            REQUIRE(debugger.Observe(Source, replacement));
+        }
+        auto conflicting = replacement;
+        conflicting.comparison.field = FieldId::Create(33).Value();
+        conflicting.recipient = initial.recipient;
+        CHECK_FALSE(debugger.Observe(Source, conflicting));
+
+        // Only the pinned first mismatch still identifies the original recipient.
+        CHECK_FALSE(debugger.Observe(Source, other));
+        REQUIRE(debugger.Observe(Source, initial));
+        REQUIRE(debugger.Publish(Source, 1));
+        const auto saved = debugger.Snapshot();
+        CHECK(saved.firstDivergence == initial);
+        CHECK(saved.divergence.dropped == 2);
+        CHECK(saved.capture.size == 34);
+    }
+
+    TEST_CASE("Eviction cannot contradict the first visible divergence receipt", "[network][debugger][prediction]") {
+        NetworkDebugger debugger;
+        REQUIRE(debugger.Begin(Source, true));
+        const auto initial = Scenario(true).divergence.records.front();
+        REQUIRE(debugger.Observe(Source, initial));
+        auto other = initial;
+        ++other.inputStream;
+        for (std::uint32_t field = 1; field <= 32; ++field) {
+            other.comparison.field = FieldId::Create(field).Value();
+            REQUIRE(debugger.Observe(Source, other));
+        }
+
+        auto conflict = initial;
+        SECTION("same field with another canonical comparison") {
+            std::swap(conflict.comparison.predicted, conflict.comparison.authoritative);
+        }
+        SECTION("another field with an overlapping retired interval") {
+            conflict.comparison.field = FieldId::Create(24).Value();
+            conflict.firstSequence = 2;
+        }
+        SECTION("a later tick cannot erase cumulative loss") {
+            ++conflict.comparison.tick;
+            conflict.firstSequence = ++conflict.lastSequence;
+            conflict.latestMissingTick = 0;
+        }
+        SECTION("an earlier receipt cannot overlap a pinned interval") {
+            --conflict.comparison.tick;
+            --conflict.lastSequence;
+        }
+        CHECK_FALSE(debugger.Observe(Source, conflict));
+        // Identical evidence may return after eviction. Only the rolling window suppresses duplicates.
+        REQUIRE(debugger.Observe(Source, initial));
+        CHECK_FALSE(debugger.Observe(Source, initial));
+        REQUIRE(debugger.Publish(Source, 1));
+        const auto saved = debugger.Snapshot();
+        CHECK(saved.firstDivergence == initial);
+        CHECK(saved.divergence.dropped == 2);
+        CHECK(saved.capture.size == 34);
+        REQUIRE(debugger.Request(Source, saved.revision, NetworkCaptureAction::Clear));
+        REQUIRE(debugger.Publish(Source, 2));
+        CHECK(debugger.Observe(Source, conflict));
+    }
+
     TEST_CASE("A retained receipt has one retired interval and gap across all compared fields", "[network][debugger][prediction]") {
         NetworkDebugger debugger;
         REQUIRE(debugger.Begin(Source, true));
@@ -293,6 +372,55 @@ namespace Horo::Network {
         REQUIRE(debugger.Request(Source, saved.revision, NetworkCaptureAction::Clear));
         REQUIRE(debugger.Publish(Source, 3));
         REQUIRE(debugger.Observe(Source, prefix));
+    }
+
+    TEST_CASE("Retained divergence receipts agree across ticks regardless of observation order", "[network][debugger][prediction]") {
+        NetworkDebugger debugger;
+        REQUIRE(debugger.Begin(Source, true));
+        const auto first = Scenario(true).divergence.records.front();  // Tick 43 retires [1,3], including a gap at 41.
+        auto later = first;
+        later.comparison = Comparison(46);
+        later.firstSequence = 5;  // No mismatch was reported for sequence 4.
+        later.lastSequence = 6;
+        SECTION("later comparisons follow earlier evidence") {
+            REQUIRE(debugger.Observe(Source, first));
+            auto invalid = later;
+            --invalid.comparison.tick;
+            CHECK_FALSE(debugger.Observe(Source, invalid));
+            invalid = later;
+            invalid.firstSequence = first.lastSequence;
+            CHECK_FALSE(debugger.Observe(Source, invalid));
+            invalid = later;
+            invalid.latestMissingTick = 0;
+            CHECK_FALSE(debugger.Observe(Source, invalid));
+            invalid.latestMissingTick = first.comparison.tick;
+            CHECK_FALSE(debugger.Observe(Source, invalid));
+            REQUIRE(debugger.Observe(Source, later));
+        }
+        SECTION("a delayed comparison precedes the retained tick") {
+            REQUIRE(debugger.Observe(Source, later));
+            auto invalid = first;
+            invalid.latestMissingTick = 42;
+            CHECK_FALSE(debugger.Observe(Source, invalid));
+            REQUIRE(debugger.Observe(Source, first));
+        }
+        auto next = later;
+        next.comparison = Comparison(47);
+        next.firstSequence = 7;
+        next.lastSequence = 7;
+        next.latestMissingTick = 47;
+        REQUIRE(debugger.Observe(Source, next));
+        auto independent = first;
+        ++independent.inputStream;
+        independent.comparison = Comparison(47);
+        independent.latestMissingTick = 0;
+        REQUIRE(debugger.Observe(Source, independent));
+        REQUIRE(debugger.Publish(Source, 1));
+        const auto saved = debugger.Snapshot();
+        CHECK(saved.divergence.size == 4);
+        CHECK(saved.divergence.dropped == 0);
+        REQUIRE(saved.capture.size == 4);
+        CHECK(saved.capture.records[3].sequence == 4);
     }
 
     TEST_CASE("Direct divergence observations cannot retire more than one input window", "[network][debugger][prediction]") {
@@ -343,6 +471,7 @@ namespace Horo::Network {
         variants[6].comparison.category = NetworkPredictionCategory::Scene;
         ++variants[7].comparison.tick;
         ++variants[7].lastSequence;
+        variants[7].firstSequence = variants[7].lastSequence;
         for (const auto &variant : variants)
             REQUIRE(debugger.Observe(Source, variant));
 
@@ -430,6 +559,7 @@ namespace Horo::Network {
         CHECK(saved.firstDivergence->comparison == first);
         CHECK(saved.firstDivergence->firstSequence == 1);
         CHECK(saved.firstDivergence->lastSequence == 1);
+        CHECK(saved.firstDivergence->recipient == Id<NetworkPeerId>(3));
         REQUIRE(saved.divergence.records.front().comparison.tick == 309);
         REQUIRE(saved.divergence.records.back().comparison.correctionMicrounits == 1500);
         REQUIRE(saved.capture.records.front().amount == 41);

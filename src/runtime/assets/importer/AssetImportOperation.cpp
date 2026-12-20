@@ -215,12 +215,17 @@ namespace Horo::Assets {
             return Result<void>::Success();
         }
 
+        /** @brief Report the same catalog failure for both queue and direct item entry points. */
+        [[nodiscard]] Error MissingImportCatalog() {
+            return MakeError(ImportErrors::NoImporter, "Supply a published importer catalog.");
+        }
+
         [[nodiscard]] Result<void> ValidateImportAdmission(const std::shared_ptr<const AssetImporterCatalogSnapshot> &catalog,
                                                            const CancellationToken &cancellation) {
             if (cancellation.IsCancellationRequested())
-                return Result<void>::Failure(Error{CookErrors::Cancelled.code});
+                return Result<void>::Failure(MakeError(ImportErrors::ImportCancelled));
             if (catalog == nullptr)
-                return Result<void>::Failure(Error{CookErrors::MalformedArtifact.code});
+                return Result<void>::Failure(MissingImportCatalog());
             return Result<void>::Success();
         }
 
@@ -230,7 +235,7 @@ namespace Horo::Assets {
                                                                                const AssetImporterCatalogSnapshot &catalog) {
             if (snapshot.phase == AssetImportPhase::Cancelled || cancellation.IsCancellationRequested()) {
                 MarkCancelled(snapshot, revision);
-                return Result<std::optional<PendingImport>>::Failure(Error{CookErrors::Cancelled.code});
+                return Result<std::optional<PendingImport>>::Failure(MakeError(ImportErrors::ImportCancelled));
             }
             if (index >= snapshot.items.size())
                 return Result<std::optional<PendingImport>>::Failure(Error{CookErrors::MalformedArtifact.code});
@@ -377,6 +382,8 @@ namespace Horo::Assets {
         PendingImport pending;
         {
             const std::scoped_lock lock{mutex_};
+            if (!catalog_)
+                return Result<AssetImportSnapshot>::Failure(MissingImportCatalog());
             auto prepared = PrepareImportLocked(snapshot_, revision_, index, cancellation, *catalog_);
             if (prepared.HasError())
                 return Result<AssetImportSnapshot>::Failure(prepared.ErrorValue());

@@ -216,6 +216,55 @@ namespace Horo::Terrain {
             REQUIRE(f.cache->Read(replacement).Value().front() == 3);
         }
 
+        TEST_CASE("A failed terrain replacement retains the shared tile until the last cell retires",
+                  "[terrain][residency][qualification]") {
+            using Transition = WST::StreamingCellOperationTransition;
+            Fixture f({2, 2, 50});
+            auto &authority = f.authority;
+            const auto first = f.Admit(1, 20, 0);
+            const auto original = f.Insert(first);
+            const auto replacement = f.cache->BeginLoad(f.Key(0, 2), first, f.Allocation(2), Bytes(10)).Value();
+            REQUIRE(f.cache->PrepareLoad(replacement, std::vector<std::uint8_t>(10, 2)).HasValue());
+
+            // A second cell takes the last reader slot after preparation, without a second physical allocation.
+            const auto second = f.Admit(2, 0, 0);
+            const auto shared = f.cache->Acquire(f.Key(), second, Bytes(), TerrainResidencyRetention::Cell).Value();
+            f.readers.push_back(shared);
+            REQUIRE(shared.budget.charge == original.budget.charge);
+            const auto before = authority.Context().revision;
+            RequireError(f.cache->CommitLoad(replacement, TerrainResidencyRetention::Replacement), TerrainErrors::CapacityExceeded);
+            CHECK(authority.Context().revision == before);
+            CHECK(f.cache->Read(original).Value().front() == 1);
+            CHECK(f.cache->Read(shared).Value().front() == 1);
+
+            REQUIRE(authority.Advance(authority.Context(), first, Transition::Cancel).HasValue());
+            REQUIRE(authority.Advance(authority.Context(), first, Transition::AcknowledgeRetirement).HasValue());
+            RequireError(authority.Release(authority.Context(), first), WST::WorldStreamingErrors::FeatureBudgetLifecycleUnavailable);
+            CHECK(authority.Used(Axis::CpuResidentBytes).Value() == 20);
+            REQUIRE(f.cache->RetireLoad(replacement).HasValue());
+            REQUIRE(authority.Release(authority.Context(), first).HasValue());
+            REQUIRE(f.cache->Release(original).HasValue());
+            RequireError(f.cache->CommitLoad(replacement, TerrainResidencyRetention::Replacement), TerrainErrors::GenerationStale);
+            CHECK(f.cache->EvictTo(0, 2).Value().evicted == 0);
+            CHECK(authority.Used(Axis::CpuResidentBytes).Value() == 10);
+            CHECK(authority.SharedAssets().LeaseCount() == 1);
+            CHECK(f.cache->Read(shared).Value().front() == 1);
+
+            REQUIRE(authority.Advance(authority.Context(), second, Transition::BeginPreparation).HasValue());
+            REQUIRE(authority.Advance(authority.Context(), second, Transition::Complete).HasValue());
+            REQUIRE(authority.Release(authority.Context(), second).HasValue());
+            REQUIRE(authority.BeginShutdown(authority.Context()).HasValue());
+            f.cache->BeginShutdown();
+            CHECK(authority.State() == WST::StreamingSchedulerAdmissionState::Draining);
+            REQUIRE(f.cache->Release(shared).HasValue());
+            CHECK(f.cache->EvictTo(0, 2).Value().releasedCpuBytes == 10);
+            CHECK(f.cache->IsDrained());
+            CHECK(authority.SharedAssets().LeaseCount() == 0);
+            CHECK(authority.SharedAssets().ChargedCount() == 0);
+            CHECK(authority.Used(Axis::CpuResidentBytes).Value() == 0);
+            CHECK(authority.State() == WST::StreamingSchedulerAdmissionState::Closed);
+        }
+
         TEST_CASE("Foliage preparation rechecks WST cancellation before cache publication", "[terrain][residency]") {
             Fixture f;
             const auto reservation = f.Admit(1, 0, 20);

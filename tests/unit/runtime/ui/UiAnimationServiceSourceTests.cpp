@@ -280,3 +280,20 @@ TEST_CASE("Destroyed service wrapper revokes before attached animation cleanup a
     publication = {};
     client.reset();
 }
+
+TEST_CASE("Manual clock rejects overflowing steps without poisoning the pending frame", "[runtime_ui][animation][integration]") {
+    HostFixture fixture{{.application = UiAnimationApplication::Manual}};
+    auto &controller = fixture.controller;
+    constexpr auto maximum = std::numeric_limits<std::int64_t>::max();
+    const auto clock = Take(controller.Seek(Take(controller.Clock(UiTimeDomain::Manual)), {maximum - 5}));
+    REQUIRE(controller.Step(clock, {3}).HasValue());
+    const auto overflow = controller.Step(clock, {3});
+    REQUIRE(overflow.HasError());
+    CHECK(overflow.ErrorValue().code.Value() == UiErrors::ClockOverflow.code.Value());
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    CHECK(controller.Step(clock, {3}).HasError());
+    REQUIRE(controller.Step(clock, {2}).HasValue());
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    const auto frame = Frame(*fixture.participant);
+    CHECK(frame.Clocks().domains[static_cast<std::size_t>(UiTimeDomain::Manual)].elapsed.nanoseconds == maximum);
+}

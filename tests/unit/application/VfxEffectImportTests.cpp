@@ -42,7 +42,9 @@ namespace Horo::Application {
         REQUIRE(registry.Publish({Record(Texture, "core.texture"), Record(Material, "core.material"), Record(Child, "core.vfx.effect")})
                     .status == AssetRegistryBuildStatus::Complete);
         const VfxEffectImporter pinned{registry.Snapshot(), Decode(Document())};
-        REQUIRE(registry.Publish({Record(Child, "core.material")}).status == AssetRegistryBuildStatus::Complete);
+        REQUIRE(
+            registry.Publish({Record(Texture, "core.texture"), Record(Material, "core.material"), Record(Child, "core.material")}).status ==
+            AssetRegistryBuildStatus::Complete);
         const auto imported = pinned.Import({}, {});
         REQUIRE(imported.HasValue());
         CHECK(imported.Value().type.Value() == "core.vfx.effect");
@@ -62,20 +64,24 @@ namespace Horo::Application {
         const auto source = temp.Path() / "smoke.vfx";
         std::ofstream{source} << "fixture";
         auto document = Document();
-        std::string_view expected;
+        AssetRegistry registry;
+        std::vector<std::string_view> expected;
         SECTION("material") {
             document.references = {document.references[2]};
-            expected = "core.material";
+            expected = {"core.material"};
         }
         SECTION("texture") {
             document.references = {document.references[1]};
-            expected = "core.texture";
+            expected = {"core.texture"};
         }
         SECTION("child effect") {
             document.references.resize(1);
-            expected = "core.vfx.effect";
+            expected = {"core.vfx.effect"};
         }
-        AssetRegistry registry;
+        SECTION("mistyped child and all missing sites including repeated texture uses") {
+            REQUIRE(registry.Publish({Record(Child, "core.material")}).status == AssetRegistryBuildStatus::Complete);
+            expected = {"core.vfx.effect", "core.texture", "core.material", "core.texture"};
+        }
         AssetImporterCatalog catalog;
         REQUIRE(catalog
                     .Register({.contributionId = "test.effect",
@@ -99,13 +105,26 @@ namespace Horo::Application {
         CHECK_FALSE(item.result);
         CHECK(item.absoluteSourcePath == source);
         REQUIRE(item.diagnostics.size() == 1);
-        const auto &diagnostic = item.diagnostics.front();
-        const auto &reference = document.references.front();
-        CHECK(diagnostic.code == "asset.import.effect.missing");
-        CHECK(diagnostic.line == static_cast<int>(reference.line));
-        CHECK(diagnostic.message.find(reference.field) != std::string::npos);
-        CHECK(diagnostic.message.find(expected) != std::string::npos);
-        CHECK(diagnostic.message.find(reference.asset.ToString()) != std::string::npos);
+        REQUIRE(item.preparationError);
+        const auto &error = *item.preparationError;
+        const auto &summary = item.diagnostics.front();
+        CHECK(summary.code == error.code.Value());
+        CHECK(summary.message == error.message);
+        CHECK(summary.line == static_cast<int>(document.references.front().line));
+        REQUIRE(error.diagnostics.size() == document.references.size());
+        CHECK(error.message == error.diagnostics.front().message);
+        CHECK(error.code.Value() == error.diagnostics.front().code.Value());
+        for (std::size_t i = 0; i < document.references.size(); ++i) {
+            const auto &reference = document.references[i];
+            const auto &diagnostic = error.diagnostics[i];
+            const auto code = registry.Snapshot().Find(reference.asset) ? "asset.import.effect.type" : "asset.import.effect.missing";
+            CHECK(diagnostic.code.Value() == code);
+            CHECK(diagnostic.location.line == reference.line);
+            CHECK(diagnostic.path == reference.field);
+            CHECK(diagnostic.message.find(reference.field) != std::string::npos);
+            CHECK(diagnostic.message.find(expected.at(i)) != std::string::npos);
+            CHECK(diagnostic.message.find(reference.asset.ToString()) != std::string::npos);
+        }
     }
 
     TEST_CASE("Effect import rejects malformed, excessive or cancelled decoder outputs", "[assets][vfx][import]") {
@@ -135,11 +154,34 @@ namespace Horo::Application {
         CHECK(rejected.ErrorValue().code.Value() != "asset.import.effect.missing");
     }
 
+    TEST_CASE("Malformed effect evidence discards partial missing-reference diagnostics", "[assets][vfx][import]") {
+        auto document = Document();
+        const auto lastLine = document.references.back().line;
+        document.references.back().line = 0;
+        const VfxEffectImporter malformed{{}, Decode(document)};
+        const auto invalid = malformed.Import({}, {});
+        REQUIRE(invalid.HasError());
+        CHECK(invalid.ErrorValue().code.Value() == "asset.import.effect.invalid");
+        CHECK(invalid.ErrorValue().diagnostics.empty());
+
+        document.references.back().line = lastLine;
+        const VfxEffectImporter corrected{{}, Decode(document)};
+        const auto missing = corrected.Import({}, {});
+        REQUIRE(missing.HasError());
+        CHECK(missing.ErrorValue().code.Value() == "asset.import.effect.missing");
+        REQUIRE(missing.ErrorValue().diagnostics.size() == document.references.size());
+        CHECK(missing.ErrorValue().diagnostics.back().location.line == lastLine);
+    }
+
     TEST_CASE("Effect import validates repeated sites before collapsing dependency IDs", "[assets][vfx][import]") {
         AssetRegistry registry;
         REQUIRE(registry.Publish({Record(Texture, "core.texture")}).status == AssetRegistryBuildStatus::Complete);
         DecodedEffectImport document{{1}, {}};
         document.references.resize(4096, {Texture, EffectReferenceKind::Texture, "/texture", 1});
+        const VfxEffectImporter missing{{}, Decode(document)};
+        const auto rejected = missing.Import({}, {});
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().diagnostics.size() == document.references.size());
         const VfxEffectImporter valid{registry.Snapshot(), Decode(document)};
         const auto accepted = valid.Import({}, {});
         REQUIRE(accepted.HasValue());
@@ -223,6 +265,37 @@ namespace Horo::Application {
         CHECK(error.message.find("cycle") != std::string::npos);
     }
 
+    TEST_CASE("A broken effect graph connection locates its surviving endpoint and identifies the missing node", "[assets][vfx][graph]") {
+        GraphFixture f;
+        auto &edge = f.graph.connections.back();
+        const auto check = [&](const char *missing, const char *connection, const char *path) {
+            const VfxEffectImporter importer{{}, Decode({{7}, {}, f.graph}), f.catalog};
+            const auto result = importer.Import({}, {});
+            REQUIRE(result.HasError());
+            const auto &error = result.ErrorValue();
+            CHECK(error.code.Value() == "asset.import.effect.graph");
+            REQUIRE(error.diagnostics.size() == 1);
+            const auto &note = error.diagnostics.front();
+            CHECK(note.location.line == edge.line);
+            CHECK(note.path == path);
+            CHECK(note.message.find(missing) != std::string::npos);
+            CHECK(note.message.find(connection) != std::string::npos);
+        };
+        SECTION("missing source") {
+            edge.sourceNode = 98;
+            check("source node", "98:5 to 3:4", "/nodes/3");
+        }
+        SECTION("missing target") {
+            edge.targetNode = 99;
+            check("target node", "9:5 to 99:4", "/nodes/9");
+        }
+        SECTION("both missing") {
+            edge.sourceNode = 98;
+            edge.targetNode = 99;
+            check("source and target nodes", "98:5 to 99:4", "/");
+        }
+    }
+
     TEST_CASE("Invalid effect topology never prepares editor bytes", "[assets][vfx][graph]") {
         GraphFixture f;
         SECTION("source version") {
@@ -278,6 +351,35 @@ namespace Horo::Application {
         REQUIRE(result.HasError());
         CHECK(result.ErrorValue().code.Value() == "asset.import.effect.graph");
         REQUIRE(result.ErrorValue().diagnostics.size() == 1);
+    }
+
+    TEST_CASE("Effect imports report the same missing input across equivalent catalog and graph permutations", "[assets][vfx][graph]") {
+        GraphFixture f;
+        auto &inputs = f.catalog.back().inputs;
+        inputs.push_back({2, EffectPortType::Scalar, true});
+        inputs.push_back({1, EffectPortType::Color});
+        inputs.push_back({7, EffectPortType::Vector, true});
+        f.graph.connections.erase(f.graph.connections.begin());
+        const auto diagnose = [&] {
+            const VfxEffectImporter importer{{}, Decode({{7}, {}, f.graph}), f.catalog};
+            const auto imported = importer.Import({}, {});
+            REQUIRE(imported.HasError());
+            const auto &error = imported.ErrorValue();
+            CHECK(error.code.Value() == "asset.import.effect.graph");
+            REQUIRE(error.diagnostics.size() == 1);
+            const auto &note = error.diagnostics.front();
+            CHECK(note.location.line == 71);
+            CHECK(note.path == "/nodes/1");
+            CHECK(note.message.find("input 2 ") != std::string::npos);
+            return note.message;
+        };
+        const auto first = diagnose();
+        std::ranges::reverse(inputs);
+        std::ranges::reverse(f.catalog);
+        std::ranges::reverse(f.graph.nodes);
+        std::ranges::reverse(f.graph.connections);
+        const auto reordered = diagnose();
+        CHECK(reordered == first);
     }
 
     TEST_CASE("Effect graph planning admits an exact-capacity chain and rejects one excess record", "[assets][vfx][graph][budget]") {

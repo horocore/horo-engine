@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <fstream>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <system_error>
 #include <unordered_map>
@@ -169,7 +170,7 @@ namespace Horo::Assets {
         AssetRegistryRevision revision;
         std::optional<AssetRecord> record;
         std::shared_ptr<AssetLoadControl> control;
-        std::shared_ptr<JobHandle> job;
+        std::optional<JobHandle> job;
         CancellationToken parentCancellation;
         std::atomic<AssetLoadState> state{AssetLoadState::Queued};
         std::mutex resultMutex;
@@ -203,11 +204,10 @@ namespace Horo::Assets {
             }
         }
 
-        void Fail(const ErrorCodeDescriptor &error) {
-            using enum AssetLoadState;
-            std::scoped_lock lock{resultMutex};
-            result = Result<AssetLoadResult>::Failure(MakeError(error));
-            state.store(Failed);
+        /** @brief Apply the same terminal cancellation policy to a thrown failure and a returned result. */
+        void FailRead(const CancellationToken &cancel) {
+            auto failed = Failure<std::vector<std::uint8_t>>(AssetErrors::ProviderReadFailed);
+            Complete(failed, cancel);
         }
     };
 
@@ -278,6 +278,14 @@ namespace Horo::Assets {
         std::mutex mutex;
         std::vector<std::shared_ptr<AssetLoadHandle::Request>> requests;
         bool accepting{true};
+
+        /** @brief Reserve the service's ownership slot before the scheduler can use the borrowed provider. */
+        void ReserveRequestSlot() {
+            if (requests.size() < requests.capacity())
+                return;
+            const auto grown = std::max<std::size_t>(1, requests.size() * 2);
+            requests.reserve(std::min({maximumOutstanding, requests.max_size(), grown}));
+        }
     };
 
     AssetLoadService::AssetLoadService(JobSystem &jobs, const IAssetProvider &provider, const std::size_t maximumOutstanding)
@@ -295,49 +303,54 @@ namespace Horo::Assets {
     /** @copydoc AssetLoadService::LoadAsync */
     Result<AssetLoadHandle> AssetLoadService::LoadAsync(const AssetRegistrySnapshot &snapshot, const AssetId id,
                                                         const CancellationToken &parentCancellation) {
-        if (parentCancellation.IsCancellationRequested())
-            return Failure<AssetLoadHandle>(AssetErrors::LoadCancelled);
-        const AssetRecord *record = snapshot.Find(id);
-        if (!record)
-            return Failure<AssetLoadHandle>(AssetErrors::ProviderNotFound,
-                                            "Asset identity is not present in the captured registry snapshot.");
-        static_cast<void>(record);
-        std::scoped_lock lock{state_->mutex};
-        if (!state_->accepting)
-            return Failure<AssetLoadHandle>(AssetErrors::LoadShutdown);
-        std::erase_if(state_->requests, [](const auto &request) {
-            return IsTerminal(request->Observe());
-        });
-        if (state_->requests.size() >= state_->maximumOutstanding)
-            return Failure<AssetLoadHandle>(AssetErrors::LoadQueueFull);
+        try {
+            if (parentCancellation.IsCancellationRequested())
+                return Failure<AssetLoadHandle>(AssetErrors::LoadCancelled);
+            const AssetRecord *record = snapshot.Find(id);
+            if (!record)
+                return Failure<AssetLoadHandle>(AssetErrors::ProviderNotFound,
+                                                "Asset identity is not present in the captured registry snapshot.");
+            std::scoped_lock lock{state_->mutex};
+            if (!state_->accepting)
+                return Failure<AssetLoadHandle>(AssetErrors::LoadShutdown);
+            std::erase_if(state_->requests, [](const auto &request) {
+                return IsTerminal(request->Observe());
+            });
+            if (state_->requests.size() >= std::min(state_->maximumOutstanding, state_->requests.max_size()))
+                return Failure<AssetLoadHandle>(AssetErrors::LoadQueueFull);
 
-        auto request = std::make_shared<AssetLoadHandle::Request>();
-        request->id = id;
-        request->revision = snapshot.Revision();
-        request->record = *record;
-        request->control = state_->control;
-        request->parentCancellation = parentCancellation;
-        Result<JobHandle> submitted = state_->jobs.Submit(JobDescriptor{.parentCancellation = parentCancellation},
-                                                          [request, provider = &state_->provider](const CancellationToken &cancellation) {
-            using enum AssetLoadState;
-            if (AssetLoadState expected = Queued; !request->state.compare_exchange_strong(expected, Running))
-                return;
-            try {
-                Result<std::vector<std::uint8_t>> loaded = provider->Load(request->id, cancellation);
-                request->Complete(loaded, cancellation);
-            } catch (...) {  // NOSONAR(cpp:S1181) Provider exceptions must leave the accepted request terminal.
-                request->Fail(AssetErrors::ProviderReadFailed);
+            state_->ReserveRequestSlot();
+            auto request = std::make_shared<AssetLoadHandle::Request>();
+            request->id = id;
+            request->revision = snapshot.Revision();
+            request->record = *record;
+            request->control = state_->control;
+            request->parentCancellation = parentCancellation;
+            Result<JobHandle> submitted =
+                state_->jobs.Submit(JobDescriptor{.parentCancellation = parentCancellation},
+                                    [request, provider = &state_->provider](const CancellationToken &cancellation) {
+                using enum AssetLoadState;
+                if (AssetLoadState expected = Queued; !request->state.compare_exchange_strong(expected, Running))
+                    return;
+                try {
+                    Result<std::vector<std::uint8_t>> loaded = provider->Load(request->id, cancellation);
+                    request->Complete(loaded, cancellation);
+                } catch (...) {  // NOSONAR(cpp:S1181) Provider exceptions must leave the accepted request terminal.
+                    request->FailRead(cancellation);
+                }
+            });
+
+            if (submitted.HasError()) {
+                const ErrorCodeDescriptor &descriptor =
+                    submitted.ErrorValue().code.Value() == "job.queue_full" ? AssetErrors::LoadQueueFull : AssetErrors::LoadShutdown;
+                return Failure<AssetLoadHandle>(descriptor, submitted.ErrorValue().message);
             }
-        });
-
-        if (submitted.HasError()) {
-            const ErrorCodeDescriptor &descriptor =
-                submitted.ErrorValue().code.Value() == "job.queue_full" ? AssetErrors::LoadQueueFull : AssetErrors::LoadShutdown;
-            return Failure<AssetLoadHandle>(descriptor, submitted.ErrorValue().message);
+            request->job.emplace(std::move(submitted).Value());
+            state_->requests.push_back(request);
+            return Result<AssetLoadHandle>::Success(AssetLoadHandle{std::move(request)});
+        } catch (const std::bad_alloc &) {
+            return Failure<AssetLoadHandle>(AssetErrors::LoadQueueFull, "Could not reserve asset load capacity.");
         }
-        request->job = std::make_shared<JobHandle>(std::move(submitted).Value());
-        state_->requests.push_back(request);
-        return Result<AssetLoadHandle>::Success(AssetLoadHandle{std::move(request)});
     }
 
     /** @copydoc AssetLoadService::Shutdown */

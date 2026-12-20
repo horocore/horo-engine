@@ -36,8 +36,12 @@ namespace Horo::Network {
             const auto evidence = composition.Evidence(binding.backend);
             if (evidence.HasError())
                 return Result<NetworkTargetHostFacts>::Failure(evidence.ErrorValue());
-            facts.providers[index] = {binding.provider, evidence.Value().status.installed, evidence.Value().status.hostSupported,
-                                      evidence.Value().status.configured, evidence.Value().capabilities};
+            facts.providers[index] = {binding.provider,
+                                      evidence.Value().status.installed,
+                                      evidence.Value().status.hostSupported,
+                                      evidence.Value().status.configured,
+                                      evidence.Value().capabilities,
+                                      binding.cooperativeStream};
         }
         facts.providerCount = bindings.size();
         return Result<NetworkTargetHostFacts>::Success(facts);

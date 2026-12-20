@@ -138,18 +138,22 @@ def artifact_path(root: Path, digest: str) -> Path:
     return path
 
 
-def verify_artifact(path: Path, digest: str, *, bounded_json: bool = False) -> bytes | None:
+def verify_artifact(path: Path, digest: str, *, bounded_json: bool = False, require_content: bool = False) -> bytes | None:
     """Hash an artifact, retaining small records and optionally bounding JSON observations."""
     require(is_digest(digest), "Missing or invalid artifact digest")
     require(path.is_file() and not path.is_symlink(), f"Missing regular artifact {digest}")
     hasher = hashlib.sha256()
     size = 0
+    has_content = False
     first_content = b""
     last_content = b""
     observation_tail = b"\n"
     record_bytes = bytearray()
     with path.open("rb") as source:
         while chunk := source.read(1024 * 1024):
+            if require_content and not has_content:
+                payload = chunk if size else chunk.removeprefix(UTF8_BOM)
+                has_content = bool(payload) and not payload.isspace()
             if bounded_json:
                 observation_chunk = chunk if size else chunk.removeprefix(UTF8_BOM)
                 window = observation_tail + observation_chunk
@@ -170,6 +174,8 @@ def verify_artifact(path: Path, digest: str, *, bounded_json: bool = False) -> b
             hasher.update(chunk)
             if size <= MAX_RECORD_BYTES:
                 record_bytes.extend(chunk)
+    require(not require_content or has_content, "Subsystem review report has no content")
+    require(not bounded_json or first_content, "Observation has no content")
     require(not first_content.startswith(b"[") or last_content != b"]" or size <= MAX_RECORD_BYTES,
             "Physical observation JSON exceeds the size limit")
     require(size > 0 and hasher.hexdigest() == digest, f"Artifact content does not match {digest}")

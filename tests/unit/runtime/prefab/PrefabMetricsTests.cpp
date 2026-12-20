@@ -1,6 +1,7 @@
 #include "AllocationProbe.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/Telemetry/Operation.h"
+#include "Horo/Prefab/PrefabAssetDependencyClosure.h"
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Prefab/PrefabExpansionCache.h"
 #include "Horo/Prefab/PrefabSceneExpansion.h"
@@ -96,9 +97,11 @@ namespace Horo::Prefab::MetricTest {
             bool fired{};
             std::chrono::steady_clock::time_point requestedAt;
 
-            static void Observe(std::size_t, void *context) noexcept {
+            std::size_t minimumBytes{};
+
+            static void Observe(const std::size_t bytes, void *context) noexcept {
                 auto &state = *static_cast<CancelAtAllocation *>(context);
-                if (state.remaining > 0 && --state.remaining == 0) {
+                if (bytes >= state.minimumBytes && state.remaining > 0 && --state.remaining == 0) {
                     state.fired = true;
                     state.requestedAt = std::chrono::steady_clock::now();
                     state.source->RequestCancellation();
@@ -318,6 +321,56 @@ namespace Horo::Prefab::MetricTest {
         std::cout << "prefab-graph-admission build=" << HORO_PREFAB_QUALIFICATION_BUILD_TYPE
                   << " platform=" << HORO_PREFAB_QUALIFICATION_PLATFORM << " cache=cold sources=" << oversized.size()
                   << " work_limit=" << limits.MaximumExpansionWorkItems() << " peak_cpp_bytes=" << measured.peakBytes << '\n';
+    }
+
+    TEST_CASE("Prefab template cook bounds projected dependency work before staging",
+              "[prefab][prefab-metrics][template-cook][qualification][projection]") {
+        Sources sources{PrefabMetricHandles{}};
+        const auto resolver = sources.Resolver({});
+        const auto registry = sources.registry.Snapshot();
+        const auto target = AssetCookTargetId::Parse("linux-x64").Value();
+        const auto limits =
+            PrefabLimitProfile::Create({.maximumObjectCount = 2, .maximumOverrideRecords = 1, .maximumConflictAndOrphanRecords = 1})
+                .Value();
+        const auto ceiling = limits.MaximumExpansionWorkItems();
+        const Assets::AssetDependency missing{Test::Asset(99), Assets::AssetTypeId::Parse("core.texture").Value()};
+        const std::vector roles(ceiling + 1, missing);
+        PrefabTemplateCookOptions options{.projectedResourceDependencies = roles};
+        const auto cook = [&] {
+            return CookPrefabTemplate(resolver, registry, Test::Asset(1), {}, target, limits, options);
+        };
+        Tests::AllocationProbe::Measurement measured;
+        const auto rejected = [&] {
+            Tests::AllocationProbe::ScopedMeasurement measurement;
+            auto result = cook();
+            measured = measurement.Snapshot();
+            return result;
+        }();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::WorkBudgetExceeded.code.Value());
+        CHECK(measured.largestRequest < roles.size() * sizeof(PrefabAssetDependency));
+        std::cout << "prefab-projection-admission build=" << HORO_PREFAB_QUALIFICATION_BUILD_TYPE
+                  << " platform=" << HORO_PREFAB_QUALIFICATION_PLATFORM << " cache=cold roles=" << roles.size() << " work_limit=" << ceiling
+                  << " largest_cpp_request=" << measured.largestRequest << '\n';
+
+        // Exactly at the ceiling the existing closure validator still owns missing-asset diagnostics.
+        options.projectedResourceDependencies = std::span{roles}.first(ceiling);
+        const auto admitted = cook();
+        REQUIRE(admitted.HasError());
+        CHECK(admitted.ErrorValue().code.Value() == PrefabErrors::DependencyUnavailable.code.Value());
+        CancellationSource stop;
+        options.cancellation = stop.Token();
+        CancelAtAllocation cancel{.source = &stop, .remaining = 1, .minimumBytes = ceiling * sizeof(PrefabAssetDependency)};
+        const auto interrupted = [&] {
+            Tests::AllocationProbe::ScopedObserver observer{CancelAtAllocation::Observe, &cancel};
+            return cook();
+        }();
+        REQUIRE(cancel.fired);
+        REQUIRE(interrupted.HasError());
+        CHECK(interrupted.ErrorValue().code.Value() == PrefabErrors::Cancelled.code.Value());
+
+        options = {};
+        REQUIRE(cook().HasValue());
     }
 
     TEST_CASE("Prefab template cook observes cancellation during resolution and final encoding",

@@ -1,11 +1,13 @@
 #include "Horo/WorldStreaming/StreamingFairQueue.h"
 #include "Horo/WorldStreaming/StreamingFeatureBudgetReservations.h"
 #include "StreamingFeatureBudgetTestSupport.h"
+#include "StreamingPlannerFixture.h"
 #include "WorldStreamingTestUtils.h"
 
 #include <algorithm>
 #include <chrono>
 #include <limits>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -430,6 +432,66 @@ namespace Horo::WorldStreaming {
             RequireError(ledger.ReleaseShared(ledger.Context(), foreign), SharedAssetStale);
             Complete(ledger, second);
             RetireCache(ledger, newer);
+        }
+
+        TEST_CASE("Source and layer replay preserves the cell package load and cache retirement across registration order",
+                  "[unit][world_streaming][feature_budget][asset-replay]") {
+            const auto partition = PlannerFixture::Partition(2);
+            const auto owner = partition.Binding().owner;
+            const auto replay = [&](const StreamingSourceRequest &first, const StreamingSourceRequest &second) {
+                auto planner = PlannerFixture::Planner(partition);
+                auto a = planner->Register(first).Value();
+                auto b = planner->Register(second).Value();
+                const auto plan = PlannerFixture::Finish(*planner, 1000);
+                REQUIRE(plan.contributions.size() == 2);
+                REQUIRE(plan.cells.size() == 1);
+                const auto sampledAt = plan.sampledAtServiceMilliseconds;
+                const auto demand = plan.cells.front();
+                REQUIRE(demand.residency == StreamingDesiredResidency::Loaded);
+                REQUIRE(demand.pinnedFloor == StreamingDesiredResidency::Loaded);
+                REQUIRE(demand.prioritySource);
+                const auto chunk = partition.Resolve(demand.cell).Value()->package.chunkAsset;
+                const SharedAssetKey key{chunk, IdentityFrom<SharedAssetRevision>(1)};
+
+                Host host;
+                auto config = host.Config(1, 1, 1);
+                config.runtime.owner = owner;
+                auto ledger =
+                    StreamingFeatureBudgetReservations::Create(config, host.Bindings(),
+                                                               StreamingFeatureBudgetPolicy::Create(Aggregate(), Slices()).Value())
+                        .Value();
+                const StreamingFence fence{owner.partition, owner.epoch, demand.cell.cell, IdentityFrom<StreamingGeneration>(1)};
+                const auto load =
+                    StreamingCellOperation::Create({IdentityFrom<StreamingCellOperationId>(1), fence}, StreamingCellOperationKind::Load)
+                        .Value();
+                const auto peak = Plan(Feature::General, Amounts(12));
+                const auto reservation = ledger.TryAdmit(ledger.Context(), load, peak, 1, fence).Value();
+                const auto lease = Realize(ledger, reservation, Amounts(12), Amounts(12), key, Feature::General).Value();
+                Complete(ledger, reservation);
+                CHECK(ledger.Runtime().Scheduler().ReservedCount() == 0);
+                CHECK(ledger.Used(Axis::CpuResidentBytes).Value() == 12);
+
+                auto disabled = PlannerFixture::Environment(2);
+                disabled.enabledLayers = {};
+                REQUIRE(planner->ReplaceEnvironment(disabled).HasValue());
+                RequireError(planner->ReplaceEnvironment(PlannerFixture::Environment(1)), SourceRevisionStale);
+                const auto withdrawn = PlannerFixture::Finish(*planner, 1010);
+                REQUIRE(withdrawn.cells.empty());
+                REQUIRE(withdrawn.contributions.empty());
+                REQUIRE(ledger.ReleaseShared(ledger.Context(), lease).HasValue());
+                const auto retirement = ledger.BeginRetireShared(ledger.Context(), key, lease.charge).Value();
+                CHECK(ledger.Used(Axis::CpuResidentBytes).Value() == 12);
+                REQUIRE(ledger.AcknowledgeSharedRetired(ledger.Context(), retirement).HasValue());
+                CHECK(ledger.Used(Axis::CpuResidentBytes).Value() == 0);
+                return std::tuple{sampledAt, demand.residency, demand.pinnedFloor, demand.prioritySource->id, reservation.scheduler,
+                                  retirement};
+            };
+            const auto camera = PlannerFixture::Source(1, StreamingSourceIntent::Camera, 0, 99);
+            auto preload = PlannerFixture::Source(2, StreamingSourceIntent::Preload, 0, 99);
+            preload.retention = StreamingRetention::Pinned;
+            const auto forward = replay(camera, preload);
+            const auto reversed = replay(preload, camera);
+            CHECK(reversed == forward);
         }
 
         TEST_CASE("Borrowed provider replacement waits for both canonical operations and cache ownership",
