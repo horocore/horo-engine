@@ -382,14 +382,16 @@ namespace Horo::Animation {
                    old.slot.generation != std::numeric_limits<std::uint32_t>::max() && next.slot.generation == old.slot.generation + 1;
         }
 
-        /** @brief A reused publication identity must retain the same canonical data, even across independent loads. */
-        bool PreservesPublications(const Detail::GraphInstanceState &current, const Detail::GraphInstanceState &candidate) noexcept {
+        /** @brief Independently loaded skeletons may reuse a binding only with identical canonical data. */
+        bool PreservesSkeleton(const Detail::GraphInstanceState &current, const Detail::GraphInstanceState &candidate) noexcept {
             const auto &prior = current.program->SkeletonBinding();
             const auto &next = candidate.program->SkeletonBinding();
-            if (prior.id == next.id && prior.generation == next.generation && current.skeleton != candidate.skeleton &&
-                current.skeleton->Data() != candidate.skeleton->Data())
-                return false;
+            return prior.id != next.id || prior.generation != next.generation || current.skeleton == candidate.skeleton ||
+                   current.skeleton->Data() == candidate.skeleton->Data();
+        }
 
+        /** @brief Compare reused clip generations in one forward pass over the pinned publications. */
+        bool PreservesClips(const Detail::GraphInstanceState &current, const Detail::GraphInstanceState &candidate) noexcept {
             // Create pins both bounded clip lists in the program's canonical ID order.
             auto previous = current.clips.begin();
             for (const auto &clip : candidate.clips) {
@@ -414,6 +416,20 @@ namespace Horo::Animation {
             if (state->ownerThread != std::this_thread::get_id())
                 return {GraphInstanceFailure::ThreadViolation};
             return {};
+        }
+
+        /** @brief After owner admission, verify the live instance and requested source before constructing a candidate. */
+        Result<void> ValidateReplacement(const Detail::GraphInstanceState &current, const GraphInstanceAssets &assets,
+                                         const AnimationInstanceHandle &next) {
+            if (current.closed || current.candidate.tick.IsValid() || Detail::ClipNotifyBacklog(current))
+                return Result<void>::Failure(DescribeGraphInstanceFailure({GraphInstanceFailure::StateInvalid}));
+            if (current.ownerCancellation.IsCancellationRequested())
+                return Result<void>::Failure(DescribeGraphInstanceFailure({GraphInstanceFailure::Cancelled}));
+            if (!ReplacementIdentity(current.identity, next))
+                return Result<void>::Failure(DescribeGraphInstanceFailure({GraphInstanceFailure::HandleStale}));
+            if (!assets.program || assets.program->Source() != current.program->Source())
+                return Result<void>::Failure(MakeError(AnimationErrors::GraphReloadMismatch));
+            return Result<void>::Success();
         }
 
         /** @brief Fences all copied publications before reading mutable handle metadata
@@ -502,19 +518,13 @@ namespace Horo::Animation {
     Result<void> AnimationGraphInstance::Replace(const GraphInstanceAssets &assets, const GraphInstanceCreateContext &context) {
         if (const auto owner = Owner(state_.get()); owner.HasError())
             return Result<void>::Failure(DescribeGraphInstanceFailure(owner));
-        const auto &old = state_->identity;
-        if (state_->closed || state_->candidate.tick.IsValid() || Detail::ClipNotifyBacklog(*state_))
-            return Result<void>::Failure(DescribeGraphInstanceFailure({GraphInstanceFailure::StateInvalid}));
-        if (state_->ownerCancellation.IsCancellationRequested())
-            return Result<void>::Failure(DescribeGraphInstanceFailure({GraphInstanceFailure::Cancelled}));
-        if (!ReplacementIdentity(old, context.instance))
-            return Result<void>::Failure(DescribeGraphInstanceFailure({GraphInstanceFailure::HandleStale}));
-        if (!assets.program || assets.program->Source() != state_->program->Source())
-            return Result<void>::Failure(MakeError(AnimationErrors::GraphReloadMismatch));
+        if (auto valid = ValidateReplacement(*state_, assets, context.instance); valid.HasError())
+            return valid;
         auto candidate = Create(assets, context);
         if (candidate.HasError())
             return Result<void>::Failure(std::move(candidate).ErrorValue());
-        if (!PreservesPublications(*state_, *candidate.Value().state_))
+        const auto &replacement = *candidate.Value().state_;
+        if (!PreservesSkeleton(*state_, replacement) || !PreservesClips(*state_, replacement))
             return Result<void>::Failure(MakeError(AnimationErrors::GraphReloadMismatch));
         if (state_->ownerCancellation.IsCancellationRequested() || context.cancellation.IsCancellationRequested())
             return Result<void>::Failure(DescribeGraphInstanceFailure({GraphInstanceFailure::Cancelled}));

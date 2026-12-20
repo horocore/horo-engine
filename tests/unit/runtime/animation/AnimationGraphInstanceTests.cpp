@@ -304,6 +304,37 @@ namespace Horo::Animation {
         CHECK(joint.Value().At(0, 3) == 20.0F);
     }
 
+    TEST_CASE("Reload checks the second blended clip after an unchanged shared clip", "[animation][graph][instance][reload]") {
+        const Prepared original(Test::Instance::Blended());
+        auto instance = original.Create();
+        const auto tick = Id<AnimationTickId>(1);
+        const std::array<GraphParameterInput, 1> parameters{{{Id<GraphParameterId>(1), 0.25F}}};
+        REQUIRE(instance.Evaluate({tick, {25}, {}, parameters}).HasValue());
+        REQUIRE(instance.Commit(tick).HasValue());
+        const auto pose = instance.Publication().currentPose;
+
+        auto clips = original.clips;
+        REQUIRE(clips.size() == 2);
+        auto data = clips[1]->Data();
+        data.tracks.front().keys.back().transform.translation.x = 300.0F;
+        auto changed = AnimationClipAsset::Create(std::move(data), *original.skeleton);
+        REQUIRE(changed.HasValue());
+        clips[1] = std::make_shared<const AnimationClipAsset>(std::move(changed).Value());
+        auto candidate = original.Assets();
+        candidate.clips = clips;
+        const auto context = original.ReplacementContext();
+        const auto rejected = instance.Replace(candidate, context);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == AnimationErrors::GraphReloadMismatch.code.Value());
+        CHECK(instance.Publication().currentPose == pose);
+        std::array<Math::Transform, 1> retained;
+        REQUIRE(instance.CopyPose(pose, retained).HasValue());
+        CHECK(retained[0].translation.x == 50.0F);
+
+        REQUIRE(instance.Replace(original.Assets(), context).HasValue());
+        CHECK(instance.CopyPose(pose, retained).HasError());
+    }
+
     TEST_CASE("A fresh asset reload cannot revive a cancelled animation owner", "[animation][graph][instance][reload]") {
         Prepared fixture;
         CancellationSource owner;
