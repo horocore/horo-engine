@@ -370,12 +370,24 @@ namespace Horo::Application {
         TEST_CASE("Offline automation checks both verified trees in canonical role order", "[network][schema][release][automation]") {
             using enum NetworkReleasePhase;
             using enum NetworkReleaseOutcome;
+            using Side = NetworkReleaseSide;
 
             struct Progress final : INetworkReleaseProgress {
                 CancellationSource cancellation;
                 std::array<NetworkReleasePhase, 3> phases{};
                 std::size_t count{};
                 std::optional<NetworkReleasePhase> stop;
+                std::array<Side, 2> trees{};
+                std::size_t treeCount{};
+                Side stopTree{};
+
+                void CheckingTree(Side side) noexcept override {
+                    if (treeCount < trees.size())
+                        trees[treeCount] = side;
+                    ++treeCount;
+                    if (side == stopTree)
+                        cancellation.RequestCancellation();
+                }
 
                 void Started(NetworkReleasePhase phase) noexcept override {
                     if (count < phases.size())
@@ -408,6 +420,13 @@ namespace Horo::Application {
                 CHECK(report.client == NetworkArtifactIdentity{left.manifest.Data().candidate, left.manifest.Digest()});
                 CHECK(report.server == NetworkArtifactIdentity{right.manifest.Data().candidate, right.manifest.Digest()});
                 CHECK(report == CheckNetworkReleasePair(second, first));
+                CHECK(report.failedTree == Side::None);
+                Progress reversed;
+                CHECK(report == CheckNetworkReleasePair(second, first, {}, &reversed));
+                CHECK(progress.treeCount == 2);
+                CHECK(progress.trees == std::array{Side::Client, Side::Server});
+                CHECK(reversed.treeCount == progress.treeCount);
+                CHECK(reversed.trees == progress.trees);
                 REQUIRE(progress.count == 3);
                 CHECK(progress.phases == std::array{ResolveRoles, CompareSchemas, VerifyTrees});
             }
@@ -428,6 +447,7 @@ namespace Horo::Application {
                     const auto report = CheckNetworkReleasePair(second, first, step.cancellation.Token(), &step);
                     CHECK(report == NetworkReleaseReport{Cancelled, phases[index]});
                     CHECK(step.count == index + 1);
+                    CHECK(step.treeCount == 0);
                 }
             }
             SECTION("stale host selection fails before tree admission") {
@@ -435,18 +455,39 @@ namespace Horo::Application {
                 stale.input.selection.expectedBuild = second.input.selection.expectedBuild;
                 CHECK(CheckNetworkReleasePair(stale, second) == NetworkReleaseReport{InvalidEvidence, CompareSchemas});
             }
+            SECTION("a host can cancel before either tree without exposing the stale receipt") {
+                SECTION("before client verification") {
+                    progress.stopTree = Side::Client;
+                    StagedPackage::Write(left.root / "bin/game", "changed");
+                }
+                SECTION("between client and server verification") {
+                    progress.stopTree = Side::Server;
+                    StagedPackage::Write(right.root / "assets.horo", "changed");
+                }
+                const auto report = CheckNetworkReleasePair(second, first, progress.cancellation.Token(), &progress);
+                CHECK(report == NetworkReleaseReport{Cancelled, VerifyTrees});
+                CHECK(progress.treeCount == (progress.stopTree == Side::Client ? 1u : 2u));
+                CHECK(progress.cancellation.Token().IsCancellationRequested());
+            }
             SECTION("a stale receipt for either artifact suppresses promotion") {
+                Side failed{};
                 SECTION("server archive changed") {
+                    failed = Side::Server;
                     StagedPackage::Write(right.root / "assets.horo", "changed");
                 }
                 SECTION("client executable changed") {
+                    failed = Side::Client;
                     StagedPackage::Write(left.root / "bin/game", "changed");
                 }
-                CHECK(verify() == NetworkReleaseReport{InvalidEvidence, VerifyTrees});
+                const NetworkReleaseReport expected{InvalidEvidence, VerifyTrees, {}, {}, {}, failed};
+                CHECK(verify() == expected);
+                CHECK(CheckNetworkReleasePair(second, first) == expected);
+                CHECK(progress.treeCount == (failed == Side::Client ? 1u : 2u));
             }
             SECTION("foreign receipt with valid declarations cannot be relabelled") {
                 NetworkReleaseArtifact wrong{server.Input(), right.manifest, checkedClient.Value()};
-                CHECK(CheckNetworkReleasePair(first, wrong) == NetworkReleaseReport{InvalidEvidence, VerifyTrees});
+                CHECK(CheckNetworkReleasePair(first, wrong) ==
+                      NetworkReleaseReport{InvalidEvidence, VerifyTrees, {}, {}, {}, Side::Server});
             }
             SECTION("listen server and client preserve exact incompatible member without leaking metadata") {
                 Package other(NetworkProjectRole::ListenServer, ReplicationCondition::OwnerOnly);

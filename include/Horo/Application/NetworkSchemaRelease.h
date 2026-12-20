@@ -67,6 +67,13 @@ namespace Horo::Application {
         Compatible
     };
 
+    /** @brief Canonical side of a staged release pair, independent of argument order. */
+    enum class NetworkReleaseSide : std::uint8_t {
+        None,
+        Client,
+        Server
+    };
+
     /** @brief Redacted release provenance, independent of local staging paths and input order. */
     struct NetworkArtifactIdentity final {
         Release::ReleaseCandidateId candidate;
@@ -81,6 +88,7 @@ namespace Horo::Application {
         NetworkArtifactIdentity client{};
         NetworkArtifactIdentity server{};
         Network::NetworkSchemaDifference difference{};
+        NetworkReleaseSide failedTree{}; /**< First rejected tree, or None for cancellation and all other outcomes. */
         bool operator==(const NetworkReleaseReport &) const noexcept = default;
     };
 
@@ -90,6 +98,13 @@ namespace Horo::Application {
         virtual ~INetworkReleaseProgress() = default;
         /** @brief Report a phase before starting work. @param phase Current operation phase. */
         virtual void Started(NetworkReleasePhase phase) noexcept = 0;
+
+        /** @brief Called before tree revalidation, client first. Cancel here to skip the read.
+         * @param side Client or Server. No path or receipt is exposed.
+         */
+        virtual void CheckingTree(NetworkReleaseSide side) noexcept {
+            (void)side;
+        }
     };
 
     /**

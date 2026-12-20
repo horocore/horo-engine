@@ -1866,10 +1866,12 @@ immutable declarations, manifests and receipts to `CheckNetworkReleasePair`.
 Either input order produces the same client and server identities. The caller
 must keep both inputs and directories unchanged through the operation.
 
-The optional synchronous observer receives only role resolution, schema
-comparison and tree verification phases. A host cancellation token stops the
-operation between phases and tree checks. The current file check completes
-before the next cancellation boundary. Invalid or cancelled results carry
+The optional synchronous observer receives role resolution, schema
+comparison and tree verification phases. Before each tree read it receives
+`CheckingTree` with the client side first, then the server. Cancelling from
+that callback skips the read. Cancellation during a read takes effect as
+soon as that tree check returns. A rejected tree sets `failedTree` to its
+side. Cancellation clears the side. Invalid or cancelled results carry
 no receipt identities. Incompatible pairs report the stable declaration and
 member IDs with both verified manifest digests. Only `Compatible` passes the
 network check. The release host still owns signing policy, launch smoke tests,

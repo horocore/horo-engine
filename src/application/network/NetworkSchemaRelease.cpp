@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <optional>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -113,6 +114,25 @@ namespace Horo::Application {
             return !stop.IsCancellationRequested();
         }
 
+        /** @brief Allow the host to cancel before each synchronous read and discard its result on concurrent cancellation. */
+        std::optional<NetworkReleaseReport> TreeFailure(const NetworkReleaseArtifact &artifact, NetworkReleaseSide side,
+                                                        const CancellationToken &stop, INetworkReleaseProgress *progress) {
+            using enum NetworkReleaseOutcome;
+            constexpr NetworkReleaseReport cancelled{Cancelled, NetworkReleasePhase::VerifyTrees};
+            if (stop.IsCancellationRequested())
+                return cancelled;
+            if (progress)
+                progress->CheckingTree(side);
+            if (stop.IsCancellationRequested())
+                return cancelled;
+            const bool current = CurrentTree(artifact.verified, artifact.manifest);
+            if (stop.IsCancellationRequested())
+                return cancelled;
+            if (!current)
+                return NetworkReleaseReport{InvalidEvidence, NetworkReleasePhase::VerifyTrees, {}, {}, {}, side};
+            return std::nullopt;
+        }
+
         /** @brief Copy only receipt identities safe to pass across automation surfaces. */
         NetworkArtifactIdentity Identity(const NetworkReleaseArtifact &artifact) {
             return {artifact.verified.Candidate(), artifact.verified.ManifestDigest()};
@@ -178,12 +198,10 @@ namespace Horo::Application {
 
         if (!BeginPhase(VerifyTrees, cancellation, progress))
             return {Cancelled, VerifyTrees};
-        for (const auto *artifact : {&client, &server}) {
-            if (!CurrentTree(artifact->verified, artifact->manifest))
-                return {InvalidEvidence, VerifyTrees};
-            if (cancellation.IsCancellationRequested())
-                return {Cancelled, VerifyTrees};
-        }
+        if (const auto failure = TreeFailure(client, NetworkReleaseSide::Client, cancellation, progress))
+            return *failure;
+        if (const auto failure = TreeFailure(server, NetworkReleaseSide::Server, cancellation, progress))
+            return *failure;
         const auto result = comparison.Value().kind == Network::NetworkSchemaMismatch::None ? Compatible : Incompatible;
         return {result, VerifyTrees, Identity(client), Identity(server), comparison.Value()};
     }
