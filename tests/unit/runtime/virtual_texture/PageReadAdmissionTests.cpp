@@ -196,6 +196,10 @@ namespace Horo::VirtualTexture {
         SECTION("missing page beyond the last valid coordinate") {
             ++tail.page.x;
         }
+        SECTION("a missing page still fails preflight when its request exceeds the allowance") {
+            ++tail.page.x;
+            tail.maximumResultBytes = f.allowance.decodedBytes + 1;
+        }
         SECTION("decoded bytes cannot fit the last request") {
             --tail.maximumResultBytes;
             expected = ImportErrors::Capacity.code.Value();
