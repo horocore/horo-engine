@@ -447,6 +447,9 @@ namespace Horo::Network {
             REQUIRE(mode.RunPhase(phase).HasValue());
             REQUIRE(mode.Role(client, original.front().scene).HasValue());
         };
+        CancellationSource registration;
+        CancellationSource replacement;
+        context.cancellation = registration.Token();
         admit();
         const std::array first{World(client, 2)};
         REQUIRE(mode.Travel(first, phase, context.generation).HasValue());
@@ -454,11 +457,40 @@ namespace Horo::Network {
                                                   Id<ReplicationAuthorityEpoch>(3), 42, NetworkWorldBindingDigest(initial).Value()};
         REQUIRE(deliver(cancelled).HasValue());
         REQUIRE(deliver(cancelled).HasValue());
-        CancellationSource stop;
-        stop.RequestCancellation();
-        REQUIRE(mode.RunPhase(phase, 1, stop.Token()).HasValue());
-        REQUIRE(mode.TakeTravelFailure().has_value());
+        enum class Interruption {
+            Frame,
+            BeforeCommit,
+            AfterCommit,
+            ForeignRegistration
+        };
+        const auto interruption =
+            GENERATE(Interruption::Frame, Interruption::BeforeCommit, Interruption::AfterCommit, Interruption::ForeignRegistration);
+        CAPTURE(interruption);
+        CancellationSource frame;
+        auto commit = cancelled;
+        commit.kind = NetworkWorldBindingKind::CommitTravel;
+        if (interruption == Interruption::ForeignRegistration) {
+            context.cancellation = replacement.Token();
+            RequireError(deliver(cancelled), NetworkErrors::NetworkModeStale);
+            RequireError(deliver(commit), NetworkErrors::NetworkModeStale);
+            CHECK_FALSE(owner->TravelReady());
+            context.cancellation = registration.Token();
+        }
+        if (interruption == Interruption::AfterCommit || interruption == Interruption::ForeignRegistration) {
+            REQUIRE(deliver(commit).HasValue());
+            REQUIRE(owner->TravelReady());
+        }
+        if (interruption == Interruption::Frame)
+            frame.RequestCancellation();
+        else
+            registration.RequestCancellation();
+        REQUIRE(mode.RunPhase(phase, 1, frame.Token()).HasValue());
+        const auto failure = mode.TakeTravelFailure();
+        REQUIRE(failure.has_value());
+        CHECK(failure->code.Value() == NetworkErrors::ReplicationWorldCancelled.code.Value());
         REQUIRE(mode.Role(client, original.front().scene).HasValue());
+        CHECK(mode.Role(client, first.front().scene).HasError());
+        context.cancellation = replacement.Token();
 
         const std::array retry{World(client, 3)};
         auto accepted = cancelled;
@@ -694,7 +726,9 @@ namespace Horo::Network {
         SECTION("cancel after a duplicate authenticated PREPARE") {
             calls->binding->Deliver();
             delayed = DecodeMessageEnvelope(std::span{transport.sent}.first(transport.size), *calls->binding->setup.codecs).Value();
-            REQUIRE(owner->HandleAdmitted({Connection(), Session(), client, 22, {}}, *delayed).HasValue());
+            auto duplicate = *delayed;
+            duplicate.sequence = duplicate.sequence.Next().Value();
+            calls->binding->Dispatch(EncodeMessageEnvelope(duplicate, *calls->binding->setup.codecs).Value());
             cancellation.RequestCancellation();
         }
         SECTION("lost PREPARE expires before late delivery") {

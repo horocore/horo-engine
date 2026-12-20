@@ -275,11 +275,16 @@ namespace Horo::Network::ModeBindingTests {
                                                       << " code=" << flushed.ErrorValue().code.Value());
             REQUIRE(flushed.HasValue());
             REQUIRE(transport.size != 0);
+            Dispatch({transport.sent.begin(), transport.sent.begin() + transport.size});
+        }
+
+        /** @brief Deliver a control packet through the same live dispatcher registration as the staged world. */
+        void Dispatch(std::vector<std::byte> payload) {
             transport.event = {.kind = NetworkTransportEventKind::PacketReceived,
                                .connection = clientConnection,
                                .channel = {},
                                .delivery = DeliveryPolicy::ReliableOrdered,
-                               .payload = std::vector<std::byte>(transport.sent.begin(), transport.sent.begin() + transport.size)};
+                               .payload = std::move(payload)};
             transport.queued = true;
             const auto processed = dispatcher->RunNetworkPoll(22);
             REQUIRE(processed.HasValue());
