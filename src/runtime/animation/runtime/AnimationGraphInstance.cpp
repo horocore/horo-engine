@@ -382,6 +382,30 @@ namespace Horo::Animation {
                    old.slot.generation != std::numeric_limits<std::uint32_t>::max() && next.slot.generation == old.slot.generation + 1;
         }
 
+        /** @brief A reused publication identity must retain the same canonical data, even across independent loads. */
+        bool PreservesPublications(const Detail::GraphInstanceState &current, const Detail::GraphInstanceState &candidate) noexcept {
+            const auto &prior = current.program->SkeletonBinding();
+            const auto &next = candidate.program->SkeletonBinding();
+            if (prior.id == next.id && prior.generation == next.generation && current.skeleton != candidate.skeleton &&
+                current.skeleton->Data() != candidate.skeleton->Data())
+                return false;
+
+            // Create pins both bounded clip lists in the program's canonical ID order.
+            auto previous = current.clips.begin();
+            for (const auto &clip : candidate.clips) {
+                const auto &descriptor = clip->Data().descriptor;
+                while (previous != current.clips.end() && (*previous)->Data().descriptor.id < descriptor.id)
+                    ++previous;
+                if (previous == current.clips.end())
+                    break;
+                const auto &old = (*previous)->Data();
+                if (old.descriptor.id == descriptor.id && old.descriptor.generation == descriptor.generation && *previous != clip &&
+                    old != clip->Data())
+                    return false;
+            }
+            return true;
+        }
+
         /** @brief Owner-thread gate does not inspect mutable runtime state from another
          * thread. */
         GraphInstanceOutcome Owner(const Detail::GraphInstanceState *state) noexcept {
@@ -490,6 +514,8 @@ namespace Horo::Animation {
         auto candidate = Create(assets, context);
         if (candidate.HasError())
             return Result<void>::Failure(std::move(candidate).ErrorValue());
+        if (!PreservesPublications(*state_, *candidate.Value().state_))
+            return Result<void>::Failure(MakeError(AnimationErrors::GraphReloadMismatch));
         if (state_->ownerCancellation.IsCancellationRequested() || context.cancellation.IsCancellationRequested())
             return Result<void>::Failure(DescribeGraphInstanceFailure({GraphInstanceFailure::Cancelled}));
         state_ = std::move(candidate).Value().state_;

@@ -248,6 +248,62 @@ namespace Horo::Animation {
         CHECK(instance.Replace(fixture.Assets(), context).HasError());
     }
 
+    TEST_CASE("Asset reload accepts independent copies of unchanged publications", "[animation][graph][instance][reload]") {
+        const Prepared original;
+        const Prepared copy;
+        auto instance = original.Create();
+        REQUIRE(copy.skeleton != original.skeleton);
+        REQUIRE(copy.clips.front() != original.clips.front());
+        CHECK(instance.Replace(copy.Assets(), original.ReplacementContext()).HasValue());
+    }
+
+    TEST_CASE("Asset reload cannot rebind a published generation to changed clip or skeleton data",
+              "[animation][graph][instance][reload]") {
+        const Prepared original(Test::Graph::Simple(), 6, false, Test::Instance::SocketSkeleton());
+        auto instance = original.Create();
+        const auto tick = Id<AnimationTickId>(1);
+        REQUIRE(instance.Evaluate({tick, {10}}).HasValue());
+        REQUIRE(instance.Commit(tick).HasValue());
+        const auto pose = instance.Publication().currentPose;
+        const auto context = original.ReplacementContext();
+        const auto changeTrack = [](Prepared &candidate) {
+            auto data = candidate.clips.front()->Data();
+            data.tracks.front().keys.back().transform.translation.x = 200.0F;
+            auto changed = AnimationClipAsset::Create(std::move(data), *candidate.skeleton);
+            REQUIRE(changed.HasValue());
+            candidate.clips.front() = std::make_shared<const AnimationClipAsset>(std::move(changed).Value());
+        };
+
+        Prepared candidate(Test::Graph::Simple(), 6, false, Test::Instance::SocketSkeleton());
+        SECTION("changed key under the original clip descriptor") {
+            changeTrack(candidate);
+        }
+        SECTION("changed socket under the original skeleton binding") {
+            auto data = candidate.skeleton->Data();
+            data.sockets.front().localTransform.translation.x = 7.0F;
+            auto changed = SkeletonAsset::Create(std::move(data));
+            REQUIRE(changed.HasValue());
+            candidate.skeleton = std::make_shared<const SkeletonAsset>(std::move(changed).Value());
+        }
+        const auto rejected = instance.Replace(candidate.Assets(), context);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == AnimationErrors::GraphReloadMismatch.code.Value());
+        const auto retained = instance.SocketModelTransform(pose, Id<SkeletonSocketId>(21));
+        REQUIRE(retained.HasValue());
+        CHECK(retained.Value().At(0, 3) == 18.0F);
+
+        Prepared fresh(Test::Graph::Simple(), 7, false, original.skeleton);
+        changeTrack(fresh);
+        REQUIRE(instance.Replace(fresh.Assets(), context).HasValue());
+        CHECK(instance.SocketModelTransform(pose, Id<SkeletonSocketId>(21)).HasError());
+        REQUIRE(instance.Evaluate({tick, {10}}).HasValue());
+        const auto current = instance.Commit(tick);
+        REQUIRE(current.HasValue());
+        const auto joint = instance.JointModelTransform(current.publication.currentPose, Id<JointId>(1));
+        REQUIRE(joint.HasValue());
+        CHECK(joint.Value().At(0, 3) == 20.0F);
+    }
+
     TEST_CASE("A fresh asset reload cannot revive a cancelled animation owner", "[animation][graph][instance][reload]") {
         Prepared fixture;
         CancellationSource owner;
