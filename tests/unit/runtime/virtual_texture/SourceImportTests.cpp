@@ -239,25 +239,50 @@ namespace Horo::VirtualTexture {
         CHECK(SerializeTextureReference(slot).HasError());
     }
 
+    TEST_CASE("A mismatched texture source cannot redirect authored reference diagnostics", "[vtx][reference]") {
+        Source source;
+        const TextureReference slot{source.request.asset, Semantic::LinearColor, AddressMode::Clamp, MipPolicy::FullChain,
+                                    TextureTier::Atlas};
+        const auto decoded = DeserializeTextureReference(SerializeTextureReference(slot).Value());
+        REQUIRE(decoded.HasValue());
+        auto other = source.request;
+        other.asset = Assets::AssetId::FromBytes({9});
+        ++other.sourceRevision;
+        const auto rejected = ResolveTextureReference(decoded.Value(), &other, 3, source.profile, TextureTier::Atlas);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == ImportErrors::InvalidSource.code.Value());
+        CHECK(rejected.ErrorValue().message.find(other.asset.ToString()) == std::string::npos);
+        REQUIRE(rejected.ErrorValue().diagnostics.size() == 1);
+        CHECK(rejected.ErrorValue().diagnostics.front().location.source == slot.asset.ToString());
+        CHECK(rejected.ErrorValue().diagnostics.front().path == "/asset");
+        CHECK(ResolveTextureReference(decoded.Value(), &source.request, 3, source.profile, TextureTier::Atlas).HasValue());
+    }
+
     TEST_CASE("Virtual texture references require the exact authoring source and independent tier", "[vtx][reference]") {
         Source source;
         const ImportRequest *resolved = &source.request;
         TextureReference slot{source.request.asset, Semantic::LinearColor, AddressMode::Clamp, MipPolicy::FullChain, TextureTier::Sparse};
         auto tier = TextureTier::Sparse;
+        std::string_view field = "/required";
         REQUIRE(ResolveTextureReference(slot, resolved, 3, source.profile, tier).HasValue());
         SECTION("missing") {
+            field = "/asset";
             resolved = nullptr;
         }
         SECTION("wrong identity") {
+            field = "/asset";
             source.request.asset = Assets::AssetId::FromBytes({9});
         }
         SECTION("different addressing") {
+            field = "/address";
             slot.address = AddressMode::Repeat;
         }
         SECTION("different mip chain") {
+            field = "/mips";
             slot.mips = MipPolicy::BaseOnly;
         }
         SECTION("incompatible color space") {
+            field = "/semantic";
             slot.semantic = Semantic::SrgbColor;
         }
         SECTION("unavailable") {
@@ -270,16 +295,24 @@ namespace Horo::VirtualTexture {
             slot.required = TextureTier::Atlas;
         }
         SECTION("source superseded") {
+            field = "/sourceRevision";
             ++source.request.sourceRevision;
         }
         SECTION("profile superseded") {
+            field = "/profileRevision";
             ++source.profile.revision;
         }
         SECTION("profile capacity") {
+            field = "/profile/maxPages";
             --source.profile.maxPages;
         }
         const auto result = ResolveTextureReference(slot, resolved, 3, source.profile, tier);
         REQUIRE(result.HasError());
         CHECK(result.ErrorValue().message.find(slot.asset.ToString()) != std::string::npos);
+        REQUIRE(result.ErrorValue().diagnostics.size() == 1);
+        const auto &issue = result.ErrorValue().diagnostics.front();
+        CHECK(issue.location.source == slot.asset.ToString());
+        CHECK(issue.code.Value() == result.ErrorValue().code.Value());
+        CHECK(issue.path == field);
     }
 }  // namespace Horo::VirtualTexture
