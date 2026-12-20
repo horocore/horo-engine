@@ -93,6 +93,35 @@ namespace Horo::Network {
         }
     }
 
+    TEST_CASE("Remote extrapolation preserves a fractional tick past the newest pose", "[network][remote]") {
+        const auto scope = Scope();
+        for (const float sign : {-1.0F, 1.0F}) {
+            auto buffer = RemotePresentationBuffer::Create(scope, Policy).Value();
+            REQUIRE(buffer.Observe(scope, Sample(10, sign * 0x1p30F)) == Admission::Accepted);
+            REQUIRE(buffer.Observe(scope, Sample(11, 0)) == Admission::Accepted);
+            const auto frame = buffer.Present(scope, Clock(13), 0x1p-53F);
+            REQUIRE(frame.mode == Mode::Extrapolated);
+            CHECK(frame.pose.value().translation.x == -sign * 0x1p-23F);
+            CHECK(buffer.Present(scope, Clock(13)).pose.value().translation.x == 0.0F);
+        }
+    }
+
+    TEST_CASE("Remote extrapolation holds the zero crossing at a nonbinary horizon", "[network][remote]") {
+        const auto scope = Scope();
+        auto buffer = RemotePresentationBuffer::Create(scope, {2, 0, 3, 4}).Value();
+        REQUIRE(buffer.Observe(scope, Sample(10, 7 * 0x1p50F)) == Admission::Accepted);
+        REQUIRE(buffer.Observe(scope, Sample(13, 4 * 0x1p50F)) == Admission::Accepted);
+        const auto boundary = buffer.Present(scope, Clock(17));
+        REQUIRE(boundary.mode == Mode::Extrapolated);
+        // A fused multiply-add can retain a quarter-unit rounding residual from the 4/3 ratio.
+        const auto position = boundary.pose.value().translation.x;
+        CHECK(position >= -0.5F);
+        CHECK(position <= 0.5F);
+        const auto past = buffer.Present(scope, Clock(18));
+        REQUIRE(past.mode == Mode::Held);
+        CHECK(past.pose.value().translation.x == position);
+    }
+
     TEST_CASE("Remote loss reports hold immediately after the exact extrapolation horizon", "[network][remote]") {
         const auto scope = Scope();
         auto buffer = RemotePresentationBuffer::Create(scope, Policy).Value();

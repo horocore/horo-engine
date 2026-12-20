@@ -117,8 +117,9 @@ namespace Horo::Network {
         // A positive sub-tick fraction may round away when added to a whole-tick age.
         const bool held = wholeTicks > horizon || (wholeTicks == horizon && fraction > 0.0F);
         const double age = held ? horizon : static_cast<double>(wholeTicks) + fraction;
-        const double alpha = 1.0 + age / static_cast<double>(interval);
-        const auto position = Position(previous.pose.translation, last.pose.translation, alpha);
+        // Start at the latest pose so adding a tiny normalized age to 1.0 cannot erase the motion.
+        const double alpha = -age / static_cast<double>(interval);
+        const auto position = Position(last.pose.translation, previous.pose.translation, alpha);
         if (!position)
             return {Mode::Held, last.pose};
         return {held ? Mode::Held : Mode::Extrapolated, RemotePose{*position, last.pose.rotation}};
