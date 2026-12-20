@@ -223,6 +223,44 @@ namespace Horo::PCG {
         REQUIRE(DeserializePCGGraphAsset(source, context).HasValue());
     }
 
+    TEST_CASE("PCG graph decode allocation failures preserve source bytes for retry", "[unit][pcg][graph][migration][allocation]") {
+        struct Migrator final : IPCGGraphSourceMigrator {
+            Result<std::vector<std::uint8_t>> Migrate(std::span<const std::uint8_t> source, PCGGraphSchemaVersion,
+                                                      PCGGraphSchemaVersion target, std::size_t) const override {
+                std::vector<std::uint8_t> bytes(source.begin(), source.end());
+                bytes[7] = static_cast<std::uint8_t>(target.minor);
+                return Result<std::vector<std::uint8_t>>::Success(std::move(bytes));
+            }
+        };
+
+        const Migrator migrator;
+        const auto context = Context();
+        const auto asset = ValidAsset();
+        auto source = SerializePCGGraphAsset(asset).Value();
+        SECTION("current schema") {
+            REQUIRE(source[7] == CurrentPCGGraphSchemaVersion.minor);
+        }
+        SECTION("migrated schema") {
+            source[7] = 0;
+        }
+        const auto original = source;
+        for (std::size_t failAt = 0; failAt < 128; ++failAt) {
+            CAPTURE(failAt);
+            const auto decoded = [&] {
+                Horo::Tests::AllocationProbe::ScopedFailure failure(failAt);
+                return DeserializePCGGraphAsset(source, context, &migrator);
+            }();
+            REQUIRE(source == original);
+            if (decoded.HasValue()) {
+                CHECK(failAt > 1);
+                CHECK(decoded.Value().Data() == asset.Data());
+                return;
+            }
+            RequireError(decoded, PCGErrors::GraphSourceCapacityExceeded);
+        }
+        FAIL("Graph decode did not recover within the bounded allocation sweep");
+    }
+
     TEST_CASE("PCG graph schema migration is explicit bounded and revalidated", "[unit][pcg][graph][migration]") {
         CHECK(ClassifyPCGGraphSchemaCompatibility(CurrentPCGGraphSchemaVersion) == PCGGraphSchemaCompatibility::Exact);
         CHECK(ClassifyPCGGraphSchemaCompatibility({1, 0}) == PCGGraphSchemaCompatibility::MigrationRequired);
