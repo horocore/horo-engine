@@ -1,3 +1,11 @@
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#endif
 #include "HoroEditorApp.h"
 
 #include "EditorCloudModelProfile.h"
@@ -200,6 +208,9 @@
 #include <exception>
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
+#if defined(_WIN32)
+#include "QuestPanelLink.h"
+#endif
 #include <limits>
 #include <memory>
 #include <new>
@@ -522,6 +533,10 @@ namespace Horo::Editor {
         }
 
         [[nodiscard]] float QueryRasterizerDensity(SDL_Window *window) {
+#if defined(_WIN32)
+            if (HoroQuest::port())
+                return 2.0F;
+#endif
             int windowW = 0;
             int windowH = 0;
             int drawableW = 0;
@@ -3176,6 +3191,9 @@ namespace Horo::Editor {
                         return guiBegun;
                     }
                     auto previousAtlas = RefreshGuiFonts();  // Keep ImGui's cached font pointers valid through NewFrame.
+#if defined(_WIN32)
+                    questPanels_.input();
+#endif
                     ImGui::NewFrame();
                     frameState_.guiFrameStarted = true;
 
@@ -3258,6 +3276,9 @@ namespace Horo::Editor {
                 DrawModalBackdrop();
                 p_->modalHost.Draw(liveGui_.Registry());
                 ImGui::Render();
+#if defined(_WIN32)
+                questPanels_.publish();
+#endif
                 frameState_.guiFrameStarted = false;
                 if (auto failure = viewportSceneState_->TakeCameraPreviewError())
                     return Result<void>::Failure(std::move(*failure));
@@ -3921,6 +3942,9 @@ namespace Horo::Editor {
             EditorGuiLiveReload &liveGui_;
             std::optional<EditorRendererRestartRequest> *rendererRestart_{};
             EditorRuntimeAuthorities authorities_;
+#if defined(_WIN32)
+            HoroQuest::PanelLink questPanels_;
+#endif
             EditorPacingState pacing_;
             Gameplay::GameplayAssistSettingsAdapter gameplayAssistHints_;
             std::optional<EditorVisualPreferences> visualAccessibility_;

@@ -239,6 +239,14 @@ namespace Horo::Editor {
         NavigatePlayDecisionDiagnostic,
         BindXrSimulator,
         ReleaseXrSimulator,
+        ReparentObject,
+    };
+
+    /** @brief Hierarchy drop bound to the scene revision where the drag began. */
+    struct HierarchyObjectDrop {
+        SceneObjectId object;
+        std::optional<SceneObjectId> parent;
+        DocumentRevision revision;
     };
 
     struct WorkspacePanelDropTarget {
@@ -284,6 +292,7 @@ namespace Horo::Editor {
         std::optional<PrefabHierarchyCommand> prefabHierarchy;
         std::optional<PrefabCreationIntent> prefabCreation;
         std::optional<int> targetIndex = std::nullopt;
+        std::optional<HierarchyObjectDrop> hierarchyDrop;
         std::optional<SceneObjectId> objectPayload = std::nullopt;
         std::optional<Runtime::PrimitiveId> primitivePayload = std::nullopt;
         std::optional<Math::Transform> transformPayload = std::nullopt;

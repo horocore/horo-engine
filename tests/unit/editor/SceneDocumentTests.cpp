@@ -23,6 +23,31 @@
 namespace {
     using namespace Horo::Editor::SceneDocumentTestSupport;
 
+    TEST_CASE("Hierarchy moves preserve world space and reject cycles and locks", "[unit][editor]") {
+        using namespace Horo::Editor;
+        SceneDocument document;
+        EditorHistory history;
+        SceneDocumentCommandExecutor commands{document, history};
+        const SceneObjectId child{1}, parent{2};
+        REQUIRE(document.LoadSaved({{.id = child, .name = "Child"}, {.id = parent, .name = "Parent"}}).HasValue());
+        Horo::Math::Transform transform{};
+        transform.translation.x = 5;
+        REQUIRE(commands.Execute(SetSceneObjectTransformCommand{parent, transform}).HasValue());
+        REQUIRE(commands.Execute(ReparentSceneObjectCommand{child, parent}).HasValue());
+        REQUIRE(document.Objects()[0].parent == parent);
+        REQUIRE(document.Objects()[0].localTransform.translation.x == -5);
+        REQUIRE(commands.Execute(ReparentSceneObjectCommand{parent, child}).HasError());
+        REQUIRE(commands.Undo().HasValue());
+        REQUIRE_FALSE(document.Objects()[0].parent);
+        REQUIRE(commands.Redo().HasValue());
+        REQUIRE(document.Objects()[0].parent == parent);
+        REQUIRE(commands.Execute(SetSceneObjectEditorStateCommand{parent, {.locked = true}}).HasValue());
+        REQUIRE(commands.Execute(ReparentSceneObjectCommand{child, std::nullopt}).HasError());
+        REQUIRE(commands.Execute(SetSceneObjectEditorStateCommand{parent, {.locked = false}}).HasValue());
+        REQUIRE(commands.Execute(ReparentSceneObjectCommand{child, std::nullopt}).HasValue());
+        REQUIRE(document.Objects()[0].localTransform.translation.x == 0);
+    }
+
     TEST_CASE("Disabled core components remain authored but are omitted from runtime conversion", "[unit][editor]") {
         using namespace Horo;
         using namespace Horo::Editor;

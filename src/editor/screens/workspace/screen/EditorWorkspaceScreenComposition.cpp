@@ -371,7 +371,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             return controller_->CanReviewSelectedPlayReferences();
         },
         };
-        if (panelServices_.xrSimulator)
+        if (panelServices_.xrSimulator || xr_.host)
             controller_->EnsureRightPanelActivity("horo.xr_simulator");
         if (std::ranges::any_of(contributions_.panels.GetAllPanels(), [](const auto &panel) {
             return panel->GetId() == LocalAgentWorkspacePanelId;

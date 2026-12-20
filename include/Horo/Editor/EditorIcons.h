@@ -79,6 +79,7 @@ namespace Horo::Editor::Ui {
         AiStateMachine,
         AiUtility,
         AiEnvironmentQuery,
+        LockOpen,
         Count,
     };
 

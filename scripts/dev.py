@@ -2642,11 +2642,34 @@ def run_editor(editor_arguments: Sequence[str], build_directory: Path = DEFAULT_
     if live_ui and sys.platform not in ("win32", "darwin"):
         print("error: --live-ui requires native Windows x64/MSVC or macOS/AppleClang", file=sys.stderr)
         return 2
+    options = [f"-DHORO_EDITOR_LIVE_UI={'ON' if live_ui else 'OFF'}"]
+    # Native selection happens before window creation. Leave catalog validation
+    # and tracking-root admission with the editor's existing bootstrap.
+    if any(arg == "--xr-edit" or arg.startswith("--xr-host-") for arg in editor_arguments):
+        if sys.platform not in ("win32", "linux"):
+            print("error: native XR Play requires the Windows or Linux Vulkan editor", file=sys.stderr)
+            return 2
+        if "--xr-simulator" in editor_arguments:
+            print("error: select either native XR or the simulator", file=sys.stderr)
+            return 2
+        renderers = []
+        for index, arg in enumerate(editor_arguments):
+            if arg.startswith("--renderer="):
+                renderers.append(arg.partition("=")[2])
+            elif arg == "--renderer":
+                renderers.append(editor_arguments[index + 1] if index + 1 < len(editor_arguments) else "")
+        if renderers and renderers != ["vulkan"]:
+            print("error: native XR Play requires one Vulkan renderer", file=sys.stderr)
+            return 2
+        if not renderers:
+            editor_arguments = [*editor_arguments, "--renderer=vulkan"]
+        options.extend(["-DHORO_BUILD_RENDER_VULKAN=ON", "-DHORO_BUILD_XR_OPENXR=ON"])
+        if build_directory == DEFAULT_BUILD_DIRECTORY:
+            build_directory = build_directory.with_name("dev-editor-xr")
     console = print_summary(build_directory, live_ui=live_ui, theme_file=theme_file)
 
     build_code = _configure_and_build(
-        configure_command(build_directory=build_directory,
-                          extra_cmake_args=[f"-DHORO_EDITOR_LIVE_UI={'ON' if live_ui else 'OFF'}"]),
+        configure_command(build_directory=build_directory, extra_cmake_args=options),
         build_directory, "HoroEditor", console=console, reuse_configuration=True,
     )
     if build_code != 0:

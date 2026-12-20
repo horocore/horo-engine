@@ -52,6 +52,11 @@ namespace Horo::Editor {
                 };
             }
 
+            void operator()(const HierarchyMoveIntent &intent) const {
+                command = {.command = EditorWorkspaceViewCommand::ReparentObject,
+                           .hierarchyDrop = HierarchyObjectDrop{intent.object, intent.parent, intent.revision}};
+            }
+
             void operator()(const HierarchyEditorStateIntent &intent) const {
                 command = {
                     .command = EditorWorkspaceViewCommand::UpdateObjectEditorState,
@@ -125,6 +130,7 @@ namespace Horo::Editor {
             .prefabPostCommitError = viewModel.prefabPostCommitError ? &*viewModel.prefabPostCommitError : nullptr,
             .prefabHierarchyError = viewModel.prefabHierarchyError ? &*viewModel.prefabHierarchyError : nullptr,
             .prefabHierarchyUnavailable = viewModel.prefabHierarchyUnavailable,
+            .projectName = viewModel.projectName,
         };
         const WorkspaceCommandWriter writer{command};
         view_.Draw(size, frame, std::cref(writer), context);

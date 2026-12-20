@@ -3,6 +3,7 @@
 #include "editor/core/document/SceneDocumentDuplicateIdentities.h"
 #include "editor/core/document/SceneDocumentInternal.h"
 
+#include "Horo/Math/SceneMath.h"
 #include <type_traits>
 
 namespace Horo::Editor {
@@ -129,6 +130,54 @@ namespace Horo::Editor {
         }
 
     }  // namespace
+
+    namespace {
+        /** @brief Accumulate authored transforms, rejecting a destination inside the moving subtree. */
+        Result<Math::Mat4> HierarchyWorld(const std::vector<SceneObjectSnapshot> &objects, std::optional<SceneObjectId> id,
+                                          SceneObjectId excluded = {}) {
+            auto world = Math::Mat4::Identity();
+            for (std::size_t depth = 0; id; ++depth) {
+                const auto node = FindObject(objects, *id);
+                if (node == objects.end() || *id == excluded || depth >= objects.size())
+                    return Result<Math::Mat4>::Failure(MakeDocumentError(SceneDocumentErrors::ParentNotFound,
+                                                                         "Missing or cyclic hierarchy parent."));
+                const auto local = node->localTransform.TryToMatrix();
+                if (local.HasError())
+                    return Result<Math::Mat4>::Failure(local.ErrorValue());
+                world = Math::Multiply(local.Value(), world);
+                id = node->parent;
+            }
+            return Result<Math::Mat4>::Success(world);
+        }
+    }  // namespace
+
+    /** @copydoc SceneDocumentCommandExecutor::Execute(const ReparentSceneObjectCommand&) */
+    Result<SceneCommandResult> SceneDocumentCommandExecutor::Execute(const ReparentSceneObjectCommand &command) {
+        const auto &objects = m_document.m_objects;
+        const auto object = FindObject(objects, command.object);
+        if (object == objects.end())
+            return Result<SceneCommandResult>::Failure(
+                MakeDocumentError(SceneDocumentErrors::ObjectNotFound, "Scene object does not exist."));
+        if (object->parent == command.parent)
+            return Result<SceneCommandResult>::Success(
+                {command.object, m_document.m_revision, m_document.m_state, DocumentChangeKind::Reparented, {}, false});
+        const auto parent = HierarchyWorld(objects, command.parent, command.object);
+        if (parent.HasError())
+            return Result<SceneCommandResult>::Failure(parent.ErrorValue());
+        if (IsEffectivelyLocked(objects, command.object) || (command.parent && IsEffectivelyLocked(objects, *command.parent)))
+            return Result<SceneCommandResult>::Failure(LockedObjectError());
+        const auto world = HierarchyWorld(objects, command.object);
+        if (world.HasError())
+            return Result<SceneCommandResult>::Failure(world.ErrorValue());
+        const auto inverse = Math::TryInverseAffine(parent.Value());
+        if (inverse.HasError())
+            return Result<SceneCommandResult>::Failure(inverse.ErrorValue());
+        const auto local = Math::TryDecomposeAffineTRS(Math::Multiply(inverse.Value(), world.Value()));
+        if (local.HasError())
+            return Result<SceneCommandResult>::Failure(local.ErrorValue());
+        return CommitObject({ReparentedObjectDelta{object->id, object->parent, command.parent, object->localTransform, local.Value()},
+                             command.object, DocumentChangeKind::Reparented});
+    }
 
     /** @copydoc SceneDocumentCommandExecutor::Execute(const SetSceneObjectEditorStateCommand&) */
     Result<SceneCommandResult> SceneDocumentCommandExecutor::Execute(const SetSceneObjectEditorStateCommand &command) {

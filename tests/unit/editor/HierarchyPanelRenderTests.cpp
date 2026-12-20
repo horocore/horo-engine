@@ -79,27 +79,79 @@ TEST_CASE("Hierarchy Panel Render Tests", "[unit][editor]") {
     const std::array selection{SceneObjectId{2}, SceneObjectId{3}};
     const std::shared_ptr<const PrefabHierarchyProjection> prefab;
     const std::optional<PrefabHierarchyTarget> prefabSelection;
-    const HierarchyPanelFrame frame{.session = {.objects = objects,
+    HierarchyPanelFrame frame{.session = {.objects = objects,
                                                 .documentRevision = {1},
                                                 .primarySelection = selection[1],
                                                 .selectedObjects = selection,
                                                 .prefabHierarchy = prefab,
-                                                .prefabSelection = prefabSelection}};
+                                                .prefabSelection = prefabSelection},
+                              .projectName = "MyGame"};
+    Input::InputRouter router;
+    auto workspace = router.PushContext(Input::InputContextId{"workspace"}, Input::InputContextKind::EditorWorkspace);
     HierarchyPanelView panel;
+    panel.Attach(&router, &workspace);
     bool emitted = false;
-    const auto onIntent = [&emitted](HierarchyPanelIntent) {
+    std::optional<HierarchyMoveIntent> move;
+    const auto onIntent = [&](HierarchyPanelIntent intent) {
+        if (auto *request = std::get_if<HierarchyMoveIntent>(&intent))
+            move = *request;
         emitted = true;
     };
 
-    ImGui::NewFrame();
-    ImGui::SetNextWindowPos(ImVec2(0.0F, 0.0F));
-    ImGui::SetNextWindowSize(ImVec2(280.0F, 420.0F));
-    ImGui::Begin("HierarchyRenderTest", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove);
-    panel.Draw(ImVec2(260.0F, 380.0F), frame, std::cref(onIntent), context);
-    ImGui::End();
-    ImGui::Render();
+    const auto draw = [&] {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0F, 0.0F));
+        ImGui::SetNextWindowSize(ImVec2(280.0F, 420.0F));
+        ImGui::Begin("HierarchyRenderTest", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove);
+        panel.Draw(ImVec2(260.0F, 380.0F), frame, std::cref(onIntent), context);
+        ImGui::End();
+        ImGui::Render();
+        return ImGui::GetDrawData()->TotalVtxCount;
+    };
+    io.AddMousePosEvent(66, 118);
+    draw();
+    const auto expanded = draw();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    draw();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    const auto collapsed = draw();
+    CHECK(collapsed < expanded);
+    CHECK(draw() == collapsed);
+    frame.session.hierarchyRevealObject = mesh.id;
+    frame.session.hierarchyRevealRevision = {2};
+    CHECK(draw() > collapsed);
 
-    ImGui::DestroyContext();
     CHECK_FALSE(emitted);
+    io.AddMousePosEvent(85, 206);
+    draw();
+    draw();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    draw();
+    // No intermediate preview frame between movement and release.
+    io.AddMousePosEvent(90, 228);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    draw();
+    const auto delivered = move;
+    move.reset();
+    io.AddMousePosEvent(85, 206);
+    draw();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    draw();
+    io.AddMousePosEvent(90, 228);
+    draw();
+    const auto preview = draw();
+    CHECK_FALSE(move);
+    io.AddKeyEvent(ImGuiKey_Escape, true);
+    const auto cancelled = draw();
+    io.AddKeyEvent(ImGuiKey_Escape, false);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    draw();
+    CHECK_FALSE(move);
+    CHECK(preview > cancelled);
+    ImGui::DestroyContext();
+    REQUIRE(delivered);
+    CHECK(delivered->object == duplicateName.id);
+    REQUIRE(delivered->parent);
+    CHECK(*delivered->parent == directional.id);
 }

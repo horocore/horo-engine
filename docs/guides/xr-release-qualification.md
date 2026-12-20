@@ -492,6 +492,13 @@ for the ARM64 Quest-specific cold-discovery profile. On Windows, when ADB omits
 the USB marker, the deployer requires an exact match to one present USB device
 in Windows PnP before recording the connection as USB.
 
+An `installed_package_update_incompatible` result can occur when a previous
+workflow signed the same application ID with a different disposable key.
+Check the signing identity before replacing the package. An
+`installed_package_newer` result means the device rejected a downgrade.
+Use a compatible build. The deployer never uninstalls an existing app to
+resolve these failures because doing so can erase its local data.
+
 ## SteamVR PCVR qualification routes
 
 Use a separate planning row for each headset, host and connection route. The

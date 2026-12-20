@@ -146,6 +146,8 @@ class AndroidDeployTests(unittest.TestCase):
             commands.append(args)
             if args[:4] == ("install", "-r", "--user", "10"):
                 self.assertEqual(str(Path(args[4])), str(Path("a package ü.apk")))
+                if override and args in override:
+                    return override[args]
                 return 0, "Performing Streamed Install\nSuccess"
             if args == ("shell", "pidof", application) and not running and (not override or args not in override):
                 return 1, ""
@@ -1293,6 +1295,20 @@ class AndroidDeployTests(unittest.TestCase):
             ("shell", "pm", "path", "--user", "10", APPLICATION): "package:/data/../app/base.apk"})
         self.assertEqual((status, report["error"]), (1, "installed_artifact_unverifiable"))
         self.assertFalse(any("sha256sum" in cmd for cmd in commands))
+
+    def test_incompatible_install_is_redacted_and_preserves_existing_application(self):
+        install = ("install", "-r", "--user", "10", "a package ü.apk")
+        for code, reason, error in (
+            (1, "UPDATE_INCOMPATIBLE: signatures do not match", "installed_package_update_incompatible"),
+            (0, "VERSION_DOWNGRADE", "installed_package_newer"),
+            (1, "UPDATE_INCOMPATIBLE_OTHER", "device_command_failed"),
+        ):
+            with self.subTest(reason=reason):
+                rejection = f"adb: failed to install SECRET: Failure [INSTALL_FAILED_{reason}]"
+                status, report, commands = self.execute({install: (code, rejection)})
+                self.assertEqual((status, report["stage"], report["error"]), (1, "install", error))
+                self.assertNotIn("SECRET", json.dumps(report))
+                self.assertEqual(commands[-1], install)
 
     def test_wait_cancellation_and_unplug_are_partial(self):
         for response, code, error in (

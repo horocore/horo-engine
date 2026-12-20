@@ -203,8 +203,23 @@ namespace Horo::Editor {
         }
     }
 
+    /** @copydoc XRSimulatorPanelView::DrawHeadsetPlay */
+    XRSimulatorPlayAction XRSimulatorPanelView::DrawHeadsetPlay(const EditorPlayState state, const EditorGuiContext &context) const {
+        using enum XRSimulatorPlayAction;
+        if (state == EditorPlayState::Idle || state == EditorPlayState::Failed)
+            return Button(context, "headset_play", ActionStyle::Primary) ? Start : None;
+        if (state == EditorPlayState::Playing && Button(context, "pause"))
+            return Pause;
+        if (state == EditorPlayState::Paused && Button(context, "run"))
+            return Resume;
+        if ((state == EditorPlayState::Playing || state == EditorPlayState::Paused) && Button(context, "headset_stop"))
+            return Stop;
+        return None;
+    }
+
     /** @copydoc XRSimulatorPanelView::Draw */
-    XRSimulatorPlayAction XRSimulatorPanelView::Draw(const EditorPlayState playState, const EditorGuiContext &context, const bool hasSelection) {
+    XRSimulatorPlayAction XRSimulatorPanelView::Draw(const EditorPlayState playState, const EditorGuiContext &context, const bool hasSelection,
+                                                     const EditorPlayViewSource source) {
         const auto heading = [&](const char *key) {
             ImGui::PushTextWrapPos(0.0F);
             Ui::SectionTitle(textScope_.Text(context.localization, key).c_str(), context.theme.fonts);
@@ -214,6 +229,17 @@ namespace Horo::Editor {
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, textScope_.Text(context.localization, key), Theme::Muted(),
                             context.theme.fonts);
         };
+        heading("headset");
+        const bool native = !model_ && source == EditorPlayViewSource::SelectedXr;
+        hint(native ? "headset_selected" : "headset_required");
+        if ((playState == EditorPlayState::Idle || playState == EditorPlayState::Failed) && Button(context, "headset_setup"))
+            return XRSimulatorPlayAction::Setup;
+        if (native)
+            return DrawHeadsetPlay(playState, context);
+        if (!model_)
+            return XRSimulatorPlayAction::None;
+        ImGui::Separator();
+        heading("simulator");
         hint("evidence");
         ImGui::Separator();
         const auto snapshot = model_ ? model_->Snapshot() : XRSimulatorView{};
@@ -224,8 +250,8 @@ namespace Horo::Editor {
         if (!snapshot.available) {
             heading("origin_title");
             const bool stopped = playState == EditorPlayState::Idle || playState == EditorPlayState::Failed;
-            if (!model_ || !stopped) {
-                ImGui::TextWrapped("%s", textScope_.Text(context.localization, model_ ? "stop_first" : "unavailable").c_str());
+            if (!stopped) {
+                hint("stop_first");
                 return XRSimulatorPlayAction::None;
             }
             if (snapshot.binding == XRSimulatorBinding::Unbound) {

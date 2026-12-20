@@ -3,12 +3,48 @@
 #include "Horo/Foundation/Logging/Logger.h"
 #include "TransformGizmoGeometry.h"
 #include "editor/screens/workspace/panels/viewport/interaction/ViewportInteractionCapture.h"
+#include "snap/BoxSnap.h"
 
 #include <algorithm>
 #include <utility>
 
 namespace Horo::Editor {
     namespace {
+        /** @brief Project authored local bounds without inflating them to a world AABB. */
+        Snap::Box SnapBox(const Math::Aabb &bounds, const Math::Mat4 &world) {
+            const auto e = bounds.Extents();
+            return {Snap::point(Math::TransformAffinePoint(world, bounds.Center())),
+                    {Snap::point(Math::TransformDirection(world, {e.x, 0, 0})), Snap::point(Math::TransformDirection(world, {0, e.y, 0})),
+                     Snap::point(Math::TransformDirection(world, {0, 0, e.z}))}};
+        }
+
+        /** @brief Recompute from the unsnapped gesture to avoid accumulating corrections. */
+        void SnapMove(ImDrawList &draw, const TransformGizmoDrawContext &context, const TransformGizmoMathSession &math,
+                      TransformGizmoMathOutcome &draft) {
+            const auto &view = context.viewModel;
+            if (!view.primarySnapBounds || !ImGui::IsKeyDown(ImGuiKey_V))
+                return;
+            auto moving = SnapBox(*view.primarySnapBounds, math.initialWorldTransform);
+            moving.center = moving.center + Snap::point(draft.worldPosition - math.initialWorldPosition);
+            Snap::Match match;
+            for (const auto &[bounds, world] : view.snapTargets)
+                match.consider(moving, SnapBox(bounds, world));
+            if (!match.visible)
+                return;
+            if (match.engaged()) {
+                const auto d = match.correction();
+                const auto world = draft.worldPosition + Math::Vec3{d.x, d.y, d.z};
+                const auto local = Math::TryTransformPoint(math.parentWorldInverse, world);
+                if (!local.HasValue())
+                    return;
+                draft.worldPosition = world;
+                draft.localTransform.translation = local.Value();
+            }
+            const auto p = match.source, q = match.target;
+            DrawSnapGuide(draw, view.viewportCamera, {p.x, p.y, p.z}, {q.x, q.y, q.z}, context.origin, context.width, context.height,
+                          context.depthRange, match.engaged());
+        }
+
         [[nodiscard]] bool IsTransformTool(const EditorTransformTool tool) noexcept {
             using enum EditorTransformTool;
             return tool == Move || tool == Rotate || tool == Scale;
@@ -114,7 +150,7 @@ namespace Horo::Editor {
 
         if (!drag_.has_value())
             return false;
-        AdvanceDrag(context, capture);
+        AdvanceDrag(drawList, context, capture);
         if (drag_.has_value() && drag_->tool == EditorTransformTool::Rotate && rotationCenter.has_value()) {
             if (const Result<void> sweep =
                     DrawTransformGizmoRotationSweep(drawList, viewModel.viewportCamera, *rotationCenter, drag_->math.worldAxis,
@@ -218,7 +254,8 @@ namespace Horo::Editor {
         return Result<void>::Success();
     }
 
-    void TransformGizmoController::AdvanceDrag(const TransformGizmoDrawContext &context, ViewportInteractionCapture &capture) {
+    void TransformGizmoController::AdvanceDrag(ImDrawList &draw, const TransformGizmoDrawContext &context,
+                                               ViewportInteractionCapture &capture) {
         const Input::RawInputSnapshot &input = context.input;
         const Input::ButtonState primary = input.State(Input::PointerButton::Primary);
         if (input.State(Input::Key::Escape).pressed) {
@@ -298,12 +335,15 @@ namespace Horo::Editor {
             return;
         }
 
-        drag_->currentWorldPosition = outcome.Value().worldPosition;
+        auto draft = outcome.Value();
+        if (drag_->tool == EditorTransformTool::Move)
+            SnapMove(draw, context, drag_->math, draft);
+        drag_->currentWorldPosition = draft.worldPosition;
         if (currentRotationVector.has_value())
             drag_->currentRotationVector = *currentRotationVector;
-        if (outcome.Value().localTransform != drag_->draftTransform) {
-            drag_->draftTransform = outcome.Value().localTransform;
-            context.intent = {TransformGizmoAction::Preview, drag_->object, outcome.Value().localTransform};
+        if (draft.localTransform != drag_->draftTransform) {
+            drag_->draftTransform = draft.localTransform;
+            context.intent = {TransformGizmoAction::Preview, drag_->object, draft.localTransform};
         }
     }
 }  // namespace Horo::Editor

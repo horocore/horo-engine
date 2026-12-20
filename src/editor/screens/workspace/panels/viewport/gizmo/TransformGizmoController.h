@@ -6,6 +6,8 @@
 
 #include <imgui.h>
 #include <optional>
+#include <span>
+#include <utility>
 
 namespace Horo::Editor {
     struct EditorViewportCamera;
@@ -28,6 +30,8 @@ namespace Horo::Editor {
         std::optional<Math::Mat4> primarySelectionWorldTransform;
         std::optional<Math::Mat4> primarySelectionPreviewWorldTransform;
         std::optional<Math::Mat4> primarySelectionParentWorldTransform;
+        std::optional<Math::Aabb> primarySnapBounds{};
+        std::span<const std::pair<Math::Aabb, Math::Mat4>> snapTargets{};
     };
 
     /** @brief One transform gesture for the owner to preview, commit or cancel. */
@@ -100,7 +104,7 @@ namespace Horo::Editor {
         [[nodiscard]] bool HasInvalidDrag(const TransformGizmoView &viewModel) const noexcept;
         /** @brief Reports a failed geometry projection and cancels any active drag. */
         [[nodiscard]] bool HandleGeometryFailure(const Error &error, TransformGizmoIntent &intent, ViewportInteractionCapture &capture);
-        void AdvanceDrag(const TransformGizmoDrawContext &context, ViewportInteractionCapture &capture);
+        void AdvanceDrag(ImDrawList &draw, const TransformGizmoDrawContext &context, ViewportInteractionCapture &capture);
 
         std::optional<DragSession> drag_;
         bool cancelPreviewOnNextDraw_{false};

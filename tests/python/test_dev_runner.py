@@ -232,6 +232,28 @@ def test_run_parser_keeps_development_flags_out_of_editor_arguments(monkeypatch,
     assert calls == [(["--exit-after-first-frame"], {"theme_file": tmp_path / "theme.json", "live_ui": True})]
 
 
+@pytest.mark.parametrize("renderer", [[], ["--renderer=vulkan"], ["--renderer", "vulkan"]])
+def test_native_xr_editor_selects_vulkan_before_launch(monkeypatch, tmp_path, renderer):
+    executable = tmp_path / "HoroEditor"
+    executable.touch()
+    calls = []
+    monkeypatch.setattr(dev.sys, "platform", "win32")
+    monkeypatch.setattr(dev, "editor_executable", lambda directory: executable)
+    monkeypatch.setattr(dev, "run", lambda command, **kwargs: calls.append(command) or 0)
+    arguments = ["--xr-host-catalog", "signed catalog.json", *renderer]
+    assert dev.run_editor(arguments, build_directory=tmp_path) == 0
+    assert "-DHORO_BUILD_RENDER_VULKAN=ON" in calls[0]
+    assert "-DHORO_BUILD_XR_OPENXR=ON" in calls[0]
+    assert calls[-1] == [str(executable), *arguments, *([] if renderer else ["--renderer=vulkan"])]
+
+
+@pytest.mark.parametrize("conflict", [["--renderer=opengl"], ["--renderer"], ["--xr-simulator"]])
+def test_native_xr_rejects_conflicting_launch_before_build(monkeypatch, conflict):
+    monkeypatch.setattr(dev.sys, "platform", "linux")
+    monkeypatch.setattr(dev, "run", lambda *args, **kwargs: pytest.fail("unexpected build"))
+    assert dev.run_editor(["--xr-edit", *conflict]) == 2
+
+
 def test_run_editor_configures_builds_and_forwards_arguments_without_a_shell(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

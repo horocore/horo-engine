@@ -5,10 +5,12 @@
 #include "Horo/Runtime/Scene/TriggerVolumeComponent.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/sequence/SequenceSceneRecording.h"
 
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -86,10 +88,28 @@ namespace Horo::Editor {
                                                     SetSceneObjectCharacterCommand{*cmd.objectPayload, *cmd.characterPayload}),
                                                 "Update Character");
                 break;
+            case EditorWorkspaceViewCommand::ReparentObject:
+                if (cmd.hierarchyDrop && cmd.hierarchyDrop->revision == SceneState().document.Revision()) {
+                    const auto &drop = *cmd.hierarchyDrop;
+                    auto result = SceneState().commands.Execute(ReparentSceneObjectCommand{drop.object, drop.parent});
+                    if (!result.HasError() && m_viewModel) {
+                        m_viewModel->hierarchyRevealObject = drop.object;
+                        m_viewModel->hierarchyRevealRevision = SceneState().document.Revision();
+                    }
+                    HandleDocumentCommandResult(std::move(result), "Reparent object");
+                }
+                break;
             case EditorWorkspaceViewCommand::UpdateObjectEditorState:
                 if (cmd.objectPayload.has_value() && cmd.editorStatePayload.has_value()) {
+                    const auto objects = SceneState().document.Objects();
+                    const auto object = std::ranges::find(objects, *cmd.objectPayload, &SceneObjectSnapshot::id);
+                    if (object == objects.end())
+                        break;
+                    auto state = object->editorState;
+                    state.visible = cmd.editorStatePayload->visible;
+                    state.locked = cmd.editorStatePayload->locked;
                     HandleDocumentCommandResult(SceneState().commands.Execute(
-                                                    SetSceneObjectEditorStateCommand{*cmd.objectPayload, *cmd.editorStatePayload}),
+                                                    SetSceneObjectEditorStateCommand{*cmd.objectPayload, state}),
                                                 "Update object editor state");
                 }
                 break;

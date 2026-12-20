@@ -235,6 +235,8 @@ namespace Horo::Editor {
         std::optional<Math::Mat4> primarySelectionPreviewWorldTransform;
         std::optional<Math::Mat4> primarySelectionParentWorldTransform;
         std::optional<Math::Aabb> primarySelectionWorldBounds;
+        std::optional<Math::Aabb> primarySnapBounds;
+        std::vector<std::pair<Math::Aabb, Math::Mat4>> snapTargets;
         std::vector<ViewportLightPresentation> viewportLights;
         bool isDirty = false;
         bool sceneExternalConflict = false;

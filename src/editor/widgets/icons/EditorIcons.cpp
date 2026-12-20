@@ -144,7 +144,7 @@ namespace Horo::Editor::Ui {
             DrawVisibilityIcon(context, true);
         }
 
-        void DrawLockIcon(const IconDrawContext &context) {
+        void DrawLockIcon(const IconDrawContext &context, const bool open = false) {
             const ImVec2 center = context.Center();
             const float glyphSize = std::min(context.size.x, context.size.y);
             const float stroke = std::max(1.0F, glyphSize * 0.085F);
@@ -157,7 +157,7 @@ namespace Horo::Editor::Ui {
             context.drawList.PathLineTo({center.x - glyphSize * 0.25F, bodyTop});
             context.drawList.PathBezierCubicCurveTo({center.x - glyphSize * 0.25F, center.y - glyphSize * 0.43F},
                                                     {center.x + glyphSize * 0.25F, center.y - glyphSize * 0.43F},
-                                                    {center.x + glyphSize * 0.25F, bodyTop}, 10);
+                                                    {center.x + glyphSize * 0.25F, bodyTop - (open ? glyphSize * 0.20F : 0.0F)}, 10);
             context.drawList.PathStroke(context.color, 0, stroke);
         }
 
@@ -312,7 +312,7 @@ namespace Horo::Editor::Ui {
             IconDescriptor{"action.more_vertical", DrawMoreVerticalIcon, 0xE5D4},
             IconDescriptor{"action.visibility", DrawVisibilityOnIcon},
             IconDescriptor{"action.visibility_off", DrawVisibilityOffIcon},
-            IconDescriptor{"action.lock", DrawLockIcon},
+            IconDescriptor{"action.lock", [](const IconDrawContext &ctx) { DrawLockIcon(ctx); }},
             IconDescriptor{"hierarchy.generic", DrawHierarchyGenericIcon},
             IconDescriptor{"hierarchy.mesh", DrawHierarchyMeshIcon},
             IconDescriptor{"primitive.camera", DrawCameraIcon},
@@ -361,6 +361,7 @@ namespace Horo::Editor::Ui {
             IconDescriptor{"asset.ai_state_machine", DrawGenericIcon, 0xE889},
             IconDescriptor{"asset.ai_utility", DrawGenericIcon, 0xE9B0},
             IconDescriptor{"asset.ai_environment_query", DrawGenericIcon, 0xE8B6},
+            IconDescriptor{"action.lock_open", [](const IconDrawContext &ctx) { DrawLockIcon(ctx, true); }},
         };
 
         struct IconTokenAlias {

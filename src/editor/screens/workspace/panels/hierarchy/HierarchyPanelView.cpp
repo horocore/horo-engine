@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <cstring>
 #include <cmath>
 #include <format>
 #include <optional>
@@ -431,8 +433,10 @@ namespace Horo::Editor {
 
     namespace {
         [[nodiscard]] HierarchyRowGeometry BuildRowGeometry(const ImVec2 rowMin, const float listWidth, const std::uint32_t depth,
-                                                            const float uiScale) {
-            const HierarchyRowLayout rowLayout = CalculateHierarchyRowLayout(listWidth, depth, uiScale, kRowActionsWidth * uiScale);
+                                                            const float uiScale, const bool leaf) {
+            auto rowLayout = CalculateHierarchyRowLayout(listWidth, depth, uiScale, kRowActionsWidth * uiScale, leaf);
+            if (!leaf)
+                rowLayout.label.minimum = rowLayout.typeIcon.minimum;
             const ImVec2 rowMax{rowMin.x + listWidth, rowMin.y + rowLayout.height};
             const ImVec2 actionsMin{rowMin.x + rowLayout.actions.minimum, rowMin.y};
             const ImVec2 actionsMax{rowMin.x + rowLayout.actions.maximum, rowMax.y};
@@ -473,6 +477,7 @@ namespace Horo::Editor {
 
     /** @copydoc HierarchyPanelView::ResetTransientInput */
     void HierarchyPanelView::ResetTransientInput() noexcept {
+        dragSource_.reset();
         focusedWidgetContext_.Reset();
         renamingId_.reset();
         requestRenameFocus_ = false;
@@ -612,7 +617,7 @@ namespace Horo::Editor {
     HierarchyPanelView::RowControls HierarchyPanelView::DrawRowControls(const RowFrame &frame, const bool workspaceEligible,
                                                                         const EditorGuiContext &context) {
         RowControls controls;
-        if (!frame.node.children.empty() && searchBuffer_[0] == '\0') {
+        if (!frame.node.children.empty() && frame.geometry.layout.chevron.Width() > 0 && searchBuffer_[0] == '\0') {
             ImGui::SetCursorScreenPos(frame.geometry.chevronMin);
             ImGui::InvisibleButton("##hierarchy_chevron", ImVec2(frame.geometry.layout.chevron.Width(), frame.geometry.layout.height));
             controls.chevronHovered = ImGui::IsItemHovered();
@@ -688,20 +693,33 @@ namespace Horo::Editor {
                                    frame.uiScale);
     }
 
-    void HierarchyPanelView::DrawRowTree(const RowFrame &frame, const RowControls &controls, const float centerY) {
-        const float chevronCenterX = (frame.geometry.chevronMin.x + frame.geometry.chevronMax.x) * 0.5F;
-        if (!frame.node.children.empty()) {
-            if (frame.node.expanded || frame.searching)
-                frame.drawList.AddTriangleFilled({chevronCenterX - 3.0F * frame.uiScale, centerY - 2.0F * frame.uiScale},
-                                                 {chevronCenterX + 3.0F * frame.uiScale, centerY - 2.0F * frame.uiScale},
-                                                 {chevronCenterX, centerY + 2.0F * frame.uiScale},
-                                                 Theme::U32(controls.chevronHovered ? Theme::Text() : Theme::Dim()));
-            else
-                frame.drawList.AddTriangleFilled({chevronCenterX - 2.0F * frame.uiScale, centerY - 3.0F * frame.uiScale},
-                                                 {chevronCenterX - 2.0F * frame.uiScale, centerY + 3.0F * frame.uiScale},
-                                                 {chevronCenterX + 2.0F * frame.uiScale, centerY},
-                                                 Theme::U32(controls.chevronHovered ? Theme::Text() : Theme::Dim()));
+    namespace {
+        /** @brief Open stroke disclosure marker shared by the project and authored branches. */
+        void DrawDisclosure(ImDrawList &draw, ImVec2 center, float scale, bool open, bool hovered) {
+            const float dx = (open ? 4.0F : 2.0F) * scale;
+            const float dy = (open ? 2.0F : 4.0F) * scale;
+            const ImVec2 start{center.x - dx, center.y - dy};
+            const ImVec2 tip = open ? ImVec2{center.x, center.y + dy} : ImVec2{center.x + dx, center.y};
+            const ImVec2 end = open ? ImVec2{center.x + dx, center.y - dy} : ImVec2{center.x - dx, center.y + dy};
+            const ImU32 color = Theme::U32(hovered ? Theme::Text() : Theme::Muted());
+            draw.AddLine(start, tip, color, 1.25F * scale);
+            draw.AddLine(tip, end, color, 1.25F * scale);
         }
+    }  // namespace
+
+    void HierarchyPanelView::DrawRowTree(const RowFrame &frame, const RowControls &controls, const float centerY) {
+        const auto &geo = frame.geometry;
+        const float scale = std::clamp(frame.uiScale, 0.75F, 2.0F);
+        const float center = (geo.chevronMin.x + geo.chevronMax.x) * 0.5F;
+        const auto guide = Theme::U32(Theme::Border());
+        for (std::uint32_t level = 0; level <= frame.row.depth; ++level) {
+            const float x = geo.rowMin.x + HierarchyChevronCenter(level, scale);
+            if (x >= geo.chevronMin.x)
+                break;
+            frame.drawList.AddLine({x, geo.rowMin.y}, {x, geo.rowMax.y}, guide, 1.0F);
+        }
+        if (!frame.node.children.empty() && geo.layout.chevron.Width() > 0)
+            DrawDisclosure(frame.drawList, {center, centerY}, scale, frame.node.expanded || frame.searching, controls.chevronHovered);
     }
 
     void HierarchyPanelView::DrawRowTypeIcon(const RowFrame &frame, const EditorGuiContext &context, const float centerY) {
@@ -732,7 +750,7 @@ namespace Horo::Editor {
     void HierarchyPanelView::DrawRowActions(const RowFrame &frame, const RowControls &controls) {
         if (frame.node.type == HierarchyNodeType::PrefabInstance || frame.node.type == HierarchyNodeType::PrefabMember)
             return;
-        if (frame.geometry.layout.visibilityAction.Width() <= 0.0F || (!frame.selected && !controls.IsHovered(frame)))
+        if (frame.geometry.layout.visibilityAction.Width() <= 0.0F || (!frame.selected && !controls.IsHovered(frame) && !frame.node.effectivelyLocked))
             return;
         const float actionIconSize =
             std::max(0.0F, std::min({15.0F * frame.uiScale, frame.geometry.layout.visibilityAction.Width() - 4.0F * frame.uiScale,
@@ -749,7 +767,7 @@ namespace Horo::Editor {
                           });
         DrawRowActionIcon(frame, actionIconSize,
                           {
-                              .icon = Ui::UiIcon::Lock,
+                              .icon = frame.node.effectivelyLocked ? Ui::UiIcon::Lock : Ui::UiIcon::LockOpen,
                               .minimum = frame.geometry.lockMin,
                               .maximum = frame.geometry.lockMax,
                               .hovered = controls.lockHovered,
@@ -762,7 +780,8 @@ namespace Horo::Editor {
         DrawRowBackground(frame, controls.IsHovered(frame));
         const float centerY = frame.geometry.rowMin.y + frame.geometry.layout.height * 0.5F;
         DrawRowTree(frame, controls, centerY);
-        DrawRowTypeIcon(frame, context, centerY);
+        if (frame.node.children.empty())
+            DrawRowTypeIcon(frame, context, centerY);
         DrawRowActions(frame, controls);
     }
 
@@ -866,16 +885,99 @@ namespace Horo::Editor {
                                 .zone = assetPlacement.zone});
     }
 
+    namespace {
+        /** @brief Include movement first reported on the release frame. */
+        bool MovingHierarchyObject() {
+            const auto &io = ImGui::GetIO();
+            const auto origin = io.MouseClickedPos[ImGuiMouseButton_Left];
+            const float dx = io.MousePos.x - origin.x;
+            const float dy = io.MousePos.y - origin.y;
+            return dx * dx + dy * dy >= io.MouseDragThreshold * io.MouseDragThreshold;
+        }
+    }  // namespace
+
+    /** @copydoc HierarchyPanelView::DrawMovePreview */
+    void HierarchyPanelView::DrawMovePreview(const HierarchyPanelFrame &view, const EditorGuiContext &context) const {
+        if (!dragSource_ || !ImGui::IsMouseDown(ImGuiMouseButton_Left) || !MovingHierarchyObject())
+            return;
+        const auto *source = editSession_.Find(dragSource_->object.value);
+        if (!source)
+            return;
+        ImGui::SetMouseCursor(dropAllowed_ ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_NotAllowed);
+        Ui::ScopedTooltip preview(&context.theme.fonts);
+        const float unit = ImGui::GetFontSize();
+        const float width = std::min(20 * unit, ImGui::GetIO().DisplaySize.x * 0.45F);
+        const auto line = [&](const std::string_view name, float indent, ImVec4 color) {
+            const auto pos = ImGui::GetCursorScreenPos();
+            const float height = unit * 1.4F;
+            static_cast<void>(DrawHierarchyLabel({*ImGui::GetWindowDrawList(), *ImGui::GetFont(), unit,
+                                                  {pos.x + indent, pos.y}, {pos.x + width, pos.y + height},
+                                                  pos.y + height * 0.5F, Theme::U32(color), name}));
+            ImGui::Dummy({std::min(width, indent + ImGui::CalcTextSize(name.data(), name.data() + name.size()).x), height});
+        };
+        if (dropAllowed_) {
+            const auto *parent = dragSource_->parent ? editSession_.Find(dragSource_->parent->value) : nullptr;
+            const auto root = view.projectName.empty() ? std::string_view{kTextScope.Text(context.localization, "panel.scene")}
+                                                       : view.projectName;
+            line(parent ? std::string_view{parent->name} : root, 0, Theme::Text());
+            const auto pos = ImGui::GetCursorScreenPos();
+            const auto color = Theme::U32(Theme::Accent());
+            const ImVec2 corner{pos.x + unit * 0.35F, pos.y + unit * 0.7F};
+            auto *draw = ImGui::GetWindowDrawList();
+            draw->AddLine({corner.x, pos.y}, corner, color);
+            draw->AddLine(corner, {pos.x + unit, corner.y}, color);
+        }
+        line(source->name, dropAllowed_ ? unit * 1.35F : 0, dropAllowed_ ? Theme::Accent() : Theme::Muted());
+    }
+
+    /** @copydoc HierarchyPanelView::AcceptObjectDrop */
+    void HierarchyPanelView::AcceptObjectDrop(const std::optional<SceneObjectId> parent, const HierarchyIntentSink &emit) {
+        if (!dragSource_ || !ImGui::IsItemVisible() || !ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) ||
+            !ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()))
+            return;
+        if (!MovingHierarchyObject())
+            return;
+        const auto current = editSession_.ParentId(dragSource_->object.value);
+        if (parent == (current ? std::optional{SceneObjectId{*current}} : std::nullopt))
+            return;
+        for (auto id = parent; id;) {
+            if (*id == dragSource_->object)
+                return;
+            const auto ancestor = editSession_.ParentId(id->value);
+            id = ancestor ? std::optional{SceneObjectId{*ancestor}} : std::nullopt;
+        }
+        dropAllowed_ = true;
+        if (dragSource_->parent != parent)
+            targetHighlight_ = 0;
+        dragSource_->parent = parent;
+        targetHighlight_ = std::min(1.0F, targetHighlight_ + ImGui::GetIO().DeltaTime / 0.12F);
+        const auto min = ImGui::GetItemRectMin();
+        const auto max = ImGui::GetItemRectMax();
+        auto *draw = ImGui::GetWindowDrawList();
+        auto tint = Theme::Accent();
+        tint.w = 0.15F + 0.18F * targetHighlight_;
+        draw->AddRectFilled(min, max, Theme::U32(tint), Theme::GetActiveTokens().radii.control);
+        draw->AddRectFilled(min, {min.x + 3 * Theme::GetActiveTokens().sizes.uiScale, max.y}, Theme::U32(Theme::Accent()));
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+            emit(*dragSource_);
+            dragSource_.reset();
+        }
+    }
+
     HierarchyPanelView::RowFrame HierarchyPanelView::BuildRowFrame(const HierarchyVisibleRow &row, const RowDrawLayout &drawLayout,
                                                                    const DocumentRevision revision, const HierarchyIntentSink &emit,
-                                                                   ImDrawList &drawList, const EditorGuiContext &context) const {
+                                                                   ImDrawList &drawList, const EditorGuiContext &context) {
         const HierarchyNode &node = *row.node;
         ImFont &nameFont = *ResolveFont(node.children.empty() ? context.theme.fonts.sans : context.theme.fonts.sansEmphasis);
-        ImGui::PushID(&node.id);
+        char identity[24];
+        const auto end = std::to_chars(identity, identity + sizeof(identity), node.id);
+        ImGui::PushID(identity, end.ptr);
         ImGui::SetCursorPosX(drawLayout.outerPadding);
         const ImVec2 rowMin = ImGui::GetCursorScreenPos();
-        const HierarchyRowGeometry geometry = BuildRowGeometry(rowMin, drawLayout.listWidth, row.depth, drawLayout.uiScale);
-        ImGui::SetNextItemAllowOverlap();
+        const HierarchyRowGeometry geometry = BuildRowGeometry(rowMin, drawLayout.listWidth, row.depth + 1, drawLayout.uiScale, node.children.empty());
+        if (ImGui::IsMouseHoveringRect(geometry.actionsMin, geometry.actionsMax) ||
+            (!node.children.empty() && ImGui::IsMouseHoveringRect(geometry.chevronMin, geometry.chevronMax)))
+            ImGui::SetNextItemAllowOverlap();
         ImGui::InvisibleButton("##hierarchy_object_row", {drawLayout.listWidth, geometry.layout.height});
         const ImVec2 nextRowCursor = ImGui::GetCursorScreenPos();
         const bool rowHovered = ImGui::IsItemHovered();
@@ -884,6 +986,13 @@ namespace Horo::Editor {
         const bool rowRightClicked = ImGui::IsItemClicked(ImGuiMouseButton_Right);
         const bool pointerInActions = ImGui::IsMouseHoveringRect(geometry.actionsMin, geometry.actionsMax);
         const float normalizedRowY = std::clamp((ImGui::GetMousePos().y - geometry.rowMin.y) / geometry.layout.height, 0.0F, 1.0F);
+        if (!node.effectivelyLocked && !editSession_.PrefabTarget(node.id) && inputRouter_ && workspaceInputContext_ &&
+            inputRouter_->IsContextActive(*workspaceInputContext_)) {
+            if (rowLeftClicked && !pointerInActions &&
+                (node.children.empty() || !ImGui::IsMouseHoveringRect(geometry.chevronMin, geometry.chevronMax)))
+                dragSource_ = HierarchyMoveIntent{SceneObjectId{node.id}, std::nullopt, revision};
+            AcceptObjectDrop(SceneObjectId{node.id}, emit);
+        }
         DrawPrefabDragDrop(node.id, emit, context);
         const bool assetDropDelivered =
             AcceptRowAssetDrop(node.id, normalizedRowY, geometry.rowMin, geometry.rowMax, revision, emit, drawList);
@@ -906,6 +1015,39 @@ namespace Horo::Editor {
                          .searching = searchBuffer_[0] != '\0'}};
     }
 
+    /** @copydoc HierarchyPanelView::DrawProjectRoot */
+    bool HierarchyPanelView::DrawProjectRoot(const HierarchyIntentSink &emit, const RowDrawLayout &layout, const HierarchyPanelFrame &view,
+                                              const EditorGuiContext &context) {
+        const auto &session = view.session;
+        if (session.hierarchyRevealObject && session.hierarchyRevealRevision != lastReveal_) {
+            rootExpanded_ = true;
+            lastReveal_ = session.hierarchyRevealRevision;
+        }
+        const bool searching = searchBuffer_[0] != 0;
+        const auto row = CalculateHierarchyRowLayout(layout.listWidth, 0, layout.uiScale);
+        ImGui::SetCursorPosX(layout.outerPadding);
+        const bool pressed = ImGui::InvisibleButton("##HierarchyProjectRoot", {layout.listWidth, row.height}, ImGuiButtonFlags_EnableNav);
+        AcceptObjectDrop(std::nullopt, emit);
+        if (pressed && !searching)
+            rootExpanded_ = !rootExpanded_;
+        const bool open = rootExpanded_ || searching;
+        const bool hovered = ImGui::IsItemHovered();
+        const auto min = ImGui::GetItemRectMin();
+        const auto max = ImGui::GetItemRectMax();
+        const float y = min.y + row.height * 0.5F;
+        auto &draw = *ImGui::GetWindowDrawList();
+        if (hovered || ImGui::IsItemFocused())
+            draw.AddRectFilled(min, max, Theme::U32(Theme::Hover()), 3.0F * layout.uiScale);
+        DrawDisclosure(draw, {min.x + row.chevron.minimum + row.chevron.Width() * 0.5F, y}, layout.uiScale, open, hovered);
+        const std::string_view title = view.projectName.empty() ? std::string_view{kTextScope.Text(context.localization, "panel.scene")}
+                                                               : view.projectName;
+        const bool truncated = DrawHierarchyLabel({draw, *ResolveFont(context.theme.fonts.sansEmphasis), Theme::TextPx::Label(),
+                                                    {min.x + row.typeIcon.minimum, min.y}, max, y, Theme::U32(Theme::Text()), title});
+        if (truncated && hovered)
+            Ui::ShowTooltip(std::string{title}.c_str());
+        return open;
+    }
+
     bool HierarchyPanelView::DrawRows(const std::vector<HierarchyVisibleRow> &rows, const RowDrawLayout &layout,
                                       const HierarchyPanelFrame &view, const HierarchyIntentSink &emit, const EditorGuiContext &context) {
         bool pendingDelete = false;
@@ -920,6 +1062,9 @@ namespace Horo::Editor {
         ImDrawList &drawList = *ImGui::GetWindowDrawList();
         const bool workspaceEligible =
             inputRouter_ != nullptr && workspaceInputContext_ != nullptr && inputRouter_->IsContextActive(*workspaceInputContext_);
+
+        if (!DrawProjectRoot(emit, layout, view, context))
+            return false;
 
         for (const HierarchyVisibleRow &row : rows) {
             const RowFrame frame = BuildRowFrame(row, layout, view.session.documentRevision, emit, drawList, context);
@@ -953,6 +1098,14 @@ namespace Horo::Editor {
     void HierarchyPanelView::Draw(const ImVec2 &size, const HierarchyPanelFrame &view, const HierarchyIntentSink &emit,
                                   const EditorGuiContext &ctx) {
         editSession_.Synchronize(view.session);
+        if (!dropAllowed_)
+            targetHighlight_ = 0;
+        dropAllowed_ = false;
+        if (dragSource_ && (dragSource_->revision != view.session.documentRevision || ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+                            ImGui::IsMouseClicked(ImGuiMouseButton_Left) || !inputRouter_ || !workspaceInputContext_ ||
+                            !inputRouter_->IsContextActive(*workspaceInputContext_) || ImGui::GetIO().AppFocusLost ||
+                            (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseReleased(ImGuiMouseButton_Left))))
+            dragSource_.reset();
         if (renamingId_.has_value() && (editSession_.PrefabTarget(*renamingId_) != nullptr || editSession_.Find(*renamingId_) == nullptr))
             renamingId_.reset();
         const float uiScale = Theme::GetActiveTokens().sizes.uiScale;
@@ -994,6 +1147,8 @@ namespace Horo::Editor {
         const ImVec2 remaining = ImGui::GetContentRegionAvail();
         const ImVec2 rootDropMin = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("##HierarchyRootDrop", ImVec2(std::max(1.0F, remaining.x), std::max(32.0F, remaining.y)));
+        AcceptObjectDrop(std::nullopt, emit);
+        DrawMovePreview(view, ctx);
         AcceptPrefabRootDrop(emit);
         const ImVec2 rootDropMax{rootDropMin.x + std::max(1.0F, remaining.x), rootDropMin.y + std::max(32.0F, remaining.y)};
         static_cast<void>(AcceptAssetDrop({.parent = std::nullopt,

@@ -1392,6 +1392,13 @@ class AdmittedAdbDevice:
         status, output = deploy_process([self.executable, "-t", str(self.transport), *arguments], self.deadline)
         if any(line.startswith("* daemon") for line in output.splitlines()):
             raise AndroidDeployError("device_transport_changed")
+        # ADB can include local paths and the installed package name in a rejection.
+        # Keep only the package manager's reason, never retry by removing app data.
+        if arguments[:1] == ("install",):
+            if re.search(r"Failure \[INSTALL_FAILED_UPDATE_INCOMPATIBLE[:\]]", output):
+                raise AndroidDeployError("installed_package_update_incompatible")
+            if re.search(r"Failure \[INSTALL_FAILED_VERSION_DOWNGRADE[:\]]", output):
+                raise AndroidDeployError("installed_package_newer")
         if status:
             if missing_process and status == 1 and not output.strip():
                 return ""
