@@ -59,3 +59,22 @@ test('missing comparison inputs and incomplete renames select network checks wit
   assert.equal(await networkChanged({ context: { ...context, sha: undefined }, github, core }), true);
   assert.equal(warnings.length, 1);
 });
+
+test('network settings migrations and shared network fixtures qualify in either rename direction', async () => {
+  for (const filename of [
+    'include/Horo/Application/ProjectNetworkSettings.h', 'src/application/project/ProjectNetworkSettings.cpp',
+    'src/application/project_migrations/definitions/0.2.0/stages/NormalizeNetworkSettingsStage.cpp',
+    'src/application/project_migrations/definitions/1.0.0/stages/NormalizeNetworkSettingsStage.h',
+    'tests/unit/application/ProjectNetworkSourceDocumentTests.cpp', 'tests/support/network/ChaosScenarioTransport.h',
+    'tests/support/PlayPreviewTestChild.cpp', 'tests/support/PlayTopologyPublicHeaderConsumer.cpp',
+    'tests/support/ReplicationDeclarationPublicHeaderConsumer.cpp', 'tests/helpers/ProjectReplicationTestSupport.h',
+  ]) {
+    assert.equal(await selected([{ filename, status: 'renamed', previous_filename: 'old.cpp' }]), true, filename);
+    assert.equal(await selected([{ filename: 'new.cpp', status: 'renamed', previous_filename: filename }]), true, filename);
+  }
+  assert.equal(await selected([
+    { filename: 'src/application/project_migrations/definitions/0.2.0/stages/NormalizeEditorSettingsStage.cpp' },
+    { filename: 'tests/support/PlaybackTestChild.cpp' },
+    { filename: 'tests/support/networking_notes.md' },
+  ]), false);
+});

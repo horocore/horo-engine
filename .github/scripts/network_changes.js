@@ -3,14 +3,17 @@ const buildFiles = new Set([
   'scripts/qualify_network_release.py', 'tests/python/test_qualify_network_release.py', 'tests/python/test_network_product_interrupt.py',
   '.github/scripts/network_changes.js', 'tests/cmake/HoroCiSuites.cmake',
   'tests/support/AssertNetworkTransportLinkage.cmake', 'tests/javascript/network-changes.test.js',
-  'src/application/project/NetworkSettingsTargets.cmake',
+  'src/application/project/NetworkSettingsTargets.cmake', 'include/Horo/Application/ProjectNetworkSettings.h',
+  'src/application/project/ProjectNetworkSettings.cpp', 'tests/unit/application/ProjectNetworkSourceDocumentTests.cpp',
+  'tests/support/PlayPreviewTestChild.cpp', 'tests/support/PlayTopologyPublicHeaderConsumer.cpp',
+  'tests/support/ReplicationDeclarationPublicHeaderConsumer.cpp', 'tests/helpers/ProjectReplicationTestSupport.h',
 ]);
 const networkPrefixes = [
   'cmake/', '.github/actions/', 'include/Horo/Network/',
   'apps/horo-engine/NetworkProductLaunch', 'apps/horo-engine/composition/network/',
   'include/Horo/Application/Network', 'src/application/network/', 'tests/unit/application/Network',
   'tests/cmake/HoroNetwork', 'tests/cmake/NetworkProduct', 'tests/cmake/RunNetwork',
-  'apps/shared/console/Network', 'tests/unit/runtime/console/Network', 'tests/support/Network',
+  'apps/shared/console/Network', 'tests/unit/runtime/console/Network', 'tests/support/Network', 'tests/support/network/',
   'include/Horo/Application/PlayPreview', 'include/Horo/Application/PlayTopology',
   'tests/unit/application/PlayPreview', 'tests/unit/application/PlayTopology', 'tests/integration/network_',
   'src/runtime/networking/', 'tests/unit/runtime/networking/', 'tests/integration/network/',
@@ -18,6 +21,7 @@ const networkPrefixes = [
 
 function affectsNetwork(path) {
   return typeof path === 'string' && (buildFiles.has(path) || path.endsWith('/CMakeLists.txt')
+    || /^src\/application\/project_migrations\/definitions\/[^/]+\/stages\/NormalizeNetworkSettingsStage\.(cpp|h)$/.test(path)
     || networkPrefixes.some(prefix => path.startsWith(prefix)));
 }
 
