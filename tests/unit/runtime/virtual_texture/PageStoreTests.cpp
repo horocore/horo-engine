@@ -17,6 +17,7 @@ namespace Horo::VirtualTexture {
             bool failRead{};
             bool damageWrite{};
             CancellationSource *stop{};
+            CancellationToken *callerToken{};
 
             Result<std::optional<std::vector<std::uint8_t>>> Load(std::string_view path, std::size_t,
                                                                   const CancellationToken &) const override {
@@ -37,6 +38,8 @@ namespace Horo::VirtualTexture {
                     entries.at(std::string(path)).back() ^= 1;
                 if (stop)
                     stop->RequestCancellation();
+                if (callerToken)
+                    *callerToken = {};
                 return Result<void>::Success();
             }
         };
@@ -183,15 +186,21 @@ namespace Horo::VirtualTexture {
     TEST_CASE("Cancelled and failed pack writes leave no selected manifest and can retry", "[vtx][store]") {
         CookFixture fixture;
         CancellationSource stop;
+        auto token = stop.Token();
+        SECTION("shutdown and caller token replacement after one pack") {
+            fixture.files.stop = &stop;
+            fixture.files.callerToken = &token;
+        }
         SECTION("second pack fails") {
             fixture.files.failAt = 2;
         }
         SECTION("shutdown after one pack") {
             fixture.files.stop = &stop;
         }
-        REQUIRE(fixture.Cook(stop.Token()).HasError());
+        REQUIRE(fixture.Cook(token).HasError());
         REQUIRE(fixture.files.entries.size() == 1);
         fixture.files.stop = nullptr;
+        fixture.files.callerToken = nullptr;
         fixture.files.failAt = 0;
         REQUIRE(fixture.Cook().HasValue());
         CHECK(fixture.files.entries.size() == 4);
@@ -277,6 +286,11 @@ namespace Horo::VirtualTexture {
         Files staging;
         const Assets::AssetCookCache replacement{staging};
         CancellationSource stop;
+        auto token = stop.Token();
+        SECTION("shutdown and caller token replacement during rebuild") {
+            staging.stop = &stop;
+            staging.callerToken = &token;
+        }
         SECTION("read error is not corruption") {
             fixture.files.failRead = true;
         }
@@ -309,7 +323,7 @@ namespace Horo::VirtualTexture {
             CHECK(staging.entries == canonical);
             return;
         }
-        const auto failed = RecoverPageCache(*expected, fixture.cache, replacement, stop.Token());
+        const auto failed = RecoverPageCache(*expected, fixture.cache, replacement, token);
         REQUIRE(failed.HasError());
         CHECK(fixture.files.entries.empty());
         if (fixture.files.failRead) {
@@ -322,7 +336,10 @@ namespace Horo::VirtualTexture {
             return;
         }
         fixture.files.failRead = false;
+        if (staging.stop)
+            CHECK(staging.entries.size() == 1);
         staging.stop = nullptr;
+        staging.callerToken = nullptr;
         staging.failAt = 0;
         REQUIRE(RecoverPageCache(*expected, fixture.cache, replacement).HasValue());
         CHECK(staging.entries == canonical);
