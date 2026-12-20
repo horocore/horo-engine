@@ -233,6 +233,28 @@ namespace Horo::WorldStreaming {
             REQUIRE(poll(3, recovered).Value() == StreamingTravelReadiness::Ready);
         }
 
+        TEST_CASE("Omitting a travel cell does not clear its last accepted generation",
+                  "[world_streaming][source_planner][travel][replacement]") {
+            const auto partition = Partition();
+            auto planner = Planner(partition);
+            auto request = Source(1, StreamingSourceIntent::Preload, 0, 99);
+            auto owner = planner->Register(request).Value();
+            const auto cell = Finish(*planner).contributions.front().cell.cell;
+            const auto binding = partition.Binding();
+            const auto poll = [&](std::uint64_t revision, std::span<const StreamingTravelResidencyFact> facts) {
+                return planner->PollTravel(owner, request.revision, {binding, revision, 1'000, facts}, 1'000, 10);
+            };
+            std::array facts{StreamingTravelResidencyFact{{binding.owner.partition, binding.owner.epoch, cell, Id<StreamingGeneration>(2)},
+                                                          StreamingCellState::Failed}};
+            REQUIRE(poll(1, facts).Value() == StreamingTravelReadiness::Failed);
+            REQUIRE(poll(2, {}).Value() == StreamingTravelReadiness::Pending);
+            facts.front().state = StreamingCellState::Resident;
+            facts.front().fence.generation = Id<StreamingGeneration>(1);
+            RequireError(poll(3, facts), WorldStreamingErrors::PartitionRegistryStale);
+            facts.front().fence.generation = Id<StreamingGeneration>(3);
+            REQUIRE(poll(3, facts).Value() == StreamingTravelReadiness::Ready);
+        }
+
         TEST_CASE("Invalid replacement and exhausted source capacity preserve admitted state and publication",
                   "[world_streaming][source_planner][admission]") {
             auto config = Config();
