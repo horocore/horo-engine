@@ -154,6 +154,25 @@ namespace Horo::Application {
         CHECK(rejected.ErrorValue().code.Value() != "asset.import.effect.missing");
     }
 
+    TEST_CASE("Malformed effect evidence discards partial missing-reference diagnostics", "[assets][vfx][import]") {
+        auto document = Document();
+        const auto lastLine = document.references.back().line;
+        document.references.back().line = 0;
+        const VfxEffectImporter malformed{{}, Decode(document)};
+        const auto invalid = malformed.Import({}, {});
+        REQUIRE(invalid.HasError());
+        CHECK(invalid.ErrorValue().code.Value() == "asset.import.effect.invalid");
+        CHECK(invalid.ErrorValue().diagnostics.empty());
+
+        document.references.back().line = lastLine;
+        const VfxEffectImporter corrected{{}, Decode(document)};
+        const auto missing = corrected.Import({}, {});
+        REQUIRE(missing.HasError());
+        CHECK(missing.ErrorValue().code.Value() == "asset.import.effect.missing");
+        REQUIRE(missing.ErrorValue().diagnostics.size() == document.references.size());
+        CHECK(missing.ErrorValue().diagnostics.back().location.line == lastLine);
+    }
+
     TEST_CASE("Effect import validates repeated sites before collapsing dependency IDs", "[assets][vfx][import]") {
         AssetRegistry registry;
         REQUIRE(registry.Publish({Record(Texture, "core.texture")}).status == AssetRegistryBuildStatus::Complete);
