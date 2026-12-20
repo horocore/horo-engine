@@ -24,7 +24,13 @@ namespace Horo::Runtime {
         const auto dependencies = definition.AssetDependencies();
         if (resources.size() != dependencies.size())
             return Result<void>::Failure(MakeError(SceneErrors::BaselineInvalid));
+        const auto cancelled = [&admission] {
+            return admission.cancellation.IsCancellationRequested() || admission.ownerCancellation.IsCancellationRequested() ||
+                   admission.scopeCancellation.IsCancellationRequested();
+        };
         for (std::size_t index = 0; index < dependencies.size(); ++index) {
+            if (cancelled())
+                return JobCancelled();
             if (resources[index].metadata.id != dependencies[index].id ||
                 resources[index].metadata.expectedType != dependencies[index].expectedType || resources[index].artifact.Bytes().empty())
                 return Result<void>::Failure(MakeError(SceneErrors::BaselineInvalid));
@@ -35,7 +41,7 @@ namespace Horo::Runtime {
                 artifact.Value().payload.empty())
                 return Result<void>::Failure(MakeError(SceneErrors::BaselineInvalid));
         }
-        if (admission.cancellation.IsCancellationRequested() || admission.ownerCancellation.IsCancellationRequested())
+        if (cancelled())
             return JobCancelled();
         if (const auto valid = publicationCheck->ValidatePublication(); valid.HasError())
             return valid;

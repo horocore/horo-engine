@@ -438,6 +438,73 @@ namespace Horo::Runtime {
         REQUIRE(emptyView.IsCurrent());
     }
 
+    TEST_CASE("Cancelled child attachments release pins before inspecting cooked asset bytes",
+              "[scene][cell_attachment][assets][instances]") {
+        struct Source final : ScenePublicationCheck {
+            Result<void> ValidatePublication() const override {
+                return Result<void>::Success();
+            }
+        };
+
+        Fixture fixture;
+        const auto &payload = fixture.first;
+        auto request = fixture.firstRequest;
+        SceneInstanceAddress address{request.runtime, {2}, payload.Identity().scene, SceneInstanceMode::Embedded};
+        CancellationSource stop;
+        stop.RequestCancellation();
+        CancellationToken scope;
+        SECTION("embedded operation") {
+            request.cancellation = stop.Token();
+        }
+        SECTION("embedded parent") {
+            request.ownerCancellation = stop.Token();
+        }
+        SECTION("embedded module scope") {
+            scope = stop.Token();
+        }
+        SECTION("streamed operation") {
+            address.mode = SceneInstanceMode::Streamed;
+            request.cancellation = stop.Token();
+        }
+        SECTION("streamed parent") {
+            address.mode = SceneInstanceMode::Streamed;
+            request.ownerCancellation = stop.Token();
+        }
+        const auto queue = [&](const Assets::AssetPayloadLease &pin) {
+            if (address.mode == SceneInstanceMode::Streamed)
+                return QueueStreamedSceneInstance(fixture.service, address, payload, request, {{fixture.dependency, pin}},
+                                                  Owner(payload, request, fixture.counts));
+            const SceneStructuralAdmission admission{request.runtime, request.registry, request.cancellation, request.ownerCancellation,
+                                                     scope};
+            return QueueEmbeddedSceneInstance(fixture.service, address, payload.Definition(), {{fixture.dependency, pin}}, admission,
+                                              request.limits, nullptr, std::make_shared<Source>());
+        };
+        const auto initialBytes = fixture.cache->Snapshot().retainedPayloadBytes;
+        // A malformed envelope exposes any decode attempted before cancellation.
+        const std::array corrupt{std::byte{1}};
+        auto malformed = fixture.cache->Admit(corrupt).Value();
+        for (const auto &pin : {malformed, fixture.pin}) {
+            const auto rejected = queue(pin);
+            REQUIRE(rejected.HasError());
+            if (address.mode == SceneInstanceMode::Streamed)
+                CHECK(rejected.ErrorValue().code.Value() == SceneCellPayloadErrors::Cancelled.code.Value());
+            else
+                CHECK(IsJobCancelled(rejected.ErrorValue()));
+        }
+        fixture.cache->Evict(malformed.Digest());
+        malformed = {};
+        CHECK(fixture.cache->Snapshot().retainedPayloadBytes == initialBytes);
+        CHECK(fixture.service.ActiveScene()->BaselineCount() == 0);
+        request.cancellation = {};
+        request.ownerCancellation = {};
+        scope = {};
+        const auto retry = queue(fixture.pin);
+        REQUIRE(retry.HasValue());
+        Commit(fixture.service);
+        REQUIRE(retry.Value().Receipt()->ResultValue());
+        CHECK(fixture.service.ActiveScene()->BaselineCount() == 1);
+    }
+
     TEST_CASE("Cells share asset allocations until the final resident is retired", "[scene][cell_attachment][assets]") {
         Fixture fixture;
         REQUIRE(QueueRuntimeSceneCellAttachment(fixture.service, fixture.first, fixture.firstRequest, {{fixture.dependency, fixture.pin}},

@@ -132,7 +132,9 @@ namespace Horo::Runtime {
                                  const SceneCellAttachmentRequest &request, std::vector<RuntimeGroupAssetLease> resources,
                                  std::shared_ptr<const SceneCellPayloadAuthority> authority,
                                  std::shared_ptr<const AttachmentOwnership> ownership) {
-            // Keep cancellation in the publication check so deferred commits retain the cell-specific error.
+            // Reject revoked work before envelope decoding. Deferred commits still use the cell-specific publication check.
+            if (request.cancellation.IsCancellationRequested() || request.ownerCancellation.IsCancellationRequested())
+                return Result<void>::Failure(MakeError(SceneCellPayloadErrors::Cancelled));
             return commands.AttachBaseline(payload.Definition(), std::move(resources), {request.runtime, request.registry, {}, {}},
                                            request.limits, request.expectedRevision,
                                            std::make_shared<AttachmentPublicationCheck>(payload.Identity(), request, std::move(authority)),
