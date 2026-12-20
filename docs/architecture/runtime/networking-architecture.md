@@ -1472,8 +1472,10 @@ For object inspection, call `InspectReplicationObjects` before each debugger
 publication with one live world lease and the selected recipient's sorted,
 authorized routing evidence. Keep the optional capture and selected baseline
 alive through the call only. The projector checks the exact mapping and role
-publication. A page copies up to 32 occurrences and eight field IDs per matching
-schema. It reports both totals, retaining neither values nor mapping or capture
+publication. Client bindings must name the selected local peer. Captured states
+and acknowledged baselines must pin the same live world record, even when
+another world uses identical numeric identities. A page copies up to 32
+occurrences and eight field IDs per matching schema. It reports both totals, retaining neither values nor mapping or capture
 pins. An absent or different schema version leaves the mapping visible as unknown.
 A publication without inspection clears the page. A changed world or recipient
 resets paging. The panel searches the displayed page. Row selection follows the

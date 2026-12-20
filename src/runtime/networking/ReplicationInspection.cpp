@@ -1,6 +1,7 @@
 #include "Horo/Network/ReplicationInspection.h"
 
 #include <algorithm>
+#include <memory>
 
 namespace Horo::Network {
     namespace {
@@ -38,23 +39,34 @@ namespace Horo::Network {
         /** @brief Match exact pin provenance without retaining the prefab intent or a world lease. */
         bool Matches(const ReplicationCapturedState &state, const ReplicationWorldReadLease &world,
                      const NetworkObjectMappingEntry &entry) {
-            return state.IsCurrent() && state.World().Descriptor() == world.Descriptor() &&
+            // Both leases pin their world record's immutable descriptor. Independent hosts may reuse every numeric ID.
+            return state.IsCurrent() && std::addressof(state.World().Descriptor()) == std::addressof(world.Descriptor()) &&
                    state.World().MappingRevision() == world.MappingRevision() && state.Object().object == entry.object &&
                    state.Object().entity == entry.entity && state.Object().provenance == entry.provenance;
         }
 
-        /** @brief Reject mixed object generations, foreign mappings and old ownership before projecting a row. */
-        bool ProjectObject(NetworkObjectRecord &record, const ReplicationWorldReadLease &world, const ReplicationInspectionTarget &target) {
-            const auto &binding = target.binding;
+        /** @brief Resolve only the requested client's binding. Authority bindings have no local peer. */
+        const NetworkObjectMappingEntry *ResolveMapping(const ReplicationWorldReadLease &world, const ReplicationRoleBinding &binding,
+                                                        NetworkPeerId recipient) {
             if (!binding.IsValidFor(world.Descriptor().role) || binding.session != world.Descriptor().session ||
-                binding.object.Epoch() != world.Descriptor().authority)
-                return false;
+                binding.object.Epoch() != world.Descriptor().authority || (binding.localPeer && *binding.localPeer != recipient))
+                return nullptr;
             const auto entries = world.Mapping().Entries();
             const auto found = std::ranges::lower_bound(entries, binding.object.Slot(), {}, [](const auto &entry) {
                 return entry.object.Slot();
             });
             if (found == entries.end() || found->object != binding.object || found->provenance.schema != binding.schema ||
                 found->provenance.schemaVersion != binding.schemaVersion)
+                return nullptr;
+            return std::addressof(*found);
+        }
+
+        /** @brief Reject mixed object generations, foreign mappings and old ownership before projecting a row. */
+        bool ProjectObject(NetworkObjectRecord &record, const ReplicationWorldReadLease &world, const ReplicationInspectionTarget &target,
+                           NetworkPeerId recipient) {
+            const auto &binding = target.binding;
+            const auto *found = ResolveMapping(world, binding, recipient);
+            if (!found)
                 return false;
             record.object = binding.object;
             record.schema = binding.schema;
@@ -101,7 +113,7 @@ namespace Horo::Network {
         for (std::size_t i = 0; i < page.size; ++i) {
             const auto &target = relevant[page.first + i];
             auto &record = page.records[i];
-            if (!ProjectObject(record, world, target))
+            if (!ProjectObject(record, world, target, recipient))
                 return false;
             ProjectFields(record, descriptors);
         }

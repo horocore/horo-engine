@@ -115,4 +115,68 @@ namespace Horo::Network {
         REQUIRE(debugger.Publish(source, 2));
         CHECK(debugger.Snapshot().objects.size == 0);
     }
+
+    TEST_CASE("Client inspection cannot relabel a local binding for another recipient", "[network][inspection]") {
+        using namespace StateCodecTestSupport;
+        auto binding = Recipient();
+        const auto peer = *binding.localPeer;
+        const auto other = NetworkPeerId::Create(3).Value();
+        SECTION("simulated object owned by another peer") {
+            binding.autonomousOwner = other;
+        }
+        SECTION("locally owned autonomous object") {
+            binding.role = ReplicationExecutionRole::AutonomousClient;
+            binding.autonomousOwner = peer;
+        }
+        const auto active = World(1, binding.role);
+        auto world = ReplicationWorldLifecycle::Create().Value();
+        REQUIRE(world.Stage(active).HasValue());
+        REQUIRE(world.CommitAtSafePoint(active.scene, active.session).HasValue());
+        REQUIRE(world.RegisterObject(active.scene, active.session, Object()).HasValue());
+        const auto lease = world.Acquire({active.scene, active.session, Runtime::RuntimePhase::FixedUpdate, 1, {}}).Value();
+        NetworkDebugger debugger;
+        const NetworkDiagnosticSource source{1, 2, active.scene.value, 4};
+        REQUIRE(debugger.Begin(source, true));
+        const std::array targets{ReplicationInspectionTarget{binding, {4}, ReplicationFrequency::Active}};
+        REQUIRE(InspectReplicationObjects(debugger, source, lease, peer, targets));
+        REQUIRE(debugger.Publish(source, 1));
+        CHECK(debugger.Snapshot().objects.recipient == peer);
+        CHECK_FALSE(InspectReplicationObjects(debugger, source, lease, other, targets));
+        REQUIRE(debugger.Publish(source, 2));
+        CHECK(debugger.Snapshot().objects.size == 0);
+    }
+
+    TEST_CASE("Inspection rejects captures of another live world with identical numeric evidence", "[network][inspection]") {
+        using namespace StateCodecTestSupport;
+        CodecFixture local;
+        CodecFixture other;
+        const auto active = World();
+        const auto lease =
+            local.capture.lifecycle.Acquire({active.scene, active.session, Runtime::RuntimePhase::NetworkFlush, 1, {}}).Value();
+        REQUIRE(other.first->IsCurrent());
+        REQUIRE(other.first->World().Descriptor() == lease.Descriptor());
+        REQUIRE(other.first->World().MappingRevision() == lease.MappingRevision());
+        auto binding = Recipient();
+        const auto peer = *binding.localPeer;
+        binding.role = ReplicationExecutionRole::AuthorityServer;
+        binding.localPeer.reset();
+        binding.autonomousOwner = NetworkPeerId::Create(3).Value();
+        auto baseline = Ack(local.first, *local.codec);
+        std::array targets{ReplicationInspectionTarget{binding, {4}, ReplicationFrequency::Active, local.first.get(), &baseline}};
+        NetworkDebugger debugger;
+        const NetworkDiagnosticSource source{1, 2, active.scene.value, 4};
+        REQUIRE(debugger.Begin(source, true));
+        REQUIRE(InspectReplicationObjects(debugger, source, lease, peer, targets));
+        REQUIRE(debugger.Publish(source, 1));
+        CHECK(debugger.Snapshot().objects.records[0].owner == *binding.autonomousOwner);
+        SECTION("foreign latest update") {
+            targets.front().latest = other.first.get();
+        }
+        SECTION("foreign acknowledged baseline") {
+            baseline = Ack(other.first, *other.codec);
+        }
+        CHECK_FALSE(InspectReplicationObjects(debugger, source, lease, peer, targets));
+        REQUIRE(debugger.Publish(source, 2));
+        CHECK(debugger.Snapshot().objects.size == 0);
+    }
 }  // namespace Horo::Network
