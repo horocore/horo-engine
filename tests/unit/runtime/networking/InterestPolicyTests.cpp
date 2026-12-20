@@ -200,6 +200,36 @@ namespace Horo::Network {
         CHECK(fixture.Apply(spatial).status == InterestStatus::Stale);
     }
 
+    TEST_CASE("Explicit inclusion after slot reuse never restores the former owner's fields", "[network][interest][policy]") {
+        PolicyFixture original;
+        auto &owner = original.roles.front();
+        owner.autonomousOwner = original.cut.recipient;
+        original.facts.front() = {owner.object, owner.revision, InterestAccess::Included, original.policy.subscriptions, true};
+        const std::array visible{owner.object};
+        const auto before = original.Apply(original.Query(visible));
+        REQUIRE(before.routes.size() == 1);
+        REQUIRE(before.routes.front().reason == InterestReason::Owner);
+        auto field = TestSupport::Field();
+        field.condition = ReplicationCondition::OwnerOnly;
+        REQUIRE(before.AllowsField(original.cut, owner, field, ReplicationRecordKind::Update).Value());
+
+        PolicyFixture replacement;
+        ++replacement.cut.tick;
+        replacement.policy.cut = replacement.cut;
+        auto &successor = replacement.roles.front();
+        successor.object = owner.object.NextGeneration().Value();
+        successor.autonomousOwner = NetworkPeerId::Create(8).Value();
+        replacement.facts.front() = original.facts.front();
+        replacement.facts.front().object = successor.object;
+        const std::array stillVisible{successor.object};
+        const auto after = replacement.Apply(replacement.Query(stillVisible));
+        REQUIRE(after.routes.size() == 1);
+        CHECK(after.routes.front().reason == InterestReason::Explicit);
+        CHECK(after.AllowsField(replacement.cut, owner, field, ReplicationRecordKind::Spawn).HasError());
+        for (const auto kind : {ReplicationRecordKind::Spawn, ReplicationRecordKind::Update})
+            CHECK_FALSE(after.AllowsField(replacement.cut, successor, field, kind).Value());
+    }
+
     TEST_CASE("Reusing route storage cannot restore denied owner fields from a different cut", "[network][interest][policy]") {
         PolicyFixture fixture;
         const auto original = fixture.cut;
