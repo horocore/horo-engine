@@ -1,3 +1,4 @@
+#include "Horo/Foundation/JobSystem.h"
 #include "Horo/VirtualTexture/PageProviderSlot.h"
 #include "PageProviderFixture.h"
 
@@ -111,6 +112,44 @@ namespace Horo::VirtualTexture::Tests {
         CHECK(slot.Begin(selection).HasError());
         CHECK(delayed.Complete().HasError());
         CHECK(slot.Begin(selection).HasValue());
+    }
+
+    TEST_CASE("Replayed replacement fences a delayed worker before decode and delivery", "[vtx][provider][replay]") {
+        ProviderFixture fixture;
+        Assets::MemoryAssetProvider source;
+        fixture.Publish(source);
+        const auto selection = fixture.Selection();
+        PageProviderSlot slot{selection.asset, fixture.limits, 2 * selection.maximumGenerationBytes};
+        ScriptedPublication capture{source};
+        auto first = slot.Begin(selection).Value();
+        REQUIRE(first.Prepare(capture).HasValue());
+        fixture.request.generation = slot.Commit(std::move(first), selection).Value();
+
+        // A zero-worker queue fixes the exact point of replacement without sleeps or native fences.
+        JobSystem jobs{{.workerCount = 0, .maxQueuedJobs = 1}};
+        auto delayed = slot.Current()->ReadAsync(jobs, fixture.request).Value();
+        REQUIRE(delayed.Snapshot()->state == JobState::Queued);
+        ScriptedPublication replay{source, &capture.trace};
+        auto next = slot.Begin(selection).Value();
+        REQUIRE(next.Prepare(replay).HasValue());
+        REQUIRE(replay.trace.count == capture.trace.count);
+        const auto current = slot.Commit(std::move(next), selection).Value();
+        REQUIRE(current != fixture.request.generation);
+        REQUIRE(slot.Begin(selection).HasError());
+        SECTION("owner observes replacement before worker dispatch") {}
+        SECTION("worker observes replacement before owner delivery") {
+            jobs.Shutdown(ShutdownPolicy::Drain);
+            REQUIRE(delayed.Snapshot()->terminalResult);
+        }
+        const auto stale = delayed.Poll(*slot.Current(), fixture.request);
+        REQUIRE(stale.HasError());
+        CHECK(stale.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        CHECK_FALSE(delayed.Snapshot());
+        CHECK(slot.Begin(selection).HasValue());
+        fixture.request.generation = current;
+        CHECK(slot.Current()->BeginRead(fixture.request).Value().Complete().HasValue());
+        slot.Shutdown();
+        CHECK(slot.Drained());
     }
 
     TEST_CASE("Publication replay rejects unexpected, truncated and oversized scripts before reading", "[vtx][provider][replay]") {
