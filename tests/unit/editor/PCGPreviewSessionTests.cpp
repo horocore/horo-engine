@@ -16,7 +16,7 @@ namespace Horo::Editor {
         using namespace PCG;
 
         struct Fixture final {
-            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 8}};
+            JobSystem jobs;
             PCGNodeCatalogSnapshot catalog;
             std::optional<PCGGraphDocument> document;
             PCGSpatialSnapshot spatial{Spatial()};
@@ -32,7 +32,7 @@ namespace Horo::Editor {
                 return CapturePCGSpatialSnapshot(std::move(value)).Value();
             }
 
-            Fixture() {
+            explicit Fixture(JobSystemConfig config = {.workerCount = 1, .maxQueuedJobs = 8}) : jobs(config) {
                 const std::array grants{PCGCapability::Validation, PCGCapability::OfflineBake, PCGCapability::EditorPreview};
                 auto created = PCGNodeCatalog::Create(
                     ProjectPCGCapabilities(PCGHostProfile::Interactive, PCGCapabilitySet::Create(grants).Value()).Value());
@@ -143,6 +143,47 @@ namespace Horo::Editor {
         CHECK_FALSE(fixture.Snapshot().dirty);
         CHECK(fixture.document->UndoCount() == 0);
         CHECK(fixture.preview.MaximumDrawPoints() == 4);
+    }
+
+    TEST_CASE("PCG preview retires outputs through repeated graph edits and provider loss", "[unit][editor][pcg][preview][soak]") {
+        Fixture fixture{{.workerCount = 1, .maxQueuedJobs = 1, .maxRetainedTerminalJobs = 4}};
+        constexpr std::uint64_t cycles = 64;
+        for (std::uint64_t cycle = 1; cycle <= cycles; ++cycle) {
+            CAPTURE(cycle);
+            REQUIRE(fixture.document->Execute(Edit(fixture.Snapshot(), cycle + 100)).HasValue());
+            REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+            auto initial = fixture.Complete();
+            REQUIRE(initial.overlay);
+            CHECK_FALSE(initial.reusedPlan);
+            std::weak_ptr<const PCGPreviewOverlay> prior = initial.overlay;
+            initial.overlay.reset();
+            const auto source = fixture.Snapshot();
+            const auto lost = fixture.preview.Advance(&source, nullptr);
+            REQUIRE(lost.HasValue());
+            CHECK(lost.Value().phase == PCGPreviewPhase::Cancelled);
+            CHECK(prior.expired());
+
+            fixture.spatial = Fixture::Spatial(cycle + 1);
+            REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+            auto retry = fixture.Complete();
+            REQUIRE(retry.overlay);
+            CHECK(retry.reusedPlan);
+            CHECK(retry.overlay->fence.sourceState == source.state);
+            CHECK(retry.overlay->fence.snapshot == Id<SpatialSnapshotId>(cycle + 1));
+            CHECK(retry.overlay->request == 2 * cycle);
+            prior = retry.overlay;
+            retry.overlay.reset();
+            REQUIRE(fixture.preview.Cancel().HasValue());
+            CHECK(prior.expired());
+
+            const auto retained = fixture.jobs.SnapshotIfChanged(0);
+            REQUIRE(retained);
+            CHECK(retained->jobs.size() <= 4);
+            CHECK(fixture.jobs.AdmissionSnapshot().queued == std::array<std::size_t, 3>{});
+        }
+        REQUIRE(fixture.preview.Shutdown(Duration::FromMilliseconds(5000)).HasValue());
+        CHECK(fixture.preview.Request(fixture.Request()).HasError());
+        CHECK(fixture.Advance().phase == PCGPreviewPhase::Closed);
     }
 
     TEST_CASE("PCG preview coalesces requests and cancelled completed work cannot replace newest output", "[unit][editor][pcg][preview]") {
