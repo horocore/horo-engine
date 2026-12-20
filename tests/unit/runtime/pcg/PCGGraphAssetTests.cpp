@@ -330,6 +330,52 @@ namespace Horo::PCG {
         CHECK(roundTrip.Value().UnknownNodeCount() == 1);
     }
 
+    TEST_CASE("PCG graph reload identifies the unavailable node provider and preserves inert authoring bytes",
+              "[unit][pcg][graph][compatibility]") {
+        const auto asset = ValidAsset(ValidData(7));
+        const auto bytes = SerializePCGGraphAsset(asset);
+        REQUIRE(bytes.HasValue());
+        auto context = Context();
+        const auto checkLocation = [](const Error &error) {
+            REQUIRE(error.diagnostics.size() == 1);
+            const auto &note = error.diagnostics.front();
+            CHECK(note.code.Value() == error.code.Value());
+            CHECK(note.location.source == "pcg://graph/10/revision/7/node/20");
+            CHECK(note.message == error.message);
+            CHECK(note.message.find("type 2") != std::string::npos);
+            CHECK(note.message.find("version 2.0") != std::string::npos);
+        };
+
+        SECTION("missing provider can be restored after an inert round trip") {
+            context.supportedNodeTypes = context.supportedNodeTypes.first(1);
+            const auto missing = DeserializePCGGraphAsset(bytes.Value(), context);
+            RequireError(missing, PCGErrors::GraphNodeTypeUnknown);
+            checkLocation(missing.ErrorValue());
+            context.unknownNodePolicy = PCGUnknownNodePolicy::PreserveInert;
+            const auto preserved = DeserializePCGGraphAsset(bytes.Value(), context);
+            REQUIRE(preserved.HasValue());
+            CHECK_FALSE(preserved.Value().IsCookEligible());
+            CHECK(preserved.Value().UnknownNodeCount() == 1);
+            REQUIRE(SerializePCGGraphAsset(preserved.Value()).Value() == bytes.Value());
+        }
+        SECTION("known incompatible versions remain rejected under inert policy") {
+            auto catalog = SupportedTypes();
+            catalog.back().minimumVersion = {2, 1};
+            catalog.back().maximumVersion = {2, 4};
+            context.supportedNodeTypes = catalog;
+            context.unknownNodePolicy = PCGUnknownNodePolicy::PreserveInert;
+            const auto skew = DeserializePCGGraphAsset(bytes.Value(), context);
+            RequireError(skew, PCGErrors::GraphSourceVersionUnsupported);
+            checkLocation(skew.ErrorValue());
+            CHECK(skew.ErrorValue().message.find("2.1 to 2.4") != std::string::npos);
+        }
+
+        const auto restored = DeserializePCGGraphAsset(bytes.Value(), Context());
+        REQUIRE(restored.HasValue());
+        CHECK(restored.Value().IsCookEligible());
+        CHECK(restored.Value().Data() == asset.Data());
+    }
+
     TEST_CASE("PCG graph validation rejects duplicate semantic identities and exposed bindings", "[unit][pcg][graph][duplicates]") {
         auto data = ValidData();
         data.nodes.push_back(data.nodes.front());
