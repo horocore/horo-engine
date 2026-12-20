@@ -277,6 +277,35 @@ namespace Horo::Application::TerrainCookTestSupport {
         CHECK(fixture.project.source.foliage.placements.size() == 3);
     }
 
+    TEST_CASE("Terrain authoring charges visible foliage clusters across the entire cooked bundle",
+              "[terrain][cook-host][authored-foliage]") {
+        FoliageProject fixture;
+        auto &project = fixture.project;
+        project.profile.artifacts.tiles.interiorQuads = 4;
+        project.profile.foliage.maximumClusters = 1;
+        // Two instances share one cluster. The placement on the next tile at (4,4) is suppressed by the hole.
+        const auto prior = project.Cook();
+        REQUIRE(prior.cookedAssets == 1);
+        fixture.SetHole(false, 3);
+        fixture.Save();
+        const auto request = project.Request();
+        REQUIRE(project.host->Start(request).HasValue());
+        const auto failed = project.Completion();
+        REQUIRE(failed.result.HasError());
+        CHECK(failed.result.ErrorValue().code.Value() == Terrain::FoliagePlacementCookErrors::LimitExceeded.code.Value());
+        const auto retained = Assets::ResolveCurrentCookGeneration(project.files, request.cookedRoot, project.profile.assets);
+        REQUIRE(retained.HasValue());
+        CHECK(retained.Value().manifestDigest == prior.generation.manifestDigest);
+        CHECK(retained.Value().generationRoot == prior.generation.generationRoot);
+
+        project.profile.foliage.maximumClusters = 2;
+        const auto restored = project.Cook();
+        CHECK(restored.generation.manifestDigest != prior.generation.manifestDigest);
+        const auto cached = project.Cook();
+        CHECK(cached.cacheHits == 1);
+        CHECK(cached.generation.manifestDigest == restored.generation.manifestDigest);
+    }
+
     TEST_CASE("Terrain cook rejects changed foliage definition bytes and preserves the selected generation",
               "[terrain][cook-host][authored-foliage]") {
         FoliageProject fixture;

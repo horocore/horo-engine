@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <map>
+#include <set>
 
 namespace Horo::Application::TerrainCookDetail {
     namespace {
@@ -154,12 +155,26 @@ namespace Horo::Application::TerrainCookDetail {
             return Terrain::CookAuthoredFoliagePlacement({target, visible, region.x, region.z}, cancellation);
         }
 
+        /** @brief Charges distinct visible clusters across all tile and type groups in the output bundle. */
+        Result<void> ChargeClusters(std::set<Terrain::FoliageClusterId> &clusters, const Terrain::CookedFoliagePlacement &group,
+                                    std::uint32_t maximum, const CancellationToken &cancellation) {
+            for (const auto &instance : group.Instances()) {
+                if (cancellation.IsCancellationRequested())
+                    return Result<void>::Failure(MakeError(Terrain::FoliagePlacementCookErrors::Cancelled));
+                if (clusters.size() == maximum && !clusters.contains(instance.cluster))
+                    return Result<void>::Failure(MakeError(Terrain::FoliagePlacementCookErrors::LimitExceeded));
+                clusters.insert(instance.cluster);
+            }
+            return Result<void>::Success();
+        }
+
         Result<std::vector<Terrain::CookedFoliagePlacement>> CookGroups(const Capture &capture, const Regions &regions,
                                                                         const Groups &groups, const TerrainAuthoringCookProfile &profile,
                                                                         const CancellationToken &cancellation) {
             using Return = Result<std::vector<Terrain::CookedFoliagePlacement>>;
             std::vector<Terrain::CookedFoliagePlacement> result;
             result.reserve(groups.size());
+            std::set<Terrain::FoliageClusterId> clusters;
             std::optional<FoliageTileGrid> grid;
             Terrain::TerrainTileId active;
             for (const auto &[key, placements] : groups) {
@@ -174,6 +189,9 @@ namespace Horo::Application::TerrainCookDetail {
                 auto cooked = CookGroup(capture, profile, key, region, *grid, placements, cancellation);
                 if (cooked.HasError())
                     return Return::Failure(std::move(cooked).ErrorValue());
+                if (auto charged = ChargeClusters(clusters, cooked.Value(), profile.foliage.maximumClusters, cancellation);
+                    charged.HasError())
+                    return Return::Failure(std::move(charged).ErrorValue());
                 result.push_back(std::move(cooked).Value());
             }
             return Return::Success(std::move(result));
