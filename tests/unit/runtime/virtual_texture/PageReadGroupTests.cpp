@@ -85,6 +85,33 @@ namespace Horo::VirtualTexture {
         CHECK(f.provider->BeginRead(f.scope.request).HasValue());
     }
 
+    TEST_CASE("A full consumer reservation stays stable until the original owner polls cancellation", "[vtx][demand]") {
+        DemandFixture f;
+        auto group = f.Begin();
+        const PageConsumer second{2, f.second.Token()};
+        REQUIRE(group->Join(*f.provider, f.scope, second).HasValue());
+        const auto before = group->Snapshot();
+        const auto retirement = group->Retirement().value();
+        f.jobs.Shutdown(ShutdownPolicy::Cancel);
+
+        CHECK(group->Join(*f.provider, f.scope, second).HasValue());
+        const auto rebound = group->Join(*f.provider, f.scope, {2, f.first.Token()});
+        REQUIRE(rebound.HasError());
+        CHECK(rebound.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        const auto excess = group->Join(*f.provider, f.scope, {3, {}});
+        REQUIRE(excess.HasError());
+        CHECK(excess.ErrorValue().code.Value() == ImportErrors::Capacity.code.Value());
+        CHECK(group->Snapshot() == before);
+        CHECK_FALSE(retirement.IsRetired());
+        CHECK(f.provider->ReadPressure()->outstanding == 1);
+
+        const auto original = group->Poll(*f.provider, f.scope);
+        REQUIRE(original.HasError());
+        CHECK(original.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+        CHECK(retirement.IsRetired());
+        CHECK(f.provider->ReadPressure()->outstanding == 0);
+    }
+
     TEST_CASE("Late page consumers join only deliverable work without consuming the original result", "[vtx][demand]") {
         DemandFixture f;
         auto group = f.Begin();

@@ -1,5 +1,7 @@
 #include "Horo/VirtualTexture/PageReadGroup.h"
 
+#include "PageReadStatus.h"
+
 #include <algorithm>
 #include <new>
 #include <stdexcept>
@@ -92,15 +94,8 @@ namespace Horo::VirtualTexture {
         if (consumers_.size() == maximumConsumers_)
             return Result<void>::Failure(MakeError(ImportErrors::Capacity, "The page consumer reservation is full."));
         // A terminal failure still belongs to the original consumers until Poll releases their reservation.
-        auto snapshot = job_->Snapshot();
-        if (!snapshot)
-            return Result<void>::Failure(MakeError(PageReadErrors::Closed));
-        if (auto &terminal = snapshot->terminalResult; terminal) {
-            if (terminal->state == JobState::Cancelled)
-                return Result<void>::Failure(MakeError(ExtractionCancelled));
-            if (terminal->error)
-                return Result<void>::Failure(std::move(*terminal->error));
-        }
+        if (auto ready = Detail::PageDecodeReady(job_->Snapshot()); ready.HasError())
+            return Result<void>::Failure(std::move(ready).ErrorValue());
         consumers_.push_back(std::move(consumer));
         ++registeredConsumers_;
         return Result<void>::Success();
