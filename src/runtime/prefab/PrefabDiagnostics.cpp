@@ -77,6 +77,9 @@ namespace Horo::Prefab {
                 return true;
             if (source->absolutePath.empty() || source->absolutePath.size() > MaximumPrefabDiagnosticSourcePathBytes)
                 return false;
+            // A navigation hint must name one path in both native APIs and single-line Build Output.
+            if (source->absolutePath.find_first_of("\0\r\n", 0, 3) != std::string::npos)
+                return false;
             return source->line != 0 || source->column == 0;
         }
 
