@@ -246,6 +246,37 @@ namespace Horo::Application {
         CHECK(error.message.find("cycle") != std::string::npos);
     }
 
+    TEST_CASE("A broken effect graph connection locates its surviving endpoint and identifies the missing node", "[assets][vfx][graph]") {
+        GraphFixture f;
+        auto &edge = f.graph.connections.back();
+        const auto check = [&](const char *missing, const char *connection, const char *path) {
+            const VfxEffectImporter importer{{}, Decode({{7}, {}, f.graph}), f.catalog};
+            const auto result = importer.Import({}, {});
+            REQUIRE(result.HasError());
+            const auto &error = result.ErrorValue();
+            CHECK(error.code.Value() == "asset.import.effect.graph");
+            REQUIRE(error.diagnostics.size() == 1);
+            const auto &note = error.diagnostics.front();
+            CHECK(note.location.line == edge.line);
+            CHECK(note.path == path);
+            CHECK(note.message.find(missing) != std::string::npos);
+            CHECK(note.message.find(connection) != std::string::npos);
+        };
+        SECTION("missing source") {
+            edge.sourceNode = 98;
+            check("source node", "98:5 to 3:4", "/nodes/3");
+        }
+        SECTION("missing target") {
+            edge.targetNode = 99;
+            check("target node", "9:5 to 99:4", "/nodes/9");
+        }
+        SECTION("both missing") {
+            edge.sourceNode = 98;
+            edge.targetNode = 99;
+            check("source and target nodes", "98:5 to 99:4", "/");
+        }
+    }
+
     TEST_CASE("Invalid effect topology never prepares editor bytes", "[assets][vfx][graph]") {
         GraphFixture f;
         SECTION("source version") {

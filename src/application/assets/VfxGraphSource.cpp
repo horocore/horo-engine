@@ -95,12 +95,30 @@ namespace Horo::Application {
             return Order::Success(std::move(order));
         }
 
+        /** @brief Points to the surviving endpoint or the graph root when neither node exists. */
+        Error MissingEndpoint(const EffectGraphConnection &edge, bool hasSource, bool hasTarget) {
+            const char *missing = "source and target nodes";
+            std::uint32_t location{};
+            if (hasSource) {
+                missing = "target node";
+                location = edge.sourceNode;
+            } else if (hasTarget) {
+                missing = "source node";
+                location = edge.targetNode;
+            }
+            return GraphError(std::format("Restore the missing {} for the connection from {}:{} to {}:{}.", missing, edge.sourceNode,
+                                          edge.sourcePort, edge.targetNode, edge.targetPort),
+                              location, edge.line);
+        }
+
         /** @brief Validates and stages one connection without consulting mutable provider state. */
         std::optional<Error> Connect(Nodes &nodes, const EffectGraphConnection &edge) {
             const auto from = nodes.find(edge.sourceNode);
             const auto to = nodes.find(edge.targetNode);
-            if (!edge.line || edge.line > std::numeric_limits<int>::max() || from == nodes.end() || to == nodes.end())
-                return GraphError("Supply a valid source line and two existing node IDs.", edge.targetNode, edge.line);
+            if (from == nodes.end() || to == nodes.end())
+                return MissingEndpoint(edge, from != nodes.end(), to != nodes.end());
+            if (!edge.line || edge.line > std::numeric_limits<int>::max())
+                return GraphError("Supply a valid connection source line.", edge.targetNode, edge.line);
             auto &source = from->second;
             auto &target = to->second;
             const auto &outputs = source.schema.outputs;
