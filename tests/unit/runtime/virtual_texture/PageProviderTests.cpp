@@ -759,6 +759,67 @@ namespace Horo::VirtualTexture {
         CHECK_FALSE(replacement->Matches(original, current));
     }
 
+    TEST_CASE("Deferred texture bindings require the exact live descriptor and current slot", "[vtx][provider][descriptor]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        const TextureReference slot{fixture.source.asset, Semantic::Mask, AddressMode::Clamp, MipPolicy::FullChain, TextureTier::Atlas};
+        const auto prepared = provider->Describe(slot, slot.required);
+        REQUIRE(prepared.HasValue());
+        const auto &descriptor = prepared.Value();
+        REQUIRE(provider->ValidateDescriptor(descriptor, slot, slot.required).HasValue());
+
+        SECTION("the slot and admitted tier both changed") {
+            auto current = slot;
+            current.required = TextureTier::Sparse;
+            REQUIRE(provider->Describe(current, current.required).HasValue());
+            const auto rejected = provider->ValidateDescriptor(descriptor, current, current.required);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        }
+        SECTION("the current slot requires different sampling") {
+            auto current = slot;
+            current.address = AddressMode::Repeat;
+            const auto rejected = provider->ValidateDescriptor(descriptor, current, current.required);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Unsupported.code.Value());
+        }
+        SECTION("identical bytes were reopened") {
+            const auto replacement = fixture.Create();
+            const auto rejected = replacement->ValidateDescriptor(descriptor, slot, slot.required);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        }
+        SECTION("detached metadata was changed without changing generation") {
+            auto changed = descriptor;
+            SECTION("border") {
+                ++changed.image.settings.border;
+            }
+            SECTION("target budget") {
+                ++changed.image.profile.maxPages;
+            }
+            SECTION("page geometry") {
+                ++changed.image.pageCount;
+            }
+            SECTION("decoded size") {
+                ++changed.pageBytes;
+            }
+            SECTION("codec") {
+                changed.codec = PageCodec::Raw;
+            }
+            SECTION("provider limits") {
+                ++changed.limits.maximumOutstanding;
+            }
+            const auto rejected = provider->ValidateDescriptor(changed, slot, slot.required);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        }
+        CHECK(provider->ValidateDescriptor(descriptor, slot, slot.required).HasValue());
+        provider->Shutdown();
+        const auto closed = provider->ValidateDescriptor(descriptor, slot, slot.required);
+        REQUIRE(closed.HasError());
+        CHECK(closed.ErrorValue().code.Value() == PageReadErrors::Closed.code.Value());
+    }
+
     TEST_CASE("An identical publication reopened twice never accepts the earlier read identity", "[vtx][provider][identity]") {
         ProviderFixture fixture;
         std::weak_ptr<const PageGeneration> leased = fixture.generation;

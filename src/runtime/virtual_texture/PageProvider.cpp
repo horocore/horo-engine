@@ -377,6 +377,29 @@ namespace Horo::VirtualTexture {
         }
     }
 
+    /** @copydoc PageProvider::ValidateDescriptor */
+    Result<void> PageProvider::ValidateDescriptor(const TextureDescriptor &descriptor, const TextureReference &reference,
+                                                  const TextureTier admitted) const {
+        const auto state = AcquireState();
+        if (!state || state->closed.load())
+            return Result<void>::Failure(MakeError(PageReadErrors::Closed));
+        const auto &generation = *state->generation;
+        try {
+            if (!descriptor.generation.SharesOwner(state))
+                return Result<void>::Failure(MakeError(ImportErrors::Stale, "Prepare the binding with the active provider."));
+            if (auto match = Detail::MatchTextureReference(reference, generation.image, admitted); match.HasError())
+                return match;
+            if (descriptor.tier != admitted || descriptor.image != generation.image || descriptor.codec != generation.encoding.Codec() ||
+                descriptor.pageBytes != generation.encoding.PageBytes() || descriptor.limits != state->limits)
+                return Result<void>::Failure(MakeError(ImportErrors::Stale, "Refresh the descriptor for the current tier and limits."));
+            if (state->closed.load())
+                return Result<void>::Failure(MakeError(PageReadErrors::Closed));
+            return Result<void>::Success();
+        } catch (const std::bad_alloc &) {
+            return Result<void>::Failure(MakeError(ImportErrors::Capacity));
+        }
+    }
+
     /** @copydoc PageProvider::ValidateRead */
     Result<void> PageProvider::ValidateRead(const PageReadRequest &request) const {
         const auto state = AcquireState();

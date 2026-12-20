@@ -53,6 +53,7 @@ namespace Horo::VirtualTexture {
         Compression compression{Compression::Raw};
         Semantic semantic{Semantic::LinearColor};
         AddressMode address{AddressMode::Clamp};
+        bool operator==(const ImportSettings &) const = default;
     };
 
     /** @brief Pixel layouts the target can consume after decoding. The default retains both schema-1 layouts. */
@@ -98,6 +99,7 @@ namespace Horo::VirtualTexture {
         PixelFormat format{};
         std::uint32_t mipCount{};
         std::uint64_t pageCount{};
+        bool operator==(const ImportPlan &) const = default;
     };
 
     namespace ImportErrors {

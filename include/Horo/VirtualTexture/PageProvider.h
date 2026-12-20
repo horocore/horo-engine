@@ -87,6 +87,7 @@ namespace Horo::VirtualTexture {
         std::size_t maximumOutstanding{};
         std::size_t maximumPageBytes{};
         std::size_t maximumAssetBytes{};
+        bool operator==(const PageProviderLimits &) const = default;
     };
 
     /** @brief Detached sampling and storage description for a single verified publication. */
@@ -228,6 +229,17 @@ namespace Horo::VirtualTexture {
          * @details Call during binding preparation. The result keeps no provider or page data alive.
          */
         [[nodiscard]] Result<TextureDescriptor> Describe(const TextureReference &reference, TextureTier admitted) const;
+
+        /**
+         * @brief Rechecks a prepared descriptor against the live publication immediately before binding.
+         * @param descriptor Detached value returned by Describe.
+         * @param reference Current slot from the owning document.
+         * @param admitted Current host-qualified tier.
+         * @return Success for exact metadata and limits, or a stale, compatibility or lifecycle error.
+         * @details Call on the active provider at the owner's safe point. No page capacity is reserved.
+         */
+        [[nodiscard]] Result<void> ValidateDescriptor(const TextureDescriptor &descriptor, const TextureReference &reference,
+                                                      TextureTier admitted) const;
 
         /**
          * @brief Checks one pending page against the current generation without reserving provider capacity.
