@@ -1846,6 +1846,7 @@ target_compile_features(HoroVirtualTextureProvider PUBLIC cxx_std_20)
 target_link_libraries(HoroVirtualTextureProvider PUBLIC HoroEngine::VirtualTextureArtifacts HoroEngine::AssetRuntime)
 
 add_library(HoroVirtualTextureDemand STATIC
+        runtime/virtual_texture/PageDemand.cpp
         runtime/virtual_texture/PageReadAdmission.cpp
         runtime/virtual_texture/PageReadGroup.cpp
 )

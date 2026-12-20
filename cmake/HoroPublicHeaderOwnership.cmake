@@ -1528,6 +1528,7 @@ horo_configure_target_header_boundary(HoroVirtualTextureProvider PUBLIC_HEADERS
     Horo/VirtualTexture/PageProviderSlot.h
 )
 horo_configure_target_header_boundary(HoroVirtualTextureDemand PUBLIC_HEADERS
+    Horo/VirtualTexture/PageDemand.h
     Horo/VirtualTexture/PageReadAdmission.h
     Horo/VirtualTexture/PageReadGroup.h
 )

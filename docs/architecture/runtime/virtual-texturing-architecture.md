@@ -255,6 +255,14 @@ CPU deliveries past the idle interval are eligible. Lower priority, older demand
 and canonical page order break ties. Recheck scope and pins before retirement.
 A selection gives no capacity credit and never retires a renderer resource.
 
+Use `AggregatePageDemand` before building the pending queue. Give each
+observation its original view, frame, provider and revision. The caller owns
+one scratch entry per sample. Keep the result only until scratch reuse.
+Frequency sums and peak coverage are independent of sample order. Optional
+overflow keeps the most frequent pages, breaking ties by canonical coordinate.
+Check source completeness and local omission counts separately. Required
+observations fail closed on either kind of loss.
+
 ### Provider replacement and publication
 
 For CPU replacement the host serializes access to one `PageProviderSlot`
