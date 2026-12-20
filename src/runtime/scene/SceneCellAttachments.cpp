@@ -252,7 +252,7 @@ namespace Horo::Runtime {
     Result<void> SceneCellAttachmentParticipant::Replace(const SceneCellAttachmentContext &context, W::CellAttachmentManifest manifest,
                                                          std::vector<SceneCellAttachmentProvider> providers,
                                                          std::vector<SceneCellAttachmentBytes> artifacts) {
-        if (state_->closed)
+        if (!state_ || state_->closed)
             return Result<void>::Failure(MakeError(W::CellAttachmentErrors::Closed));
         if (context.manifestRevision <= state_->context.manifestRevision ||
             context.operation.fence.partition != state_->context.operation.fence.partition ||
@@ -271,7 +271,7 @@ namespace Horo::Runtime {
     /** @copydoc SceneCellAttachmentParticipant::Prepare */
     Result<std::unique_ptr<SceneActivationCandidate>> SceneCellAttachmentParticipant::Prepare(const RuntimeSceneDefinition &definition,
                                                                                               const RuntimeSceneView &scene) {
-        if (state_->closed)
+        if (!state_ || state_->closed)
             return Result<std::unique_ptr<SceneActivationCandidate>>::Failure(MakeError(W::CellAttachmentErrors::Closed));
         if (definition.Id() != state_->context.scene || definition.Revision() != state_->context.sceneRevision)
             return Result<std::unique_ptr<SceneActivationCandidate>>::Failure(MakeError(W::CellAttachmentErrors::Stale));
@@ -283,17 +283,22 @@ namespace Horo::Runtime {
 
     /** @copydoc SceneCellAttachmentParticipant::RequestCancellation */
     void SceneCellAttachmentParticipant::RequestCancellation() const noexcept {
-        state_->closed = true;
+        if (state_)
+            state_->closed = true;
     }
 
     /** @copydoc SceneCellAttachmentParticipant::Shutdown */
     void SceneCellAttachmentParticipant::Shutdown() const noexcept {
-        state_->closed = true;
-        state_->publication->active.clear();
+        if (const auto retiring = std::move(state_)) {
+            retiring->closed = true;
+            retiring->publication->active.clear();
+        }
     }
 
     /** @copydoc SceneCellAttachmentParticipant::ActiveStatus */
     std::span<const SceneCellAttachmentStatus> SceneCellAttachmentParticipant::ActiveStatus() const noexcept {
+        if (!state_)
+            return {};
         return state_->publication->active;
     }
 }  // namespace Horo::Runtime

@@ -270,6 +270,10 @@ namespace Horo::Runtime {
             };
             W::TestSupport::RequireError(pending->ValidatePublication(), W::CellAttachmentErrors::Stale);
         }
+        bool shutdown{};
+        SECTION("Explicit participant shutdown releases the final pin without destroying the owner") {
+            shutdown = true;
+        }
         SECTION("Retired wrappers release evicted bytes after replacement") {
             // A separate cache keeps the successor's allocation independent even when content is unchanged.
             auto successorCache = Assets::AssetPayloadCache::Create(1, 1024 * 1024).Value();
@@ -303,6 +307,26 @@ namespace Horo::Runtime {
             return;
         }
 
+        if (shutdown) {
+            const auto retained = fixture.cache->ObserveRetainedPayloadBytes();
+            fixture.cache->Evict(fixture.digest);
+            fixture.pin = {};
+            owner->Shutdown();
+            owner->Shutdown();
+            owner->RequestCancellation();
+            CHECK(owner->ActiveStatus().empty());
+            W::TestSupport::RequireError(owner->Prepare(definition, *fixture.service.ActiveScene()), W::CellAttachmentErrors::Closed);
+            W::TestSupport::RequireError(pending->ValidatePublication(), W::CellAttachmentErrors::Closed);
+            pending->Publish();
+            CHECK(lifetime.publications == 1);
+            REQUIRE(retained.Bytes() > 0);
+            active->Shutdown();
+            CHECK(retained.Bytes() > 0);
+            pending->Shutdown();
+            CHECK(retained.Bytes() == 0);
+            CHECK(lifetime.shutdowns == 2);
+            return;
+        }
         pending->Publish();
         pending->Shutdown();
         CHECK(lifetime.publications == 1);
