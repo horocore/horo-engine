@@ -384,6 +384,34 @@ namespace Horo::VirtualTexture {
             CHECK(replacement->packs[pack].envelope == full->packs[pack].envelope);
     }
 
+    TEST_CASE("Texture producer retries a stale second edit against the latest lease", "[vtx][producer]") {
+        ProducerFixture source;
+        const auto initial = source.Capture().Value();
+        const std::array firstPixel{std::byte{23}};
+        const std::array lastPixel{std::byte{59}};
+        const auto first = initial->ReplaceRegion(source.base, source.next, {0, 0, 1, 1, firstPixel}).Value();
+        auto finalRevision = source.next;
+        ++finalRevision.operation;
+        ++finalRevision.sourceRevision;
+        const TextureRegionUpdate lastEdit{128, 0, 1, 1, lastPixel};
+        const auto stale = first->ReplaceRegion(source.base, finalRevision, lastEdit);
+        REQUIRE(stale.HasError());
+        CHECK(stale.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        CHECK(source.files.stores == 0);
+
+        const auto second = first->ReplaceRegion(source.next, finalRevision, lastEdit).Value();
+        CHECK(initial->Revision() == source.base);
+        CHECK(first->Revision() == source.next);
+        const auto edited = second->Cook(finalRevision, source.profile, source.options, source.cache).Value();
+        CookFixture expected;
+        expected.pixels.front() = firstPixel.front();
+        expected.pixels.back() = lastPixel.front();
+        expected.request.sourceRevision = finalRevision.sourceRevision;
+        const auto full =
+            CookPageGeneration(expected.request, finalRevision.sourceRevision, expected.profile, expected.options, expected.cache).Value();
+        CHECK(edited->manifest.envelope == full->manifest.envelope);
+    }
+
     TEST_CASE("Texture producer edits preserve exact multi-row RGBA offsets and wrapped borders", "[vtx][producer]") {
         ProducerFixture source;
         std::array<std::byte, 3 * 4 * 4> pixels{};
