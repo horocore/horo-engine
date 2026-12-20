@@ -231,13 +231,13 @@ namespace Horo::Application {
         if (request.assets.sourceRoot != plan.ProjectRoot())
             return Result<Release::ReleaseCookedPayload>::Failure(MakeError(PrefabSceneCookErrors::Invalid));
         PrefabSceneCookRequest releaseRequest = request;
-        releaseRequest.assets.validateHostInputs = [&plan, &facts, &request] {
+        releaseRequest.assets.validateHostInputs = [&plan, &facts, validate = std::move(releaseRequest.assets.validateHostInputs)] {
             auto current = facts.Capture(plan);
             if (current.HasError())
                 return Result<void>::Failure(current.ErrorValue());
             if (!Release::ValidateReleaseInputFreeze(plan, current.Value()).empty())
                 return Result<void>::Failure(MakeError(PrefabSceneCookErrors::Stale));
-            return request.assets.validateHostInputs ? request.assets.validateHostInputs() : Result<void>::Success();
+            return validate ? validate() : Result<void>::Success();
         };
         auto cooked = CookImpl(releaseRequest, cancellation, &plan);
         if (cooked.HasError())

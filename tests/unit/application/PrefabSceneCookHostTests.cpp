@@ -736,6 +736,40 @@ TEST_CASE("Release cook handoff pins the actual generation and rejects changed f
     fixture.AssertRetained(active.Value());
 }
 
+TEST_CASE("Release cook pins the admitted asset validator across publication callbacks", "[native][prefab-cook][host][release]") {
+    HostFixture fixture;
+    const auto release = PrepareHostRelease(fixture);
+    ReleaseTestFixtures::FixedReleaseFacts facts{release.facts};
+    auto host = fixture.MakeHost();
+    const auto cook = [&] {
+        return host.CookForRelease(*release.preflight.plan, facts, fixture.request, {});
+    };
+    REQUIRE(cook().HasValue());
+    const auto previous = ResolveCurrentCookGeneration(fixture.files, fixture.cooked.path);
+    REQUIRE(previous.HasValue());
+    bool validated{};
+    bool changed{};
+    fixture.request.assets.validateHostInputs = [&] {
+        validated = true;
+        return Result<void>::Failure(MakeError(PrefabSceneCookErrors::Stale));
+    };
+    const auto next = fixture.request.assets.newPublicationOperationId;
+    fixture.request.assets.newPublicationOperationId = [&] {
+        changed = true;
+        fixture.request.assets.validateHostInputs = {};
+        return next();
+    };
+    const auto rejected = cook();
+    REQUIRE(changed);
+    REQUIRE(validated);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == PrefabSceneCookErrors::Stale.code.Value());
+    fixture.AssertRetained(previous.Value());
+    // The following admission sees the caller's updated policy.
+    fixture.request.assets.newPublicationOperationId = next;
+    REQUIRE(cook().HasValue());
+}
+
 TEST_CASE("Release content cooking rejects invalid AI policy without replacing a valid generation",
           "[native][prefab-cook][host][release][ai]") {
     enum class InvalidPolicy {
