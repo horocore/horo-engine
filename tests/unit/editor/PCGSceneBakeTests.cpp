@@ -7,6 +7,7 @@
 #include <limits>
 #include <optional>
 #include <thread>
+#include <vector>
 
 namespace Horo::PCG {
     namespace {
@@ -42,6 +43,7 @@ namespace Horo::PCG {
                                         {Id<GenerationLineageId>(1), Id<GeneratedSetId>(1), Id<GenerationCellId>(1)}};
             Editor::PCGDocumentSnapshot graphCapture{graph.Snapshot().Value()};
             std::optional<PCGSceneMeshReceipt> mesh;
+            std::optional<PCGSceneMeshReceipt> secondMesh;
 
             PCGSceneBakeContext Context() const {
                 const auto now = target.Snapshot();
@@ -59,6 +61,21 @@ namespace Horo::PCG {
                         ownerGeneration,
                         binding.owner,
                         binding.scope.cell};
+            }
+
+            /** @brief Add a second independent mesh command to the same graph and scene transaction. */
+            PCGSceneOutputIntent AppendMesh(PCGGenerationPlanCandidate &candidate, const PCGSceneMeshReceipt &receipt) const {
+                auto delta = candidate.outputs.front();
+                REQUIRE(delta.kind == PCGOutputDeltaKind::Create);
+                delta.provenance.logicalOutput = Id<GenerationLogicalOutputId>(2);
+                delta.provenance.sourceOutput.sample = Id<SourceSampleId>(2);
+                delta.dependencies = {binding.graphSource, receipt.dependency.id};
+                PCGSceneOutputIntent intent{delta.provenance.logicalOutput, {.id = {11}, .name = "second mesh"}, receipt};
+                intent.desired.meshAsset = receipt.asset;
+                delta.desiredContent = FingerprintPCGSceneOutput(intent.desired, 1024 * 1024).Value();
+                candidate.dependencies.push_back(receipt.dependency);
+                candidate.outputs.push_back(std::move(delta));
+                return intent;
             }
 
             PCGSceneOutputBatch Batch(const PCGOutputDeltaKind kind = PCGOutputDeltaKind::Create, std::string name = "generated",
@@ -103,11 +120,14 @@ namespace Horo::PCG {
                                                      .outputs = {delta}};
                 if (mesh)
                     candidate.dependencies.push_back(mesh->dependency);
+                std::vector<PCGSceneOutputIntent> intents;
+                if (kind != PCGOutputDeltaKind::Remove)
+                    intents.push_back(std::move(intent));
+                if (secondMesh)
+                    intents.push_back(AppendMesh(candidate, *secondMesh));
                 const PCGGenerationPlanContext planContext{PCGGenerationPlanAdmission::Accepting, view.receipt, view.generated, {}};
                 const auto plan = CreatePCGGenerationPlan(std::move(candidate), planContext);
                 REQUIRE(plan.HasValue());
-                const auto intents = kind == PCGOutputDeltaKind::Remove ? std::span<const PCGSceneOutputIntent>{}
-                                                                        : std::span<const PCGSceneOutputIntent>{&intent, 1};
                 const auto translated = TranslatePCGSceneOutputs(plan.Value(), intents, {planContext, view.mappings, view.occupied});
                 REQUIRE(translated.HasValue());
                 return translated.Value();
@@ -200,6 +220,51 @@ namespace Horo::PCG {
         CHECK_FALSE(bake(current).Value().target.committed);
         REQUIRE(f.target.Replay(Fence(f.target.Snapshot().Value()), false).HasValue());
         CHECK(Bytes(f.target.Snapshot().Value()) == Bytes(before));
+    }
+
+    TEST_CASE("A stale final mesh prevents publication of every scene output until a coherent retry", "[pcg][bake][rollback]") {
+        BakeFixture f;
+        f.mesh = PCGSceneMeshReceipt{Doc::Asset(8), {Id<GenerationDependencyId>(100), 1, f.graphCapture.state}};
+        f.secondMesh = PCGSceneMeshReceipt{Doc::Asset(7), {Id<GenerationDependencyId>(101), 2, f.graphCapture.state}};
+        const auto batch = f.Batch();
+        REQUIRE(batch.Commands().size() == 2);
+        REQUIRE(batch.Commands().back().mesh.has_value());
+        REQUIRE(batch.Commands().back().mesh->asset == f.secondMesh->asset);
+        const auto before = f.target.Snapshot().Value();
+        std::array receipts{*f.mesh, *f.secondMesh};
+        auto context = f.Context();
+        context.currentMeshAssets = receipts;
+        const auto bake = [&] {
+            return BakePCGSceneOutputs(f.graph, f.graphCapture, f.target, batch, context);
+        };
+        ++receipts.back().dependency.revision;
+        const auto rejected = bake();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == PCGErrors::GenerationPlanStale.code.Value());
+        const auto untouched = CapturePCGSceneBakeTarget(f.target, f.binding).Value();
+        CHECK(untouched.generated.empty());
+        CHECK(untouched.mappings.empty());
+        CHECK(untouched.authored.revision == before.revision);
+        CHECK(untouched.authored.dirty == before.dirty);
+        CHECK(Bytes(untouched.authored) == Bytes(before));
+        CHECK(f.target.Replay(Fence(untouched.authored), false).HasError());
+
+        receipts.back() = *f.secondMesh;
+        const auto retry = bake();
+        REQUIRE(retry.HasValue());
+        REQUIRE(retry.Value().target.committed);
+        const auto committed = CapturePCGSceneBakeTarget(f.target, f.binding).Value();
+        CHECK(committed.generated.size() == 2);
+        CHECK(committed.mappings.size() == 2);
+        REQUIRE(committed.authored.objects.size() == 3);
+        CHECK(committed.authored.objects[1].meshAsset == f.mesh->asset);
+        CHECK(committed.authored.objects[2].meshAsset == f.secondMesh->asset);
+        REQUIRE(f.target.Replay(Fence(committed.authored), false).HasValue());
+        const auto undone = f.target.Snapshot().Value();
+        CHECK(Bytes(undone) == Bytes(before));
+        CHECK(f.target.Replay(Fence(undone), false).HasError());
+        REQUIRE(f.target.Replay(Fence(undone), true).HasValue());
+        CHECK(Bytes(f.target.Snapshot().Value()) == Bytes(committed.authored));
     }
 
     TEST_CASE("Offline PCG rejects a previous graph seed even with current dependency stamps", "[pcg][bake][generation]") {
