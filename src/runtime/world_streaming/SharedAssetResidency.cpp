@@ -13,6 +13,11 @@ namespace Horo::WorldStreaming {
             return Result<T>::Failure(MakeError(descriptor));
         }
 
+        /** @brief Advance an issued lease or charge identity, reserving zero for exhaustion. */
+        [[nodiscard]] std::uint64_t NextIdentityValue(std::uint64_t issued) noexcept {
+            return issued == std::numeric_limits<std::uint64_t>::max() ? 0 : issued + 1;
+        }
+
         /** @brief Checks every independent charge axis before any ledger mutation. */
         [[nodiscard]] bool Fits(const std::array<std::uint64_t, StreamingBudgetDimensionCount> &charged,
                                 const StreamingBudgetAmounts &capacity, const StreamingBudgetAmounts &cost) {
@@ -157,10 +162,10 @@ namespace Horo::WorldStreaming {
         if (charge.Value().isNew) {
             entries_.push_back({.key = key, .id = chargeId, .cost = residentCost, .retiring = false});
             ApplyCharge(charged_, residentCost, false);
-            nextChargeValue_ = nextChargeValue_ == std::numeric_limits<std::uint64_t>::max() ? 0 : nextChargeValue_ + 1;
+            nextChargeValue_ = NextIdentityValue(nextChargeValue_);
         }
         leases_.push_back(lease);
-        nextLeaseValue_ = nextLeaseValue_ == std::numeric_limits<std::uint64_t>::max() ? 0 : nextLeaseValue_ + 1;
+        nextLeaseValue_ = NextIdentityValue(nextLeaseValue_);
         return Result<SharedAssetLease>::Success(lease);
     }
 

@@ -239,6 +239,29 @@ namespace Horo::WorldStreaming {
                 RequireError(Acquire(ledger, Key(), 40, Consumer(generation)), WorldStreamingErrors::SharedAssetLifecycleUnavailable);
         }
 
+        TEST_CASE("Cancelled cell and provider leases share their charge with a successor under pressure",
+                  "[unit][world_streaming][shared_asset]") {
+            auto ledger = Ledger(5, 1, {1, 2, Cost(40)});
+            const auto cell = Acquire(ledger, Key(), 40, Consumer()).Value();
+            const auto provider = Acquire(ledger, Key(), 40, Consumer(1, IdentityFrom<StreamingRuntimeServiceId>(7))).Value();
+            REQUIRE(ledger.CancelAttempt(cell.consumer.fence).HasValue());
+            RequireError(Acquire(ledger, Key(), 40, cell.consumer), WorldStreamingErrors::SharedAssetLifecycleUnavailable);
+            RequireError(Acquire(ledger, Key(), 40, provider.consumer), WorldStreamingErrors::SharedAssetLifecycleUnavailable);
+            RequireError(Acquire(ledger, Key(), 40, Consumer(2)), WorldStreamingErrors::SharedAssetCapacityExceeded);
+            CHECK(ledger.LeaseCount() == 2);
+            REQUIRE(ledger.Release(cell).HasValue());
+            const auto successor = Acquire(ledger, Key(), 40, Consumer(2)).Value();
+            CHECK(successor.id.Value() == provider.id.Value() + 1);
+            CHECK(successor.charge == cell.charge);
+            REQUIRE(ledger.Release(provider).HasValue());
+            RequireError(ledger.BeginRetire(Key(), cell.charge), WorldStreamingErrors::SharedAssetLifecycleUnavailable);
+            REQUIRE(ledger.Release(successor).HasValue());
+            const auto retirement = ledger.BeginRetire(Key(), successor.charge).Value();
+            CHECK(CpuCharge(ledger) == 40);
+            REQUIRE(ledger.AcknowledgeRetired(retirement).HasValue());
+            CHECK(CpuCharge(ledger) == 0);
+        }
+
         TEST_CASE("Cancelled generation ranges preserve gaps and other cells at capacity", "[unit][world_streaming][shared_asset]") {
             auto ledger = Ledger(5, 1, {1, 2, Cost(40)});
             constexpr auto last = std::numeric_limits<std::uint64_t>::max();
