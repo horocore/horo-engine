@@ -321,6 +321,22 @@ namespace Horo::PlatformServices {
         CheckFieldError(CookPlatformProviderManifest(fixture.Input()), PlatformProviderManifestCookErrors::StaleGeneration, row.source);
     }
 
+    TEST_CASE("Manifest diagnostic byte limits preserve whole UTF-8 scalars across retry", "[platform-services][manifest-cook]") {
+        Fixture fixture;
+        const auto clean = CookPlatformProviderManifest(fixture.Input());
+        REQUIRE(clean.HasValue());
+        auto &source = fixture.mappings.front().source;
+        source.assign(254, 'a');
+        source += "\xc4";
+        CheckFieldError(CookPlatformProviderManifest(fixture.Input()), PlatformProviderManifestCookErrors::InvalidInput, "mappings.source");
+        source += "\xb0";
+        const auto accepted = CookPlatformProviderManifest(fixture.Input());
+        REQUIRE(accepted.HasValue());
+        CHECK(accepted.Value().generationFingerprint == clean.Value().generationFingerprint);
+        source += 'b';
+        CheckFieldError(CookPlatformProviderManifest(fixture.Input()), PlatformProviderManifestCookErrors::InvalidInput, "mappings.source");
+    }
+
     TEST_CASE("Cook fails closed for stale project, cancellation and explicit Null", "[platform-services][manifest-cook]") {
         Fixture fixture;
         const auto otherConfiguration = BuildConfiguration(true, "project.other");

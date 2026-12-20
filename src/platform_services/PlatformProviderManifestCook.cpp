@@ -131,12 +131,16 @@ namespace Horo::PlatformServices {
             return std::format("platform_services.ids.json:{}:{}", static_cast<unsigned>(entry.kind), entry.canonicalKey);
         }
 
+        /** @brief Require a bounded single-line diagnostic location before exposing the authored source. */
+        [[nodiscard]] bool ValidMappingSource(std::string_view source) noexcept {
+            using namespace std::string_view_literals;
+            return !source.empty() && source.size() <= MaximumSourceBytes && source.find_first_of("\0\r\n"sv) == std::string_view::npos &&
+                   IsValidUtf8ScalarSequence(source);
+        }
+
         [[nodiscard]] Result<void> CheckMappingRow(const PlatformProviderManifestCookInput &input, const PlatformProviderId selected,
                                                    const PlatformCookMapping &row) {
-            if (row.source.empty() || row.source.size() > MaximumSourceBytes || !IsValidUtf8ScalarSequence(row.source) ||
-                std::ranges::any_of(row.source, [](const char byte) {
-                return byte == '\0' || byte == '\r' || byte == '\n';
-            }))
+            if (!ValidMappingSource(row.source))
                 return Result<void>::Failure(MakeDiagnostic(PlatformProviderManifestCookErrors::InvalidInput, "mappings.source",
                                                             "Mapping source must be bounded, nonempty UTF-8 without NUL or line breaks."));
             const auto &mapping = row.evidence;
