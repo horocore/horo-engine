@@ -1100,6 +1100,42 @@ namespace Horo::VirtualTexture {
         CHECK(slot.Drained());
     }
 
+    TEST_CASE("Rejected slot requests preserve the original pending update", "[vtx][qualification][slot]") {
+        ProviderFixture fixture;
+        Assets::MemoryAssetProvider source;
+        fixture.Publish(source);
+        const auto request = fixture.Selection();
+        PageProviderSlot slot{request.asset, fixture.limits, 65536};
+        auto pending = slot.Begin(request).Value();
+        auto foreign = request;
+        foreign.asset = Assets::AssetId::FromBytes({99});
+        foreign.profile.revision = 0;
+        CancellationSource stop;
+        stop.RequestCancellation();
+        const auto cancelled = slot.Begin(foreign, stop.Token());
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+        const auto rejected = slot.Begin(foreign);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == ImportErrors::InvalidSource.code.Value());
+        const auto busy = slot.Begin(request);
+        REQUIRE(busy.HasError());
+        CHECK(busy.ErrorValue().code.Value() == PageReadErrors::Busy.code.Value());
+
+        REQUIRE(pending.Prepare(source).HasValue());
+        const auto installed = slot.Commit(std::move(pending), request);
+        REQUIRE(installed.HasValue());
+        REQUIRE(slot.Current());
+        CHECK(slot.Current()->Identity() == installed.Value());
+        CHECK(slot.Current()->Load(request.asset, {}).HasValue());
+        CHECK(slot.Begin(request).HasValue());
+        slot.Shutdown();
+        const auto closed = slot.Begin(foreign, stop.Token());
+        REQUIRE(closed.HasError());
+        CHECK(closed.ErrorValue().code.Value() == PageReadErrors::Closed.code.Value());
+        CHECK(slot.Drained());
+    }
+
     TEST_CASE("Provider updates cannot outlive owner authority or strand admission", "[vtx][provider][slot]") {
         ProviderFixture fixture;
         Assets::MemoryAssetProvider selected;

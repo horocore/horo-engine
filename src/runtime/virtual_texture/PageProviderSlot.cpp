@@ -9,6 +9,16 @@
 
 namespace Horo::VirtualTexture {
     namespace {
+        /** @brief Check caller cancellation, slot ownership and selection policy before testing replacement pressure. */
+        Result<void> ValidateSlotSelection(const Assets::AssetId &asset, const PageProviderLimits &limits, const PageOpenRequest &selection,
+                                           const CancellationToken &cancellation) {
+            if (cancellation.IsCancellationRequested())
+                return Result<void>::Failure(MakeError(ExtractionCancelled));
+            if (selection.asset != asset)
+                return Result<void>::Failure(MakeError(ImportErrors::InvalidSource));
+            return Detail::ValidateSelection(selection, limits);
+        }
+
         /** @brief The manifest alone cannot authorize an installation after host policy changes. */
         bool SameSelection(const PageOpenRequest &a, const PageOpenRequest &b) noexcept {
             return a.asset == b.asset && a.generation == b.generation && a.dependencyFingerprint == b.dependencyFingerprint &&
@@ -65,12 +75,8 @@ namespace Horo::VirtualTexture {
         using Return = Result<PageProviderUpdate>;
         if (closed_)
             return Return::Failure(MakeError(PageReadErrors::Closed));
-        if (cancellation.IsCancellationRequested())
-            return Return::Failure(MakeError(ExtractionCancelled));
-        if (selection.asset != asset_)
-            return Return::Failure(MakeError(ImportErrors::InvalidSource));
-        if (const auto checked = Detail::ValidateSelection(selection, limits_); checked.HasError())
-            return Return::Failure(checked.ErrorValue());
+        if (auto checked = ValidateSlotSelection(asset_, limits_, selection, cancellation); checked.HasError())
+            return Return::Failure(std::move(checked).ErrorValue());
         if (!pending_.expired() || !retiring_.expired())
             return Return::Failure(MakeError(PageReadErrors::Busy, "Release the previous update or retired page reads."));
         const auto reserved = active_ ? active_->RetainedEnvelopeBytes() : 0;
