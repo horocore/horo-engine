@@ -1,6 +1,6 @@
 const buildFiles = new Set([
   'CMakeLists.txt', 'CMakePresets.json', '.github/workflows/ci.yml',
-  'scripts/qualify_network_release.py', 'tests/python/test_qualify_network_release.py',
+  'scripts/qualify_network_release.py', 'tests/python/test_qualify_network_release.py', 'tests/python/test_network_product_interrupt.py',
   '.github/scripts/network_changes.js', 'tests/cmake/HoroCiSuites.cmake',
   'tests/support/AssertNetworkTransportLinkage.cmake', 'tests/javascript/network-changes.test.js',
   'src/application/project/NetworkSettingsTargets.cmake',
