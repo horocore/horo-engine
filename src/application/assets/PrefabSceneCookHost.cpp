@@ -141,29 +141,28 @@ namespace Horo::Application {
                 return Result<Assets::AssetCookReport>::Failure(MakeError(PrefabSceneCookErrors::Invalid));
             if (const auto limits = Prefab::PrefabLimitProfile::Create(request.prefabPolicy); limits.HasError())
                 return Result<Assets::AssetCookReport>::Failure(limits.ErrorValue());
-            auto attempt = request.assets.newPublicationOperationId();
+            // Freeze the validated target, roots and limits before invoking host code.
+            auto effective = request;
+            auto attempt = effective.assets.newPublicationOperationId();
             if (attempt.HasError())
                 return Result<Assets::AssetCookReport>::Failure(attempt.ErrorValue());
-            if (auto projectLease =
-                    mutations_.TryAcquire({request.assets.sourceRoot, Editor::ProjectMutationOwner::Asset, attempt.Value().ToString()});
-                projectLease.HasError())
+            auto projectLease =
+                mutations_.TryAcquire({effective.assets.sourceRoot, Editor::ProjectMutationOwner::Asset, attempt.Value().ToString()});
+            if (projectLease.HasError())
                 return Result<Assets::AssetCookReport>::Failure(projectLease.ErrorValue());
-            else {
-                const auto settings = LoadPrefabProjectSettings(request.assets.sourceRoot);
-                if (settings.HasError())
-                    return Result<Assets::AssetCookReport>::Failure(settings.ErrorValue());
-                auto values = PrefabPolicyFieldValues(request.prefabPolicy);
-                const auto projectValues = PrefabPolicyFieldValues(settings.Value().settings->Limits().Policy());
-                for (std::size_t index = 0; index < values.size(); ++index)
-                    values[index] = std::min(values[index], projectValues[index]);
-                const auto validated = ValidatePrefabPolicyValues(values);
-                if (!validated.profile)
-                    return Result<Assets::AssetCookReport>::Failure(MakeError(Prefab::PrefabErrors::LimitProfileInvalid));
-                auto effective = request;
-                effective.prefabPolicy = validated.profile->Policy();
-                return CookWithProjectLease(effective, *validated.profile, settings.Value().identity, cancellation, releasePlan,
-                                            diagnostics, std::move(projectLease).Value());
-            }
+            const auto settings = LoadPrefabProjectSettings(effective.assets.sourceRoot);
+            if (settings.HasError())
+                return Result<Assets::AssetCookReport>::Failure(settings.ErrorValue());
+            auto values = PrefabPolicyFieldValues(effective.prefabPolicy);
+            const auto projectValues = PrefabPolicyFieldValues(settings.Value().settings->Limits().Policy());
+            for (std::size_t index = 0; index < values.size(); ++index)
+                values[index] = std::min(values[index], projectValues[index]);
+            const auto validated = ValidatePrefabPolicyValues(values);
+            if (!validated.profile)
+                return Result<Assets::AssetCookReport>::Failure(MakeError(Prefab::PrefabErrors::LimitProfileInvalid));
+            effective.prefabPolicy = validated.profile->Policy();
+            return CookWithProjectLease(effective, *validated.profile, settings.Value().identity, cancellation, releasePlan, diagnostics,
+                                        std::move(projectLease).Value());
         }();
         if (result.HasError()) {
             diagnostics.Fail(result.ErrorValue());
