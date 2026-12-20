@@ -8,6 +8,25 @@
 
 namespace Horo::Prefab {
     namespace {
+        /** @brief Reject stale inputs and oversized work before resolving objects or staging dependency roles. */
+        [[nodiscard]] Result<void> ValidateCookRequest(const PrefabSourceResolverSnapshot &sources,
+                                                       const Assets::AssetRegistrySnapshot &registry, std::size_t resourceCount,
+                                                       const AssetCookTargetId &target, const PrefabLimitProfile &limits,
+                                                       const PrefabTemplateCookOptions &options) {
+            if (options.cancellation.IsCancellationRequested())
+                return Result<void>::Failure(MakeError(PrefabErrors::Cancelled));
+            if (!target.IsValid())
+                return Result<void>::Failure(MakeError(AssetCookTargetErrors::Invalid));
+            if (!sources.DependencyGraph().SharesPublication(registry))
+                return Result<void>::Failure(MakeError(PrefabErrors::ResolutionStale));
+            if (resourceCount > limits.Policy().maximumReferencedAssets || resourceCount > options.resourceLimits.maximumAssets)
+                return Result<void>::Failure(MakeError(PrefabErrors::ReferenceCountExceeded));
+            // Repeated roles merge in the closure, but each still requires projection work and staging.
+            if (options.projectedResourceDependencies.size() > limits.MaximumExpansionWorkItems())
+                return Result<void>::Failure(MakeError(PrefabErrors::WorkBudgetExceeded));
+            return Result<void>::Success();
+        }
+
         /** @brief Admits exactly one captured canonical resource and computes its
          * actual full-envelope digest. */
         [[nodiscard]] Result<CookedPrefabDependency> ResourceDependency(const Assets::AssetDependency &node,
@@ -131,17 +150,8 @@ namespace Horo::Prefab {
                                             const PrefabTemplateCookOptions &options) {
         PrefabMetricOperation observation{sources.Metrics(), PrefabMetricPhase::Cook};
         auto result = [&]() {
-            if (options.cancellation.IsCancellationRequested())
-                return Result<CookedPrefab>::Failure(MakeError(PrefabErrors::Cancelled));
-            if (!target.IsValid())
-                return Result<CookedPrefab>::Failure(MakeError(AssetCookTargetErrors::Invalid));
-            if (!sources.DependencyGraph().SharesPublication(registry))
-                return Result<CookedPrefab>::Failure(MakeError(PrefabErrors::ResolutionStale));
-            if (resources.size() > limits.Policy().maximumReferencedAssets || resources.size() > options.resourceLimits.maximumAssets)
-                return Result<CookedPrefab>::Failure(MakeError(PrefabErrors::ReferenceCountExceeded));
-            // Repeated roles merge in the closure, but each still requires projection work and staging.
-            if (options.projectedResourceDependencies.size() > limits.MaximumExpansionWorkItems())
-                return Result<CookedPrefab>::Failure(MakeError(PrefabErrors::WorkBudgetExceeded));
+            if (auto valid = ValidateCookRequest(sources, registry, resources.size(), target, limits, options); valid.HasError())
+                return Result<CookedPrefab>::Failure(std::move(valid).ErrorValue());
             auto candidate = sources.Resolve(root, PrefabInstanceId::Create(1).Value(), limits, options.cancellation);
             if (candidate.HasError())
                 return Result<CookedPrefab>::Failure(candidate.ErrorValue());
