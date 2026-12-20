@@ -792,6 +792,30 @@ TEST_CASE("AssetImportModal propagates operation cancellation through direct and
         REQUIRE(modal.ImportSingleItem(0, {}).HasError());
         CHECK_FALSE(std::filesystem::exists(target));
     }
+    SECTION("deferred publication observes the caller's cancellation scope") {
+        std::filesystem::create_directories(target.parent_path());
+        std::ofstream{target} << "original";
+        CancellationSource caller;
+        REQUIRE(modal.ImportSingleItem(0, caller.Token()).HasValue());
+        REQUIRE(modal.HasPendingConflicts());
+        REQUIRE(modal.CurrentConflict().snapshotIndex == 0);
+        SECTION("cancel before resolving the conflict") {
+            caller.RequestCancellation();
+            modal.ResolveCurrentConflict(AssetImportModal::ConflictChoice::Overwrite, false);
+            CHECK(storage->capturedRoot.empty());
+        }
+        SECTION("cancel during the deferred commit") {
+            storage->beforeCommit = [&] {
+                caller.RequestCancellation();
+            };
+            modal.ResolveCurrentConflict(AssetImportModal::ConflictChoice::Overwrite, false);
+            CHECK_FALSE(storage->capturedRoot.empty());
+        }
+        CHECK_FALSE(modal.HasPendingConflicts());
+        std::string contents;
+        std::ifstream{target} >> contents;
+        CHECK(contents == "original");
+    }
     SECTION("operation cancellation while awaiting conflict resolution") {
         std::filesystem::create_directories(target.parent_path());
         std::ofstream{target} << "original";

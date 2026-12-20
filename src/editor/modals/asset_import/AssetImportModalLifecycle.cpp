@@ -798,7 +798,7 @@ namespace Horo::Editor {
             conflict.assetName = commitItem.displayName + "." + commitItem.sourceExtension;
             conflict.conflictDescription = "An asset with this name already exists.";
             conflict.snapshotIndex = index;
-            m_conflictQueue.push_back(std::move(conflict));
+            m_conflictQueue.push_back({std::move(conflict), operationCancellation});
             LOG_INFO("editor.asset_import", "Conflict detected for %s — queued for resolution", commitItem.displayName.c_str());
             if (m_operationStore != nullptr && m_visibleOperationId.has_value())
                 static_cast<void>(
@@ -896,8 +896,7 @@ namespace Horo::Editor {
     }
 
     bool AssetImportModal::CommitCurrentItem(const Assets::AssetImportItem &item, const ConflictChoice choice,
-                                             [[maybe_unused]] bool applyAll) {
-        const auto cancellation = m_operationCancellation ? m_operationCancellation->Token() : CancellationToken{};
+                                             const CancellationToken cancellation) {
         if (cancellation.IsCancellationRequested()) {
             FailVisibleOperation(MakeError(GuiLive::HostSymbol<&Assets::AssetSourceErrors::Cancelled>()), "commit");
             return false;
@@ -969,9 +968,8 @@ namespace Horo::Editor {
             m_applyAllChoice = choice;
 
         const auto &conflict = m_conflictQueue[m_conflictCursor];
-        const auto &item = m_snapshot.items[conflict.snapshotIndex];
-        const std::size_t completedIndex = conflict.snapshotIndex;
-        const bool resolved = CommitCurrentItem(item, choice, applyAll);
+        const std::size_t completedIndex = conflict.item.snapshotIndex;
+        const bool resolved = CommitCurrentItem(m_snapshot.items[completedIndex], choice, conflict.cancellation);
 
         ++m_conflictCursor;
         if (m_conflictCursor >= m_conflictQueue.size()) {

@@ -294,7 +294,7 @@ namespace Horo::Editor {
 
         /** @brief Returns the current conflict (front of queue). */
         [[nodiscard]] const ConflictItem &CurrentConflict() const {
-            return m_conflictQueue[m_conflictCursor];
+            return m_conflictQueue[m_conflictCursor].item;
         }
 
         /** @brief True when there are remaining conflicts after the current one. */
@@ -314,7 +314,7 @@ namespace Horo::Editor {
         bool WouldConflict(const Assets::AssetImportItem &item) const;
 
         /** @brief Commits or explicitly skips one conflicted item. */
-        [[nodiscard]] bool CommitCurrentItem(const Assets::AssetImportItem &item, ConflictChoice choice, bool applyAll);
+        [[nodiscard]] bool CommitCurrentItem(const Assets::AssetImportItem &item, ConflictChoice choice, CancellationToken cancellation);
 
         /** @brief Records one terminal item result and completes the visible operation when the queue is finished. */
         void MarkItemCompleted(std::size_t index);
@@ -357,8 +357,13 @@ namespace Horo::Editor {
         std::vector<std::optional<std::uintmax_t>> m_sourceFileSizes;
         bool m_prepared{false};
 
-        // Conflict resolution popup state
-        std::vector<ConflictItem> m_conflictQueue;
+        /** @brief Retain the original caller and operation cancellation scopes until the pending choice is resolved. */
+        struct PendingConflict {
+            ConflictItem item;
+            CancellationToken cancellation;
+        };
+
+        std::vector<PendingConflict> m_conflictQueue;
         std::size_t m_conflictCursor{0};
         ConflictChoice m_applyAllChoice{ConflictChoice::Skip};
 
