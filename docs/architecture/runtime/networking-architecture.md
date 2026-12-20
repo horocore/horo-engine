@@ -1459,8 +1459,10 @@ one isolated simulated Preview link, maps its scope to the debugger's process
 and session, and constructs the control for that activation. Consume at most one
 request before the next network tick with `ApplyPending`. A successful call
 already advances the scenario. Otherwise handle the error without advancing a
-replacement link. Publish fresh evidence before submitting again. The owner
-retains only the last 16 audit outcomes. Revoke before unbinding or replacing
+replacement link. A scenario revision changed by an independent owner edit
+retires the control on its next drain. Create a new control for that revision.
+A mistimed command can retry on the existing control after a fresh publication.
+The owner retains only the last 16 audit outcomes. Revoke before unbinding or replacing
 any dependency. No replay seed, transport capacity, endpoint or credentials are
 accepted through the commands.
 

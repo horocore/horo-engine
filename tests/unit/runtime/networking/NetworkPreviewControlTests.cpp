@@ -360,6 +360,59 @@ namespace Horo::Application::Internal {
         REQUIRE(scenario.Advance(descriptor.scope, 1, events).HasValue());
     }
 
+    TEST_CASE_METHOD(PreviewFixture, "Preview control retires on a superseding owner edit but survives a mistimed drain",
+                     "[network][preview]") {
+        auto scenario = NetworkChaosScenario::Create(descriptor).Value();
+        NetworkPreviewControl control{service, scenario, grant};
+        const auto revision = service.Query().snapshot.revision;
+        REQUIRE(control.Submit(source, revision, NetworkPreviewAction::Blackout));
+
+        SECTION("an independent owner edit invalidates the pinned revision on the same live connection") {
+            const NetworkPreviewConditionCommand edit{grant.scope, grant.connection, descriptor.revision, 1,
+                                                      NetworkConditionPresets::Clear};
+            REQUIRE(scenario.AdvancePreview(grant, edit, events).HasValue());
+            REQUIRE(scenario.AcceptsPreviewGrant(grant));
+            const auto rejected = control.ApplyPending(grant, 2, events);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == NetworkChaosErrors::StaleScope.code.Value());
+            const auto status = control.Status();
+            CHECK_FALSE(status.enabled);
+            CHECK_FALSE(status.pending);
+            REQUIRE(status.audit.size == 2);
+            CHECK(status.audit.records[0].outcome == NetworkPreviewOutcome::Queued);
+            const auto &denied = status.audit.records[1];
+            CHECK(denied.outcome == NetworkPreviewOutcome::Denied);
+            CHECK(denied.action == NetworkPreviewAction::Blackout);
+            CHECK(denied.revision == revision);
+            CHECK(denied.tick == 2);
+            CHECK(control.ApplyPending(grant, 2, events).HasError());
+            CHECK(control.Status().audit.size == 2);
+            CHECK(scenario.Evidence().tick == 1);
+            CHECK(scenario.Descriptor().revision == descriptor.revision + 1);
+            CHECK(scenario.Descriptor().timeline.size() == 1);
+
+            REQUIRE(service.Publish(source));
+            const auto current = service.Query().snapshot.revision;
+            CHECK_FALSE(control.Submit(source, current, NetworkPreviewAction::Blackout));
+            NetworkPreviewControl replacement{service, scenario, grant};
+            REQUIRE(replacement.Submit(source, current, NetworkPreviewAction::Blackout));
+            REQUIRE(replacement.ApplyPending(grant, 2, events).HasValue());
+            CHECK(scenario.Evidence().tick == 2);
+        }
+
+        SECTION("a skipped tick is retryable with a new publication on the original control") {
+            REQUIRE(control.ApplyPending(grant, 2, events).HasError());
+            const auto status = control.Status();
+            CHECK(status.enabled);
+            CHECK_FALSE(status.pending);
+            REQUIRE(status.audit.size == 2);
+            CHECK(status.audit.records[1].outcome == NetworkPreviewOutcome::Failed);
+            REQUIRE(service.Publish(source));
+            REQUIRE(control.Submit(source, service.Query().snapshot.revision, NetworkPreviewAction::Blackout));
+            REQUIRE(control.ApplyPending(grant, 1, events).HasValue());
+        }
+    }
+
     TEST_CASE_METHOD(PreviewFixture, "Test-only links cannot acquire interactive preview authority", "[network][preview]") {
         descriptor.profile = NetworkChaosProfile::Test;
         auto scenario = NetworkChaosScenario::Create(descriptor).Value();
