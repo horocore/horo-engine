@@ -345,6 +345,35 @@ TEST_CASE("Variant preflight admits the exact eight-edge boundary and rejects th
     CHECK(Speed(accepted, Object()) == 10.0);
 }
 
+TEST_CASE("Variant layer work exhaustion retains the complete dependency path", "[prefab][override][budget][diagnostics]") {
+    using namespace Horo::Prefab;
+    using namespace LayerTest;
+    Graph graph;
+    graph.AddVariant(92, 91, Revision(1), graph.Assign(Asset(), Property(), 3.0));
+    graph.AddVariant(93, 92, Revision(92), graph.Assign(Id(92), Property(), 4.0));
+    const auto limits = Take(PrefabLimitProfile::Create({.maximumObjectCount = 1,
+                                                         .maximumComponentsPerObject = 1,
+                                                         .maximumReferencedAssets = 1,
+                                                         .maximumDirectNestedPlacements = 1,
+                                                         .maximumVariantInheritanceDepth = 2,
+                                                         .maximumNestedPrefabDepth = 1,
+                                                         .maximumOverrideRecords = 1,
+                                                         .maximumConflictAndOrphanRecords = 1,
+                                                         .maximumPropertyPathSegments = 1,
+                                                         .maximumBindingUses = 1}));
+    const auto snapshot = graph.Snapshot();
+    const auto instance = PrefabInstanceId::Create(9).Value();
+    const auto rejected = snapshot.ResolveOverrides(Id(93), instance, limits);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::WorkBudgetExceeded.code.Value());
+    const auto &edges = rejected.ErrorValue().diagnostics;
+    REQUIRE(edges.size() == 2);
+    CHECK(edges[0].message == "VariantParent " + Id(93).ToString() + " -> " + Id(92).ToString());
+    CHECK(edges[1].message == "VariantParent " + Id(92).ToString() + " -> " + Asset().ToString());
+    const auto retry = Take(snapshot.Resolve(Id(93), instance, Limits()));
+    CHECK(Speed(retry, Object()) == 4.0);
+}
+
 TEST_CASE("A variant cycle below the root retains the full path in either source order", "[prefab][override][cycle]") {
     using namespace Horo::Prefab;
     using namespace LayerTest;
