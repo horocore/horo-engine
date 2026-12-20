@@ -49,6 +49,8 @@ namespace Horo::VirtualTexture {
                 return Return::Failure(MakeError(ImportErrors::Stale));
             if (entry.consumer.cancellation.IsCancellationRequested())
                 continue;
+            if (auto valid = provider.ValidateRead(entry.scope.request); valid.HasError())
+                return Return::Failure(std::move(valid).ErrorValue());
             if (entry.scope.request.maximumResultBytes > allowance.decodedBytes) {
                 deferred = true;
                 continue;

@@ -70,6 +70,30 @@ namespace Horo::VirtualTexture {
         std::atomic<std::size_t> outstanding{};
         std::atomic<bool> closed{};
 
+        /** @brief Validates a request without charging a slot. The caller pins state while using the returned range. */
+        static Result<const PageRange *> Lookup(const std::shared_ptr<State> &state, const PageReadRequest &request,
+                                                const CancellationToken &cancellation = {}) {
+            using Return = Result<const PageRange *>;
+            if (!state || state->closed.load())
+                return Return::Failure(MakeError(PageReadErrors::Closed));
+            if (cancellation.IsCancellationRequested())
+                return Return::Failure(MakeError(ExtractionCancelled));
+            const auto &image = *state->generation;
+            if (!request.operation || !request.generation.SharesOwner(state))
+                return Return::Failure(MakeError(ImportErrors::Stale, "Check the operation ID and live provider identity."));
+            if (image.encoding.PageBytes() > request.maximumResultBytes)
+                return Return::Failure(MakeError(ImportErrors::Capacity));
+            const auto order = [](PageCoordinate page) {
+                return std::tuple{page.mip, page.y, page.x};
+            };
+            const auto found = std::ranges::lower_bound(image.pages, order(request.page), {}, [&](const PageRange &range) {
+                return order(range.coordinate);
+            });
+            if (found == image.pages.end() || found->coordinate != request.page)
+                return Return::Failure(MakeError(PageReadErrors::Missing));
+            return Return::Success(&*found);
+        }
+
         /** @brief Nonblocking shared admission for page reservations and complete artifact loads. */
         bool Acquire() noexcept {
             auto active = outstanding.load();
@@ -327,34 +351,29 @@ namespace Horo::VirtualTexture {
         }
     }
 
+    /** @copydoc PageProvider::ValidateRead */
+    Result<void> PageProvider::ValidateRead(const PageReadRequest &request) const {
+        const auto state = AcquireState();
+        auto range = State::Lookup(state, request);
+        if (range.HasError())
+            return Result<void>::Failure(std::move(range).ErrorValue());
+        return Result<void>::Success();
+    }
+
     /** @copydoc PageProvider::BeginRead */
     Result<PageReadHandle> PageProvider::BeginRead(PageReadRequest request, CancellationToken cancellation) const {
         using Return = Result<PageReadHandle>;
         const auto state = AcquireState();
-        if (!state || state->closed.load())
-            return Return::Failure(MakeError(PageReadErrors::Closed));
-        if (cancellation.IsCancellationRequested())
-            return Return::Failure(MakeError(ExtractionCancelled));
-        const auto &generation = *state->generation;
-        if (!request.operation || !request.generation.SharesOwner(state))
-            return Return::Failure(MakeError(ImportErrors::Stale, "Check the operation ID and live provider identity."));
-        if (generation.encoding.PageBytes() > request.maximumResultBytes)
-            return Return::Failure(MakeError(ImportErrors::Capacity));
-        const auto order = [](PageCoordinate page) {
-            return std::tuple{page.mip, page.y, page.x};
-        };
-        const auto found = std::ranges::lower_bound(generation.pages, order(request.page), {}, [&](const PageRange &range) {
-            return order(range.coordinate);
-        });
-        if (found == generation.pages.end() || found->coordinate != request.page)
-            return Return::Failure(MakeError(PageReadErrors::Missing));
+        auto range = State::Lookup(state, request, cancellation);
+        if (range.HasError())
+            return Return::Failure(std::move(range).ErrorValue());
         try {
             auto reservation = std::make_unique<PageReadHandle::Reservation>();
             if (!state->Acquire())
                 return Return::Failure(MakeError(PageReadErrors::Busy));
             reservation->owner = state;
             reservation->request = request;
-            reservation->range = &*found;
+            reservation->range = range.Value();
             reservation->cancellation = std::move(cancellation);
             if (state->closed.load())
                 return Return::Failure(MakeError(PageReadErrors::Closed));

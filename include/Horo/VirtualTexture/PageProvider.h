@@ -217,6 +217,13 @@ namespace Horo::VirtualTexture {
         [[nodiscard]] Result<TextureDescriptor> Describe(const TextureReference &reference, TextureTier admitted) const;
 
         /**
+         * @brief Checks one pending page against the current generation without reserving provider capacity.
+         * @param request Exact generation, coordinates, operation and decoded byte ceiling.
+         * @return Success for a readable page or a typed rejection. BeginRead rechecks before admission.
+         */
+        [[nodiscard]] Result<void> ValidateRead(const PageReadRequest &request) const;
+
+        /**
          * @brief Reserves one exact page without decoding or waiting for worker capacity.
          * @param request Generation, coordinates, operation and limit copied for the worker.
          * @param cancellation Shared stop signal retained by the handle.

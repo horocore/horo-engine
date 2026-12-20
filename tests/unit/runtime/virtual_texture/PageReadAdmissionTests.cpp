@@ -113,6 +113,44 @@ namespace Horo::VirtualTexture {
         CHECK(f.provider->BeginRead(f.pending.front().scope.request).HasValue());
     }
 
+    TEST_CASE("Page dispatch validates every live page before scheduling the winner", "[vtx][admission]") {
+        AdmissionFixture f;
+        auto &tail = f.pending.back().scope.request;
+        const auto original = tail;
+        auto expected = PageReadErrors::Missing.code.Value();
+        SECTION("missing page beyond the last valid coordinate") {
+            ++tail.page.x;
+        }
+        SECTION("decoded bytes cannot fit the last request") {
+            --tail.maximumResultBytes;
+            expected = ImportErrors::Capacity.code.Value();
+        }
+        const auto rejected = f.Dispatch();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == expected);
+        CHECK(f.jobs.AdmissionSnapshot().queued[2] == 0);
+        CHECK(f.provider->BeginRead(f.pending.front().scope.request).HasValue());
+
+        tail = original;
+        const auto retry = f.Dispatch();
+        REQUIRE(retry.HasValue());
+        REQUIRE(retry.Value());
+        CHECK(retry.Value()->index == 0);
+    }
+
+    TEST_CASE("Cancelled page coordinates do not block valid demand", "[vtx][admission]") {
+        AdmissionFixture f;
+        CancellationSource stop;
+        stop.RequestCancellation();
+        auto &tail = f.pending.back();
+        ++tail.scope.request.page.x;
+        tail.consumer.cancellation = stop.Token();
+        const auto dispatch = f.Dispatch();
+        REQUIRE(dispatch.HasValue());
+        REQUIRE(dispatch.Value());
+        CHECK(dispatch.Value()->index == 0);
+    }
+
     TEST_CASE("Cancelled demand and scheduler backpressure do not leak a page reservation", "[vtx][admission]") {
         AdmissionFixture f;
         CancellationSource stop;
