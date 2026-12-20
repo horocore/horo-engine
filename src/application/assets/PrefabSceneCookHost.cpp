@@ -123,7 +123,7 @@ namespace Horo::Application {
 
     /** @copydoc PrefabSceneCookHost::CookImpl */
     Result<Assets::AssetCookReport> PrefabSceneCookHost::CookImpl(const PrefabSceneCookRequest &request,
-                                                                  const CancellationToken &cancellation,
+                                                                  const CancellationToken cancellation,
                                                                   const Release::ReleaseExecutionPlan *releasePlan) {
         if (request.failedSource)
             request.failedSource->reset();
@@ -146,6 +146,8 @@ namespace Horo::Application {
             auto attempt = effective.assets.newPublicationOperationId();
             if (attempt.HasError())
                 return Result<Assets::AssetCookReport>::Failure(attempt.ErrorValue());
+            if (cancellation.IsCancellationRequested())
+                return Result<Assets::AssetCookReport>::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
             auto projectLease =
                 mutations_.TryAcquire({effective.assets.sourceRoot, Editor::ProjectMutationOwner::Asset, attempt.Value().ToString()});
             if (projectLease.HasError())

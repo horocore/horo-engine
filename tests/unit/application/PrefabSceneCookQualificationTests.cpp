@@ -185,6 +185,36 @@ TEST_CASE("Prefab cook attributes failed cache writes and retains the previous g
     CHECK(retry.Value().generation.manifestDigest != previous.Value().generation.manifestDigest);
 }
 
+TEST_CASE("Cancellation during prefab admission precedes conflicting project work and permits a warm retry",
+          "[native][prefab-cook][qualification][host][lifecycle]") {
+    HostFixture fixture;
+    auto host = fixture.MakeHost();
+    const auto previous = host.Cook(fixture.request);
+    REQUIRE(previous.HasValue());
+    auto &assets = fixture.request.assets;
+    const auto nextPublication = assets.newPublicationOperationId;
+    CancellationSource stop;
+    auto caller = stop.Token();
+    assets.newPublicationOperationId = [&] {
+        stop.RequestCancellation();
+        caller = {};
+        return nextPublication();
+    };
+    {
+        auto competing = fixture.mutations.TryAcquire({fixture.project.dir.path, Editor::ProjectMutationOwner::Asset, "other-cook"});
+        REQUIRE(competing.HasValue());
+        const auto cancelled = host.Cook(fixture.request, caller);
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == Application::PrefabSceneCookErrors::Cancelled.code.Value());
+        fixture.AssertRetained(previous.Value().generation);
+    }
+    assets.newPublicationOperationId = nextPublication;
+    const auto retry = host.Cook(fixture.request, caller);
+    REQUIRE(retry.HasValue());
+    CHECK(retry.Value().cacheHits == previous.Value().generation.artifactCount);
+    CHECK(retry.Value().generation.manifestDigest == previous.Value().generation.manifestDigest);
+}
+
 TEST_CASE("Production repeated prefab cook retains generation across malformed boundary and stale completion failures",
           "[native][prefab-cook][qualification][host][lifecycle]") {
     HostFixture fixture;
