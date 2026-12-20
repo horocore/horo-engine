@@ -41,6 +41,7 @@ namespace Horo::PCG {
                                         Id<GenerationDependencyId>(99),
                                         {Id<GenerationLineageId>(1), Id<GeneratedSetId>(1), Id<GenerationCellId>(1)}};
             Editor::PCGDocumentSnapshot graphCapture{graph.Snapshot().Value()};
+            std::optional<PCGSceneMeshReceipt> mesh;
 
             PCGSceneBakeContext Context() const {
                 const auto now = target.Snapshot();
@@ -77,6 +78,11 @@ namespace Horo::PCG {
                                      {},
                                      {input.Value().id},
                                      {1, 65536, 65536, 65536}};
+                if (mesh) {
+                    intent.mesh = mesh;
+                    intent.desired.meshAsset = mesh->asset;
+                    delta.dependencies.push_back(mesh->dependency.id);
+                }
                 if (kind != PCGOutputDeltaKind::Create) {
                     REQUIRE(view.generated.size() == 1);
                     delta.priorContent = view.generated[0].content;
@@ -95,6 +101,8 @@ namespace Horo::PCG {
                                                      .validation = view.receipt,
                                                      .dependencies = {input.Value()},
                                                      .outputs = {delta}};
+                if (mesh)
+                    candidate.dependencies.push_back(mesh->dependency);
                 const PCGGenerationPlanContext planContext{PCGGenerationPlanAdmission::Accepting, view.receipt, view.generated, {}};
                 const auto plan = CreatePCGGenerationPlan(std::move(candidate), planContext);
                 REQUIRE(plan.HasValue());
@@ -156,6 +164,42 @@ namespace Horo::PCG {
         const auto undone = f.target.Snapshot().Value();
         CHECK(undone.objects.size() == 1);
         CHECK(f.target.Replay(Fence(undone), false).HasError());
+    }
+
+    TEST_CASE("Offline PCG bake rejects conflicting current receipts for a referenced mesh", "[pcg][bake][generation]") {
+        BakeFixture f;
+        const PCGSceneMeshReceipt expected{Doc::Asset(8), {Id<GenerationDependencyId>(100), 1, f.graphCapture.state}};
+        f.mesh = expected;
+        const auto batch = f.Batch();
+        const auto bake = [&](std::span<const PCGSceneMeshReceipt> receipts) {
+            auto context = f.Context();
+            context.currentMeshAssets = receipts;
+            return BakePCGSceneOutputs(f.graph, f.graphCapture, f.target, batch, context);
+        };
+        std::array conflicting{expected, expected};
+        SECTION("A replaced revision follows an exact match") {
+            ++conflicting.back().dependency.revision;
+        }
+        SECTION("A different digest precedes an exact match") {
+            conflicting.front().dependency.digest.bytes.front() ^= 1;
+        }
+        const auto before = f.target.Snapshot().Value();
+        const auto rejected = bake(conflicting);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == PCGErrors::GenerationPlanStale.code.Value());
+        const auto unchanged = f.target.Snapshot().Value();
+        CHECK(unchanged.revision == before.revision);
+        CHECK(Bytes(unchanged) == Bytes(before));
+        CHECK(f.target.Replay(Fence(unchanged), false).HasError());
+
+        const PCGSceneMeshReceipt other{Doc::Asset(7), {Id<GenerationDependencyId>(101), 2, f.graphCapture.state}};
+        const std::array current{other, expected, expected};
+        REQUIRE(bake(current).Value().target.committed);
+        CHECK(f.target.Snapshot().Value().objects.back().meshAsset == expected.asset);
+        CHECK(bake(conflicting).HasError());
+        CHECK_FALSE(bake(current).Value().target.committed);
+        REQUIRE(f.target.Replay(Fence(f.target.Snapshot().Value()), false).HasValue());
+        CHECK(Bytes(f.target.Snapshot().Value()) == Bytes(before));
     }
 
     TEST_CASE("Offline PCG rejects a previous graph seed even with current dependency stamps", "[pcg][bake][generation]") {
