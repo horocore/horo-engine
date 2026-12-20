@@ -144,6 +144,24 @@ namespace Horo::Terrain {
         RequireError(CookTerrainTiles(source, profile, {}, {}), TerrainTileCookErrors::LimitExceeded);
     }
 
+    TEST_CASE("Oversized projected identifiers cannot replace a verified terrain cook", "[terrain][cook][crs]") {
+        auto source = Source();
+        source.coordinates.projectedCrs = "EPSG:12345678901";
+        const auto prior = CookTerrainTiles(source, Profile(), {}, {});
+        REQUIRE(prior.HasValue());
+        REQUIRE(VerifyCookedTerrainTiles(prior.Value()).HasValue());
+
+        source.coordinates.projectedCrs.push_back('2');
+        RequireError(CookTerrainTiles(source, Profile(), {}, {}), TerrainTileCookErrors::InvalidSource);
+        RequireError(CookTerrainTiles(source, Profile(), {}, {}, &prior.Value()), TerrainTileCookErrors::InvalidSource);
+        REQUIRE(VerifyCookedTerrainTiles(prior.Value()).HasValue());
+
+        source.coordinates.projectedCrs.pop_back();
+        const auto retry = CookTerrainTiles(source, Profile(), {}, {}, &prior.Value());
+        REQUIRE(retry.HasValue());
+        CHECK(retry.Value().manifestDigest == prior.Value().manifestDigest);
+    }
+
     TEST_CASE("Cancellation and corrupt prior Terrain candidates never publish a new cook", "[terrain][cook]") {
         const auto source = Source();
         CancellationSource cancellation;
