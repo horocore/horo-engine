@@ -989,6 +989,17 @@ namespace {
         for (const auto &id : {base.id, templates.id})
             REQUIRE(ResolveAssetChunkMountOrder(alternatives, std::array{id, resources.id}, cooked.bytesDigest).HasValue());
         CHECK(prepare(alternatives).HasValue());
+
+        // The scene must not inherit the mesh selected earlier for the independent template base.
+        base.dependencies.clear();
+        const auto isolated = plan();
+        REQUIRE(ResolveAssetChunkMountOrder(isolated, std::array{templates.id, resources.id}, cooked.bytesDigest).HasValue());
+        REQUIRE(ResolveAssetChunkMountOrder(isolated, std::array{base.id}, cooked.bytesDigest).HasValue());
+        const auto missing = prepare(isolated);
+        REQUIRE(missing.HasError());
+        CHECK(missing.ErrorValue().code.Value() == Prefab::PrefabErrors::DependencyUnavailable.code.Value());
+        fixture.AssertRetained(frozen);
+        CHECK(prepare(alternatives).HasValue());
     }
 
     void CheckReleaseChunkDependencies(HostFixture &fixture, const Release::ReleaseCookedPayload &cooked, const AssetCookGeneration &frozen,

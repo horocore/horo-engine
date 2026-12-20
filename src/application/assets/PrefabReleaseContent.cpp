@@ -35,38 +35,20 @@ namespace Horo::Application {
                     return false;
                 available_.clear();
                 std::vector<const Chunk *> pending;
-                const auto enqueue = [&](const Chunk *chunk) {
-                    if (available_.insert(chunk).second)
-                        pending.push_back(chunk);
-                };
-                enqueue(owner->second);
+                Enqueue(owner->second, pending);
                 // Every player mount includes a base, even when optional chunks omit that explicit edge.
-                const auto *base = bases_.size() == 1 ? bases_.front() : nullptr;
-                if (base)
-                    enqueue(base);
-                std::optional<Sha256Digest> requiredBase;
+                MountRequirements mount;
+                if (bases_.size() == 1) {
+                    mount.base = bases_.front();
+                    Enqueue(mount.base, pending);
+                }
                 while (!pending.empty()) {
                     const auto *chunk = pending.back();
                     pending.pop_back();
-                    // Alternative bases may coexist in the plan, but a single mount can select only one.
-                    if (chunk->kind == Assets::AssetChunkKind::Base) {
-                        if (base && base != chunk)
-                            return false;
-                        base = chunk;
-                    }
-                    if (chunk->requiredBaseManifest) {
-                        if (requiredBase && requiredBase != chunk->requiredBaseManifest)
-                            return false;
-                        requiredBase = chunk->requiredBaseManifest;
-                    }
-                    for (const auto &id : chunk->dependencies) {
-                        const auto required = std::ranges::lower_bound(chunks_, id, {}, &Chunk::id);
-                        if (required == chunks_.end() || required->id != id || required->mountPriority > chunk->mountPriority)
-                            return false;
-                        enqueue(&*required);
-                    }
+                    if (!mount.Accept(*chunk) || !EnqueueDependencies(*chunk, pending))
+                        return false;
                 }
-                return !base || std::ranges::all_of(available_, [base](const Chunk *chunk) {
+                return !mount.base || std::ranges::all_of(available_, [base = mount.base](const Chunk *chunk) {
                     return chunk->mountPriority >= base->mountPriority;
                 });
             }
@@ -78,6 +60,43 @@ namespace Horo::Application {
             }
 
         private:
+            /** @brief Each mount has one compatible base and manifest requirement, independent of other roots. */
+            struct MountRequirements final {
+                const Chunk *base{};
+                std::optional<Sha256Digest> requiredBase;
+
+                bool Accept(const Chunk &chunk) {
+                    if (chunk.kind == Assets::AssetChunkKind::Base) {
+                        if (base && base != &chunk)
+                            return false;
+                        base = &chunk;
+                    }
+                    if (chunk.requiredBaseManifest) {
+                        if (requiredBase && requiredBase != chunk.requiredBaseManifest)
+                            return false;
+                        requiredBase = chunk.requiredBaseManifest;
+                    }
+                    return true;
+                }
+            };
+
+            /** @brief Schedule each reachable chunk at most once for this selection. */
+            void Enqueue(const Chunk *chunk, std::vector<const Chunk *> &pending) {
+                if (available_.insert(chunk).second)
+                    pending.push_back(chunk);
+            }
+
+            /** @brief Require every dependency to be present no later than its dependent chunk. */
+            bool EnqueueDependencies(const Chunk &chunk, std::vector<const Chunk *> &pending) {
+                for (const auto &id : chunk.dependencies) {
+                    const auto required = std::ranges::lower_bound(chunks_, id, {}, &Chunk::id);
+                    if (required == chunks_.end() || required->id != id || required->mountPriority > chunk.mountPriority)
+                        return false;
+                    Enqueue(&*required, pending);
+                }
+                return true;
+            }
+
             std::span<const Chunk> chunks_;
             std::map<Assets::AssetId, const Chunk *> owners_;
             std::vector<const Chunk *> bases_;
