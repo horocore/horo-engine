@@ -458,7 +458,7 @@ namespace Horo::Editor {
         keepExternalDraft_ = false;
         history_.Clear();
         ++revision_;
-        recoveryRevision_ = 0;
+        RetireRecovery();
         ReleaseStage();
         return Result<void>::Success();
     }

@@ -64,6 +64,7 @@ namespace Horo::Editor {
         std::shared_ptr<const Prefab::PrefabDocument> source;
         Prefab::PrefabLimitProfile limits;
         std::shared_ptr<const DocumentRecoveryRecord> acceptedRecovery;
+        std::uint64_t observation{}; /**< Session-local discard and reload fence, never persisted. */
     };
 
     /** @brief Encodes and persists only the captured recovery slot, without borrowing a live document session.
@@ -325,6 +326,17 @@ namespace Horo::Editor {
 
         std::uint64_t revision_{1};
         std::uint64_t recoveryRevision_{};
+        std::uint64_t recoveryObservation_{};
+
+        /** @brief Check the owning document and live session generation for a recovery record. */
+        [[nodiscard]] bool OwnsRecovery(const DocumentRecoveryRecord &record) const noexcept;
+
+        /** @brief Ignore outstanding acknowledgements even if the draft and accepted source are unchanged. */
+        void RetireRecovery() noexcept {
+            ++recoveryObservation_;
+            recoveryRevision_ = 0;
+        }
+
         bool presented_{true};
         bool conflict_{};
         std::shared_ptr<const PrefabExternalComparison> externalComparison_;

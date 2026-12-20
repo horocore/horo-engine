@@ -149,7 +149,7 @@ namespace Horo::Editor {
                                       accepted_,
                                       state_,
                                       {}};
-        return Return::Success(PrefabRecoveryCheckpoint{std::move(record), source_, limits_, acceptedRecovery_});
+        return Return::Success(PrefabRecoveryCheckpoint{std::move(record), source_, limits_, acceptedRecovery_, recoveryObservation_});
     }
 
     /** @copydoc WritePrefabRecovery */
@@ -178,12 +178,17 @@ namespace Horo::Editor {
         return published.HasError() ? Return::Failure(published.ErrorValue()) : Return::Success(std::move(record));
     }
 
+    /** @copydoc PrefabDocumentSession::OwnsRecovery */
+    bool PrefabDocumentSession::OwnsRecovery(const DocumentRecoveryRecord &record) const noexcept {
+        return record.sessionOwner == owner_ && record.sessionGeneration == identity_.instance.Value() &&
+               record.document == identity_.key && record.asset == source_->Data().assetId;
+    }
+
     /** @copydoc PrefabDocumentSession::AcknowledgeRecovery */
     bool PrefabDocumentSession::AcknowledgeRecovery(const PrefabRecoveryCheckpoint &checkpoint) noexcept {
         const auto &record = checkpoint.record;
-        if (closed_ || thread_ != std::this_thread::get_id() || record.sessionOwner != owner_ ||
-            record.sessionGeneration != identity_.instance.Value() || record.document != identity_.key ||
-            record.acceptedSource != accepted_ || record.revision < recoveryRevision_ || record.revision > revision_ ||
+        if (closed_ || thread_ != std::this_thread::get_id() || !OwnsRecovery(record) || record.acceptedSource != accepted_ ||
+            record.revision < recoveryRevision_ || record.revision > revision_ || checkpoint.observation != recoveryObservation_ ||
             checkpoint.acceptedRecovery != acceptedRecovery_)
             return false;
         recoveryRevision_ = record.revision;
@@ -219,13 +224,13 @@ namespace Horo::Editor {
             return Result<void>::Failure(record.ErrorValue());
         if (!record.Value())
             return Result<void>::Success();
-        const bool owned = record.Value()->sessionOwner == owner_ && record.Value()->sessionGeneration == identity_.instance.Value();
+        const bool owned = OwnsRecovery(*record.Value());
         if (const bool accepted = acceptedRecovery_ && *record.Value() == *acceptedRecovery_; !owned && !accepted)
             return Result<void>::Success();
         auto discarded = recovery.Discard(*record.Value());
         if (discarded.HasValue()) {
             acceptedRecovery_.reset();
-            recoveryRevision_ = 0;
+            RetireRecovery();
         }
         return discarded;
     }
@@ -241,10 +246,9 @@ namespace Horo::Editor {
         DocumentRecoveryService recovery(root_, mutations, files);
         if (auto discarded = recovery.Discard(record); discarded.HasError())
             return discarded;
-        if ((record.sessionOwner == owner_ && record.sessionGeneration == identity_.instance.Value()) ||
-            (acceptedRecovery_ && *acceptedRecovery_ == record)) {
+        if (OwnsRecovery(record) || (acceptedRecovery_ && *acceptedRecovery_ == record)) {
             acceptedRecovery_.reset();
-            recoveryRevision_ = 0;
+            RetireRecovery();
         }
         return Result<void>::Success();
     }
