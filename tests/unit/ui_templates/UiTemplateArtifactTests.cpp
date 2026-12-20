@@ -151,6 +151,51 @@ namespace Horo::UiTemplates {
         CHECK(decoded.Value().bindings.front().id == cooked.bindings.front().id);
     }
 
+    TEST_CASE("Template artifact encoding and decoding enforce the same flattened content limits", "[runtime_ui][template][headless]") {
+        auto source = RichDocument();
+        auto root = source.ordinary.Elements().front();
+        root.properties.emplace_back("ordinary", std::string{"value"});
+        const std::array elements{std::move(root)};
+        source.ordinary = OwnerOrdinaryDocument(elements);
+        auto owner = UiTemplateDocumentOwner::Create(std::move(source), ValueCatalog(Message()));
+        REQUIRE(owner.HasValue());
+        const auto type = Assets::AssetTypeId::Parse("ui.font").Value();
+        const std::array resources{UiAssetDependency{Assets::AssetId::FromBytes({1}), type, true},
+                                   UiAssetDependency{Assets::AssetId::FromBytes({2}), type, true}};
+        Sha256Digest manifest;
+        manifest.bytes.front() = 7;
+        const auto result = owner.Value()->Capture().Cook({manifest, resources});
+        REQUIRE(result.HasValue());
+        const auto &cooked = result.Value();
+        UiTemplateLimits limits;
+        limits.maximumElements = 2;
+        limits.maximumDepth = 2;
+        limits.maximumDependencies = 2;
+        limits.maximumProperties = 1 + cooked.styles.size() + cooked.localizedTexts.size() + cooked.bindings.size();
+        limits.maximumPayloadBytes = cooked.ordinary.Payload().size() + cooked.richPayload.size();
+        const auto encoded = EncodeTemplateArtifact(cooked, limits);
+        REQUIRE(encoded.HasValue());
+        REQUIRE(DecodeTemplateArtifact(encoded.Value(), manifest, limits).HasValue());
+
+        SECTION("flattened elements") {
+            --limits.maximumElements;
+        }
+        SECTION("expanded parent chain") {
+            --limits.maximumDepth;
+        }
+        SECTION("host-supplied dependencies") {
+            --limits.maximumDependencies;
+        }
+        SECTION("ordinary and rich properties together") {
+            --limits.maximumProperties;
+        }
+        SECTION("combined wire bytes") {
+            --limits.maximumPayloadBytes;
+        }
+        CHECK(EncodeTemplateArtifact(cooked, limits).HasError());
+        CHECK(DecodeTemplateArtifact(encoded.Value(), manifest, limits).HasError());
+    }
+
     TEST_CASE("Runtime rich artifact rejects malformed lengths headers truncation versions and manifest mismatch",
               "[runtime_ui][template][headless]") {
         const auto cooked = RichArtifact();
