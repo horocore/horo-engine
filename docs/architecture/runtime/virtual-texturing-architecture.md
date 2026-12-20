@@ -270,6 +270,12 @@ a signed bias. Clamp to 0 through 255 and keep the previous priority inside
 the configured band. A prefetch suggestion covers only this optional page.
 It cannot bypass admission or change the required flag.
 
+Use `AggregatePageHints` with already projected owner snapshots. Match
+the view, origin generation and ordered owner list against the current
+host selection. A changed producer revision or expired window invalidates
+the batch. Keep owner receipts and scratch alive while using the result.
+Projection from camera or world coordinates remains with the producer.
+
 Call `SelectPageFeedback` once per ordered source frame. Supply explicit
 gaps, current hint evidence from the same view and the last accepted history.
 Use separate scratch for observations and hints. On late or incomplete
