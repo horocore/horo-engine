@@ -2,6 +2,7 @@
 
 #include "Horo/Foundation/JobAdmission.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "PageReadStatus.h"
 #include "PublicationRead.h"
 #include "TextureCompatibility.h"
 
@@ -240,19 +241,16 @@ namespace Horo::VirtualTexture {
             Cancel();
             return Return::Failure(MakeError(identity == PageGenerationId{} ? PageReadErrors::Closed : ImportErrors::Stale));
         }
-        const auto snapshot = Snapshot();
-        if (snapshot && !snapshot->terminalResult)
+        auto ready = Detail::PageDecodeReady(Snapshot());
+        if (ready.HasError()) {
+            operation_.reset();
+            return Return::Failure(std::move(ready).ErrorValue());
+        }
+        if (!ready.Value())
             return Return::Success(std::nullopt);
 
         // Only a terminal scheduler snapshot synchronizes access to the worker's output.
         const auto operation = std::move(operation_);
-        if (!snapshot)
-            return Return::Failure(MakeError(PageReadErrors::Closed));
-        const auto &terminal = *snapshot->terminalResult;
-        if (terminal.state == JobState::Cancelled)
-            return Return::Failure(MakeError(ExtractionCancelled));
-        if (terminal.error)
-            return Return::Failure(*terminal.error);
         if (!operation->output || !active.Matches(expected, *operation->output))
             return Return::Failure(MakeError(ImportErrors::Stale));
         return Return::Success(std::move(operation->output));

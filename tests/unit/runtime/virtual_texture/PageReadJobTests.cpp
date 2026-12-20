@@ -145,6 +145,28 @@ namespace Horo::VirtualTexture {
         CHECK(provider->BeginRead(fixture.request).HasValue());
     }
 
+    TEST_CASE("Cancelled scheduler work keeps the page slot until terminal polling", "[vtx][provider][async-page]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        JobSystem jobs{{.workerCount = 0, .maxQueuedJobs = 1}};
+        auto job = provider->ReadAsync(jobs, fixture.request).Value();
+        const auto retirement = job.Retirement().value();
+        jobs.Shutdown(ShutdownPolicy::Cancel);
+        const auto retry = provider->BeginRead(fixture.request);
+        REQUIRE(retry.HasError());
+        CHECK(retry.ErrorValue().code.Value() == PageReadErrors::Busy.code.Value());
+        CHECK_FALSE(retirement.IsRetired());
+
+        const auto cancelled = job.Poll(*provider, fixture.request);
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+        CHECK(retirement.IsRetired());
+        const auto repeated = job.Poll(*provider, fixture.request);
+        REQUIRE(repeated.HasError());
+        CHECK(repeated.ErrorValue().code.Value() == PageReadErrors::Closed.code.Value());
+        CHECK(provider->BeginRead(fixture.request).HasValue());
+    }
+
     TEST_CASE("Scheduled page output retains its only slot until owner delivery", "[vtx][provider][async-page]") {
         ProviderFixture fixture;
         const auto provider = fixture.Create();
@@ -294,6 +316,16 @@ namespace Horo::VirtualTexture {
             const auto cancelled = job.Poll(*provider, original);
             REQUIRE(cancelled.HasError());
             CHECK(cancelled.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+        }
+        SECTION("parent cancellation precedes provider retirement and request replacement") {
+            ++fixture.request.operation;
+            provider->Shutdown();
+            stop.RequestCancellation();
+            const auto cancelled = job.Poll(*provider, fixture.request);
+            REQUIRE(cancelled.HasError());
+            CHECK(cancelled.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+            CHECK_FALSE(job.Snapshot());
+            return;
         }
         SECTION("provider retired") {
             provider->Shutdown();
