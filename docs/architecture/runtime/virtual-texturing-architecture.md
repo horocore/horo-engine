@@ -270,6 +270,14 @@ a signed bias. Clamp to 0 through 255 and keep the previous priority inside
 the configured band. A prefetch suggestion covers only this optional page.
 It cannot bypass admission or change the required flag.
 
+Call `SelectPageFeedback` once per ordered source frame. Supply explicit
+gaps, current hint evidence from the same view and the last accepted history.
+Use separate scratch for observations and hints. On late or incomplete
+feedback the optional policy selects a capped prefix of the current hints.
+The required policy suspends immediately. Monitor consecutive overflows,
+readback failures and starvation. Reset history at a stream or policy change.
+These CPU decisions never wait on a renderer or retry readback.
+
 ### Provider replacement and publication
 
 For CPU replacement the host serializes access to one `PageProviderSlot`

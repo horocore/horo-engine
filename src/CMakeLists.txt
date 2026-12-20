@@ -1848,6 +1848,7 @@ target_link_libraries(HoroVirtualTextureProvider PUBLIC HoroEngine::VirtualTextu
 add_library(HoroVirtualTextureDemand STATIC
         runtime/virtual_texture/PageDemand.cpp
         runtime/virtual_texture/PagePriority.cpp
+        runtime/virtual_texture/PageFeedback.cpp
         runtime/virtual_texture/PageReadAdmission.cpp
         runtime/virtual_texture/PageReadGroup.cpp
 )
