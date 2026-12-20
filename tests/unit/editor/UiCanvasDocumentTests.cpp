@@ -492,6 +492,39 @@ TEST_CASE("UI Canvas loading rejects malformed presentation policy", "[unit][edi
     REQUIRE(ErrorCodeText(loaded.ErrorValue()) == "runtime_ui.document.serialization_invalid");
 }
 
+TEST_CASE("UI Canvas reload rejects hidden bytes after a valid document without discarding edits",
+          "[unit][editor][ui_canvas][persistence]") {
+    TemporaryProject project;
+    NativeDurableFileSystem files;
+    ProjectMutationCoordinator mutations(files);
+    SaveInitialDocument(project, MakeDocument(1), mutations, files);
+    DocumentIdentityRegistry registry;
+    auto session = UiCanvasDocument::Open(OpenIdentity(registry), project.DocumentPath()).Value();
+    REQUIRE(session.Replace(MakeDocument(2)).HasValue());
+    const auto state = session.CurrentState();
+    std::ifstream input(project.DocumentPath(), std::ios::binary);
+    std::string source{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
+    input.close();
+    SECTION("canonical envelope") {}
+    SECTION("legacy envelope") {
+        source = LegacyEnvelope(nlohmann::json::parse(source)).dump();
+    }
+    project.Write(source + '\0' + "{}");
+    const auto external = InspectUiCanvasDocumentFingerprint(project.DocumentPath()).Value();
+    const auto rejected = session.Reload(UiCanvasReloadPolicy::DiscardChanges);
+    REQUIRE(rejected.HasError());
+    CHECK(ErrorCodeText(rejected.ErrorValue()) == "editor.ui_canvas_document.malformed");
+    CHECK(session.CurrentState() == state);
+    CHECK(session.Document().Revision().Value() == 2);
+    CHECK(session.IsDirty());
+    REQUIRE(session.Save(project.Root(), mutations, files).Value().status == UiCanvasDocumentSaveStatus::Conflict);
+    CHECK(InspectUiCanvasDocumentFingerprint(project.DocumentPath()).Value() == external);
+    project.Write(source);
+    REQUIRE(session.Reload(UiCanvasReloadPolicy::DiscardChanges).HasValue());
+    CHECK_FALSE(session.IsDirty());
+    CHECK(session.Document().Revision().Value() == 1);
+}
+
 TEST_CASE("UI Canvas envelope rejects duplicate fields before canonical source decoding", "[unit][editor][ui_canvas]") {
     TemporaryProject project;
     NativeDurableFileSystem files;

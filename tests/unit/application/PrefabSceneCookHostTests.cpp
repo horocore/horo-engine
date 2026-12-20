@@ -24,6 +24,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <fstream>
 
 namespace {
     using namespace Horo;
@@ -441,6 +442,15 @@ TEST_CASE("Host cook publishes registered authored UI documents and tracks their
     REQUIRE(cached.HasValue());
     CHECK(cached.Value().cacheHits == 3);
     CHECK(cached.Value().generation.manifestDigest == first.Value().generation.manifestDigest);
+    {
+        std::ofstream external(fixture.project.dir.path / source.String(), std::ios::binary | std::ios::app);
+        REQUIRE(external.put('\0').write("{}", 2).good());
+    }
+    const auto malformed = fixture.Cook();
+    REQUIRE(malformed.HasError());
+    CHECK(malformed.ErrorValue().code.Value() == Editor::UiCanvasDocumentErrors::Malformed.code.Value());
+    fixture.AssertRetained(first.Value().generation);
+    save(revision, {mesh.id, mesh.type, true});
     fixture.WriteText(mesh.sourcePath.String(), "changed mesh bytes");
     const auto changedDependency = fixture.Cook();
     REQUIRE(changedDependency.HasValue());

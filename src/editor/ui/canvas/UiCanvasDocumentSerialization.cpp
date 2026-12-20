@@ -265,7 +265,8 @@ namespace Horo::Editor::UiCanvasDocumentSerialization {
 
     Result<Runtime::Ui::UiDocument> Parse(const std::string_view contents) {
         try {
-            if (contents.size() > MaximumUiCanvasDocumentBytes)
+            // A raw NUL ends the JSON lexer's input even when the captured file contains more bytes.
+            if (contents.size() > MaximumUiCanvasDocumentBytes || contents.find('\0') != std::string_view::npos)
                 return Failure<Runtime::Ui::UiDocument>(UiCanvasDocumentErrors::Malformed);
             Horo::Foundation::JsonParseGuard guard{64};
             const Json root = guard.Parse(contents.begin(), contents.end());
