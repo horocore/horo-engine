@@ -28,7 +28,7 @@ namespace Horo::Application {
             const CancellationToken &stop;
             ArchiveProfile profile;
             std::map<Assets::AssetId, std::size_t> locations;
-            std::map<Assets::AssetId, const PageGeneration *> textures;
+            std::map<Assets::AssetId, PageGenerationLease> textures;
             std::map<Assets::AssetId, OrdinaryTextureFallback> fallbacks;
             std::vector<Assets::AssetArchiveInput> inputs;
 
@@ -88,7 +88,7 @@ namespace Horo::Application {
                 for (std::size_t i = 0; i < roots; ++i) {
                     const auto id = chunk.assets[i];
                     const auto found = textures.find(id);
-                    const auto *texture = found == textures.end() ? nullptr : found->second;
+                    const auto *texture = found == textures.end() ? nullptr : found->second.get();
                     if (auto added = Take(id, texture ? &texture->manifest : nullptr); added.HasError())
                         return added;
                     if (!texture)
@@ -105,8 +105,8 @@ namespace Horo::Application {
         };
 
         /** @brief Uses the same build-output reader and generic chunk/archive validators as ordinary release assets. */
-        Staged Assemble(const DurableFileSystem &files, const Assets::AssetCookGeneration &generation, const Assets::AssetChunkPlan &roots,
-                        const ArchiveRequest &request, const Assets::AssetArchiveLimits &limits, const CancellationToken &stop) {
+        Staged Assemble(const DurableFileSystem &files, const Assets::AssetCookGeneration generation, const Assets::AssetChunkPlan &roots,
+                        const ArchiveRequest &request, const Assets::AssetArchiveLimits limits, const CancellationToken stop) {
             const auto &[profile, textures, fallbacks] = request;
             Assets::AssetCookLimits bounds;
             bounds.maximumArtifactBytes = std::min(bounds.maximumArtifactBytes, limits.maximumAssetBytes);
@@ -137,19 +137,19 @@ namespace Horo::Application {
             }
             for (const auto &lease : textures) {
                 if (!lease || lease->image.profile.target != generation.target ||
-                    !selection.textures.emplace(lease->manifest.id, lease.get()).second)
+                    !selection.textures.emplace(lease->manifest.id, lease).second)
                     return Staged::Failure(MakeError(ImportErrors::InvalidSource, "Supply one exact cook lease per selected texture."));
                 if (lease->packs.size() > available)
                     return Staged::Failure(MakeError(ImportErrors::Capacity));
                 available -= lease->packs.size();
             }
+            std::vector<Assets::AssetChunkDefinition> chunks(roots.Chunks().begin(), roots.Chunks().end());
             auto read = Assets::ReadCookGenerationContents(files, generation, limits.maximumArchiveBytes, bounds);
             if (read.HasError())
                 return Staged::Failure(read.ErrorValue());
             inventory = std::move(read).Value();
             for (std::size_t i = 0; i < inventory.entries.size(); ++i)
                 selection.locations.emplace(inventory.entries[i].assetId, i);
-            std::vector<Assets::AssetChunkDefinition> chunks(roots.Chunks().begin(), roots.Chunks().end());
             // Validate every alternative against the complete publication before Take consumes any location.
             if (!selection.fallbacks.empty()) {
                 for (auto &chunk : chunks) {

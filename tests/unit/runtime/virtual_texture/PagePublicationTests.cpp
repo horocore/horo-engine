@@ -15,6 +15,20 @@ namespace Horo::VirtualTexture {
     namespace {
         namespace Support = Assets::OutputTestSupport;
 
+        /** @brief Runs a host action after the manifest read, before any subsequent artifact I/O. */
+        struct ArchiveReader final : TestSupport::NativePublicationFiles {
+            mutable std::size_t reads{};
+            std::function<void()> onRead;
+
+            Result<std::vector<std::uint8_t>> ReadFileBounded(const std::filesystem::path &path, std::size_t maximum,
+                                                              const CancellationToken &stop) const override {
+                auto bytes = native.ReadFileBounded(path, maximum, stop);
+                if (++reads == 1)
+                    onRead();
+                return bytes;
+            }
+        };
+
         struct Project {
             Support::TempDir root;
             Support::PublicationFiles files;
@@ -399,6 +413,33 @@ namespace Horo::VirtualTexture {
         REQUIRE(provider.HasValue());
         const PageReadRequest read{provider.Value()->Identity(), {0, 1, 0}, 1, 4096};
         CHECK(provider.Value()->BeginRead(read).Value().Complete().Value().bytes.front() == std::byte{1});
+    }
+
+    TEST_CASE("Texture staging retains the admitted leases and receipt through host reads", "[vtx][publication][staging]") {
+        Project project;
+        std::array selected{project.Cook()};
+        auto receipt = project.Publish({}, selected.front()).Value();
+        const auto digest = receipt.manifestDigest;
+        const Assets::AssetChunkDefinition chunk{.id = Assets::AssetChunkId::Parse("base").Value(),
+                                                 .assets = {selected.front()->manifest.id}};
+        const auto roots = Assets::AssetChunkPlan::Create(std::array{chunk}).Value();
+        const auto control = Application::StageVirtualTextureArchive(project.files, receipt, roots, selected, {});
+        REQUIRE(control.HasValue());
+
+        ArchiveReader reader;
+        const std::weak_ptr<const PageGeneration> generation = selected.front();
+        reader.onRead = [&] {
+            selected.front().reset();
+            receipt.manifestDigest = {};
+            REQUIRE_FALSE(generation.expired());
+        };
+        const auto staged = Application::StageVirtualTextureArchive(reader, receipt, roots, selected, {});
+        REQUIRE(staged.HasValue());
+        CHECK(reader.reads > 1);
+        CHECK(staged.Value().cookManifest == digest);
+        CHECK(staged.Value().bytes == control.Value().bytes);
+        CHECK(generation.expired());
+        CHECK(Application::StageVirtualTextureArchive(project.files, receipt, roots, selected, {}).HasError());
     }
 
     TEST_CASE("Virtual texture release staging rejects stale or incomplete selections atomically", "[vtx][publication][archive]") {
