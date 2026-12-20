@@ -1632,12 +1632,20 @@ ctest --test-dir build --parallel 3 --output-on-failure --no-tests=error -R '^Ho
 ```
 
 The selected Windows CTest entries reported 169 passes and two skips. The skipped
-cases require file and directory symlink creation. A Linux x64 Release build
-with GCC ran the `HoroProposedChangeSetTests` and `HoroSourceReviewTests` targets
-and passed all 54 CTest entries. These cover unified patch parsing, explicit
-structural review, external source conflicts, rollback, and grouped publication.
-Linux GUI and language routes, macOS, live models, and manual accessibility
-results are pending.
+cases require file and directory symlink creation.
+
+On Linux x86-64, a Release build with GCC 14.2 and clangd 22.1.1 passed the
+following focused suites. The GUI fixtures draw ImGui panels without opening
+a native editor window.
+
+| Linux route | Evidence |
+| --- | --- |
+| Proposals and saved revisions | All 42 proposal tests and 24 review tests passed. Cancelling verification at the second file leaves both saved revisions current and allows a fresh verification of the same receipt. |
+| Source editing and diagnostics | All 53 source widget tests and 40 language session tests passed with the installed clangd executable selected through `HORO_TEST_CLANGD`. |
+| Chat and source review | The 51 non-Play panel tests passed. All 15 loopback HTTP scenarios passed in five consecutive runs. They exercise explicit destination selection for create and rename, source conflicts, provider backoff and quota display after reattachment. |
+
+These results cover scripted providers. Native desktop accessibility, live
+provider behavior and macOS qualification remain open.
 
 ## Conversation Management
 
