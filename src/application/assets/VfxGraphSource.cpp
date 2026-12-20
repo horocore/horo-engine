@@ -63,14 +63,22 @@ namespace Horo::Application {
             return Order::Failure(GraphError(std::format("Break the synchronous cycle at node {}.", id), id, nodes.at(id).source.line));
         }
 
+        /** @brief Chooses the lowest missing required port ID independently of registration order. */
+        std::optional<std::uint32_t> MissingRequiredInput(const Node &node) {
+            std::optional<std::uint32_t> missing;
+            for (const auto &port : node.schema.inputs)
+                if (port.required && !node.writers.contains(port.id) && (!missing || port.id < *missing))
+                    missing = port.id;
+            return missing;
+        }
+
         /** @brief Ensures every chain terminates at an output and emits a stable order without recursion. */
         Order Schedule(Nodes &nodes, const CancellationToken &stop) {
             std::set<std::pair<EffectGraphContext, std::uint32_t>> ready;
             for (const auto &[id, node] : nodes) {
-                for (const auto &port : node.schema.inputs)
-                    if (port.required && !node.writers.contains(port.id))
-                        return Order::Failure(
-                            GraphError(std::format("Connect required input {} on node {}.", port.id, id), id, node.source.line));
+                if (const auto missing = MissingRequiredInput(node))
+                    return Order::Failure(
+                        GraphError(std::format("Connect required input {} on node {}.", *missing, id), id, node.source.line));
                 if (node.source.context != EffectGraphContext::Output && node.readers.empty())
                     return Order::Failure(GraphError(std::format("Connect node {} to an output.", id), id, node.source.line));
                 if (!node.pending)

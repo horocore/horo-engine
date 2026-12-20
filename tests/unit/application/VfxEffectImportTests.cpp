@@ -334,6 +334,35 @@ namespace Horo::Application {
         REQUIRE(result.ErrorValue().diagnostics.size() == 1);
     }
 
+    TEST_CASE("Effect imports report the same missing input across equivalent catalog and graph permutations", "[assets][vfx][graph]") {
+        GraphFixture f;
+        auto &inputs = f.catalog.back().inputs;
+        inputs.push_back({2, EffectPortType::Scalar, true});
+        inputs.push_back({1, EffectPortType::Color});
+        inputs.push_back({7, EffectPortType::Vector, true});
+        f.graph.connections.erase(f.graph.connections.begin());
+        const auto diagnose = [&] {
+            const VfxEffectImporter importer{{}, Decode({{7}, {}, f.graph}), f.catalog};
+            const auto imported = importer.Import({}, {});
+            REQUIRE(imported.HasError());
+            const auto &error = imported.ErrorValue();
+            CHECK(error.code.Value() == "asset.import.effect.graph");
+            REQUIRE(error.diagnostics.size() == 1);
+            const auto &note = error.diagnostics.front();
+            CHECK(note.location.line == 71);
+            CHECK(note.path == "/nodes/1");
+            CHECK(note.message.find("input 2 ") != std::string::npos);
+            return note.message;
+        };
+        const auto first = diagnose();
+        std::ranges::reverse(inputs);
+        std::ranges::reverse(f.catalog);
+        std::ranges::reverse(f.graph.nodes);
+        std::ranges::reverse(f.graph.connections);
+        const auto reordered = diagnose();
+        CHECK(reordered == first);
+    }
+
     TEST_CASE("Effect graph planning admits an exact-capacity chain and rejects one excess record", "[assets][vfx][graph][budget]") {
         GraphFixture f;
         using enum EffectGraphContext;
