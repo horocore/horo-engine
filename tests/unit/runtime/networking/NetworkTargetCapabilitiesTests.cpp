@@ -82,6 +82,51 @@ namespace {
         REQUIRE(wire.Build().HasError());
     }
 
+    TEST_CASE("Network role selection requires the same explicit transport policy as project preflight", "[network][target][schema]") {
+        WireFixture wire;
+        const auto schema = wire.Build().Value();
+        Fixture fixture(schema.HandshakeFingerprint());
+        auto settings = ParseNetworkProjectSettings(SerializeNetworkProjectSettings(fixture.project)).Value();
+        settings.transport = {};
+        fixture.project = NetworkProjectSettings::Create(settings).Value();
+        REQUIRE(RequireCompleteNetworkReplicationInventory(fixture.project).HasValue());
+
+        SECTION("A configured provider cannot supply missing project requirements") {
+            REQUIRE(ValidateTransportCapabilities(fixture.host.providers[0].capabilities));
+        }
+        SECTION("An inert provider descriptor cannot authorize network traffic") {
+            TransportCapabilities inert;
+            inert.revision = 1;
+            inert.delivery.fill(TransportSupport::Unsupported);
+            REQUIRE(ValidateTransportCapabilities(inert));
+            fixture.product.providers[0].capabilities = inert;
+            fixture.inventory.providers[0].capabilities = inert;
+            fixture.host.providers[0].capabilities = inert;
+        }
+
+        const auto &capabilities = fixture.host.providers[0].capabilities;
+        for (const auto role : {NetworkProjectRole::Client, NetworkProjectRole::ListenServer, NetworkProjectRole::DedicatedServer}) {
+            CAPTURE(role);
+            fixture.selection.role = role;
+            REQUIRE(PreflightNetworkProjectSettings(fixture.project, role, capabilities).HasError());
+            const auto failure = fixture.Assess().diagnostic;
+            CHECK(failure.capability == NetworkTargetCapabilityKind::Provider);
+            CHECK(failure.reason == NetworkTargetFailureReason::ProjectUnavailable);
+            CHECK(failure.remediation == NetworkTargetRemediation::ConfigureProject);
+            CHECK(failure.role == role);
+            CHECK(failure.provider == fixture.selection.provider);
+            CHECK(schema.Manifest(wire.Candidate(fixture)).HasError());
+        }
+
+        fixture.selection.role = NetworkProjectRole::Standalone;
+        fixture.selection.provider = {};
+        fixture.selection.protocolVersion = {};
+        fixture.requirements.requiredRoles = NetworkProjectRoleSet::Standalone;
+        fixture.requirements.requiredProvider = {};
+        CHECK(PreflightNetworkProjectSettings(fixture.project, fixture.selection.role, capabilities).HasValue());
+        CHECK(fixture.Assess().Admitted());
+    }
+
     TEST_CASE("A client transport contract must also fit its selected authority provider", "[network][schema]") {
         WireFixture wire;
         const auto schema = wire.Build().Value();

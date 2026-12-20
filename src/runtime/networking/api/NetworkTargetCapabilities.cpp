@@ -311,6 +311,20 @@ namespace Horo::Network {
             return std::nullopt;
         }
 
+        /** @brief Check both provider descriptions against the same explicit project requirements before activation. */
+        Rejection CheckProviderCapabilities(const NetworkTargetAssessment &assessment, const NetworkProjectSettings &project,
+                                            const NetworkPackagedTransport &packaged, const NetworkHostTransportFact &installed,
+                                            const NetworkTargetSelection &selection) {
+            const auto role = selection.role;
+            if (!installed.configured || project.Transport().requirement != NetworkProjectTransportRequirement::Required)
+                return Reject(assessment, {Provider, ProjectUnavailable, ConfigureProject, role, selection.provider});
+            if (!Detail::TransportMeetsProject(packaged.capabilities, project))
+                return Reject(assessment, {Provider, Incompatible, RebuildPackage, role, selection.provider});
+            if (!Detail::TransportMeetsProject(installed.capabilities, project))
+                return Reject(assessment, {Provider, Incompatible, SelectAvailableCapability, role, selection.provider});
+            return CheckCooperativeStream(assessment, packaged, installed, selection, project.Protocol().protocol);
+        }
+
         Rejection CheckSelectedTransport(const NetworkTargetAssessment &assessment, const NetworkProjectSettings &project,
                                          const NetworkProductCapabilityManifest &product, const NetworkTargetHostFacts &host,
                                          const NetworkTargetSelection &selection) {
@@ -325,13 +339,7 @@ namespace Horo::Network {
                 return Reject(assessment, {Provider, NotInstalled, InstallTarget, role, selection.provider});
             if (!installed->hostSupported)
                 return Reject(assessment, {Provider, HostUnsupported, ChooseSupportedHost, role, selection.provider});
-            if (!installed->configured)
-                return Reject(assessment, {Provider, ProjectUnavailable, ConfigureProject, role, selection.provider});
-            if (!Detail::TransportMeetsProject(packaged->capabilities, project))
-                return Reject(assessment, {Provider, Incompatible, RebuildPackage, role, selection.provider});
-            if (!Detail::TransportMeetsProject(installed->capabilities, project))
-                return Reject(assessment, {Provider, Incompatible, SelectAvailableCapability, role, selection.provider});
-            return CheckCooperativeStream(assessment, *packaged, *installed, selection, project.Protocol().protocol);
+            return CheckProviderCapabilities(assessment, project, *packaged, *installed, selection);
         }
 
         /** @brief Reject unknown roles and lifecycle states before indexing the capability matrix. */
