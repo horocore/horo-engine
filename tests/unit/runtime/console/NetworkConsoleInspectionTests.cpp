@@ -339,6 +339,43 @@ TEST_CASE("Network overlay admission and owner fences do not query or activate a
     CHECK_FALSE(overlay.Snapshot());
 }
 
+TEST_CASE("A retained preview binding rechecks developer permission before submitting", "[console][network][preview]") {
+    struct Preview final : INetworkPreviewControl {
+        std::size_t attempts{};
+
+        NetworkPreviewStatus Status() const override {
+            return {};
+        }
+
+        bool Submit(Network::NetworkDiagnosticSource, std::uint64_t, NetworkPreviewAction) override {
+            ++attempts;
+            return true;
+        }
+    };
+
+    auto preview = std::make_shared<Preview>();
+    const std::array descriptors{NetworkConsolePreviewDescriptor()};
+    RegistryPolicy policy;
+    policy.profile = ProductProfile::Editor;
+    auto registry = std::make_shared<CommandRegistry>(std::move(CommandRegistry::Create(descriptors, policy)).Value());
+    std::weak_ptr lifetime = registry;
+    auto bindings = BindNetworkConsolePreview(registry, preview).Value();
+    REQUIRE(bindings.size() == 1);
+    registry.reset();
+    CHECK_FALSE(lifetime.expired());
+    const std::array<ArgumentValue, 6> args{std::int64_t{1}, std::int64_t{2}, std::int64_t{3},
+                                            std::int64_t{4}, std::int64_t{5}, std::string{"congested"}};
+    auto &handler = bindings.front().handler;
+    const auto denied = handler->Execute({1, true, true}, args, {}, nullptr);
+    REQUIRE(denied.HasError());
+    CHECK(denied.ErrorValue().code.Value() == MakeCommandError(CommandError::PermissionDenied).code.Value());
+    CHECK(preview->attempts == 0);
+    REQUIRE(handler->Execute({3}, args, {}, nullptr).HasValue());
+    CHECK(preview->attempts == 1);
+    bindings.clear();
+    CHECK(lifetime.expired());
+}
+
 TEST_CASE("Network preview console enforces audit and preserves the submitted activation across owner drain",
           "[console][network][preview]") {
     struct Preview final : INetworkPreviewControl {

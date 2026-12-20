@@ -69,30 +69,45 @@ namespace Horo::Application::Internal {
                    actual.arguments.empty() && actual.flags == expected.flags;
         }
 
+        /** @brief Revalidate a retained command against its original local policy before accessing a capability. */
+        struct CommandAccess final {
+            std::shared_ptr<const Debug::CommandRegistry> registry;
+            Debug::DebugCommandId id;
+            bool (*matches)(const Debug::DebugCommandDescriptor &);
+            std::thread::id owner{std::this_thread::get_id()};
+
+            /** @brief Require the owner lane, a live operation and the exact authorized descriptor. */
+            Result<void> Check(const Debug::DebugCommandContext &context, const CancellationToken &cancellation) const {
+                if (std::this_thread::get_id() != owner)
+                    return Result<void>::Failure(Debug::MakeCommandError(Debug::CommandError::WrongThread));
+                if (cancellation.IsCancellationRequested())
+                    return Result<void>::Failure(JobCancelled().ErrorValue());
+                const auto resolved = registry->Resolve(id, context);
+                if (resolved.HasError())
+                    return Result<void>::Failure(resolved.ErrorValue());
+                if (!matches(resolved.Value()))
+                    return Result<void>::Failure(Debug::MakeCommandError(Debug::CommandError::InvalidDescriptor));
+                return Result<void>::Success();
+            }
+        };
+
         /** @brief Retain the immutable command authority and query capability through owner-thread dispatch. */
         class StatusCommand final : public Debug::ICommandHandler {
         public:
             StatusCommand(std::shared_ptr<const Debug::CommandRegistry> registry, std::shared_ptr<const INetworkDebuggerQuery> query)
-                : registry_(std::move(registry)), query_(std::move(query)), owner_(std::this_thread::get_id()) {}
+                : access_{std::move(registry), NetworkConsoleStatusId, IsStatusDescriptor}, query_(std::move(query)) {}
 
             /** @copydoc Debug::ICommandHandler::Execute */
             Result<Debug::DebugCommandOutput> Execute(const Debug::DebugCommandContext &context, std::span<const Debug::ArgumentValue> args,
                                                       const CancellationToken &cancellation, const JobExecutionContext *) override {
                 using Output = Result<Debug::DebugCommandOutput>;
-                if (std::this_thread::get_id() != owner_)
-                    return Output::Failure(Debug::MakeCommandError(Debug::CommandError::WrongThread));
-                if (cancellation.IsCancellationRequested())
-                    return Output::Failure(JobCancelled().ErrorValue());
-                const auto resolved = registry_->Resolve(NetworkConsoleStatusId, context);
-                if (resolved.HasError())
-                    return Output::Failure(resolved.ErrorValue());
-                if (!IsStatusDescriptor(resolved.Value()))
-                    return Output::Failure(Debug::MakeCommandError(Debug::CommandError::InvalidDescriptor));
+                if (const auto allowed = access_.Check(context, cancellation); allowed.HasError())
+                    return Output::Failure(allowed.ErrorValue());
                 if (!args.empty())
                     return Output::Failure(Debug::MakeCommandError(Debug::CommandError::Usage));
 
                 // A query may synchronously cancel the operation or retire the last binding.
-                const auto registry = registry_;
+                const auto registry = access_.registry;
                 const auto query = query_;
                 const auto token = cancellation;
                 const auto limit = registry->Limits().outputBytes;
@@ -139,9 +154,8 @@ namespace Horo::Application::Internal {
             }
 
         private:
-            std::shared_ptr<const Debug::CommandRegistry> registry_;
+            CommandAccess access_;
             std::shared_ptr<const INetworkDebuggerQuery> query_;
-            std::thread::id owner_;
         };
 
         constexpr std::array<std::string_view, 5> Actions{"clear", "congested", "blackout", "lag_spike", "pause_traffic"};
@@ -164,17 +178,15 @@ namespace Horo::Application::Internal {
         class PreviewCommand final : public Debug::ICommandHandler {
         public:
             /** @brief Retain the selected owner until command retirement. */
-            explicit PreviewCommand(std::shared_ptr<INetworkPreviewControl> control)
-                : control_(std::move(control)), owner_(std::this_thread::get_id()) {}
+            PreviewCommand(std::shared_ptr<const Debug::CommandRegistry> registry, std::shared_ptr<INetworkPreviewControl> control)
+                : access_{std::move(registry), NetworkConsolePreviewId, IsPreviewDescriptor}, control_(std::move(control)) {}
 
             /** @copydoc Debug::ICommandHandler::Execute */
-            Result<Debug::DebugCommandOutput> Execute(const Debug::DebugCommandContext &, std::span<const Debug::ArgumentValue> args,
+            Result<Debug::DebugCommandOutput> Execute(const Debug::DebugCommandContext &context, std::span<const Debug::ArgumentValue> args,
                                                       const CancellationToken &cancellation, const JobExecutionContext *) override {
                 using Output = Result<Debug::DebugCommandOutput>;
-                if (std::this_thread::get_id() != owner_)
-                    return Output::Failure(Debug::MakeCommandError(Debug::CommandError::WrongThread));
-                if (cancellation.IsCancellationRequested())
-                    return Output::Failure(JobCancelled().ErrorValue());
+                if (const auto allowed = access_.Check(context, cancellation); allowed.HasError())
+                    return Output::Failure(allowed.ErrorValue());
                 std::array<std::uint64_t, 5> stamp{};
                 if (args.size() != stamp.size() + 1)
                     return Output::Failure(Debug::MakeCommandError(Debug::CommandError::Usage));
@@ -188,15 +200,17 @@ namespace Horo::Application::Internal {
                 const auto found = action ? std::ranges::find(Actions, *action) : Actions.end();
                 if (found == Actions.end())
                     return Output::Failure(Debug::MakeCommandError(Debug::CommandError::Usage));
-                if (!control_->Submit({stamp[0], stamp[1], stamp[2], stamp[3]}, stamp[4],
-                                      static_cast<NetworkPreviewAction>(found - Actions.begin())))
+                // Submission may synchronously retire the binding.
+                const auto control = control_;
+                if (!control->Submit({stamp[0], stamp[1], stamp[2], stamp[3]}, stamp[4],
+                                     static_cast<NetworkPreviewAction>(found - Actions.begin())))
                     return Output::Failure(Debug::MakeCommandError(Debug::CommandError::PermissionDenied));
                 return Output::Success({"queued"});
             }
 
         private:
+            CommandAccess access_;
             std::shared_ptr<INetworkPreviewControl> control_;
-            std::thread::id owner_;
         };
     }  // namespace
 
@@ -277,7 +291,7 @@ namespace Horo::Application::Internal {
         if (!control)
             return Bindings::Failure(Debug::MakeCommandError(Debug::CommandError::MissingCapability));
         std::vector<Debug::CommandBinding> bindings;
-        bindings.push_back({NetworkConsolePreviewId, std::make_shared<PreviewCommand>(std::move(control))});
+        bindings.push_back({NetworkConsolePreviewId, std::make_shared<PreviewCommand>(std::move(registry), std::move(control))});
         return Bindings::Success(std::move(bindings));
     }
 }  // namespace Horo::Application::Internal
