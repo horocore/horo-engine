@@ -63,6 +63,21 @@ namespace Horo::VirtualTexture {
         CHECK(plan.Value().settings.address == AddressMode::Clamp);
     }
 
+    TEST_CASE("Virtual texture normal import reports source format before target compatibility", "[vtx][import]") {
+        Source source;
+        source.request.settings.semantic = Semantic::TangentNormal;
+        source.request.format = PixelFormat::R8;
+        source.profile.formats = PageFormats::R8Only;
+        source.Reject(ImportErrors::InvalidSource, "/format");
+        source.request.format = PixelFormat::Rgba8;
+        source.Reject(ImportErrors::Unsupported, "/profile/formats");
+        source.profile.formats = PageFormats::Rgba8Only;
+        const auto plan = ValidateImport(source.request, 3, source.profile);
+        REQUIRE(plan.HasValue());
+        CHECK(plan.Value().format == PixelFormat::Rgba8);
+        CHECK(plan.Value().settings.semantic == Semantic::TangentNormal);
+    }
+
     TEST_CASE("Virtual texture import refuses incompatible profiles and encodings", "[vtx][import]") {
         Source source;
         SECTION("another target") {

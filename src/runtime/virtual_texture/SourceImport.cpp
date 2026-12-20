@@ -70,8 +70,16 @@ namespace Horo::VirtualTexture {
             return std::nullopt;
         }
 
-        /** @brief Counts only validated page geometry and rejects the first mip that would exceed the target budget. */
+        /** @brief Check the decoded image limits before counting pages against the target mip budget. */
         Result<ImportPlan> PlanMipLevels(const ImportRequest &request, const TargetProfile &profile) {
+            const std::uint64_t texels = static_cast<std::uint64_t>(request.width) * request.height;
+            const auto channels = request.format == PixelFormat::R8 ? 1U : 4U;
+            if (std::max(request.width, request.height) > profile.maxDimension)
+                return Reject(request.asset, ImportErrors::Capacity, "/profile/maxDimension",
+                              "Reduce image dimensions to the target limit.");
+            if (texels > profile.maxSourceBytes / channels)
+                return Reject(request.asset, ImportErrors::Capacity, "/profile/maxSourceBytes", "Reduce the decoded image size.");
+
             const auto pages = [edge = request.settings.pageSize](const std::uint32_t dimension) -> std::uint64_t {
                 return 1U + (dimension - 1U) / edge;
             };
@@ -92,6 +100,24 @@ namespace Horo::VirtualTexture {
             }
             return Result<ImportPlan>::Success({request.asset, request.sourceRevision, profile, request.settings, request.width,
                                                 request.height, request.format, mipCount, pageCount});
+        }
+
+        /** @brief Resolve source semantics and target format support before charging the image and mip budgets. */
+        Result<ImportPlan> PlanSourceImage(const ImportRequest &request, const TargetProfile &profile) {
+            if (const auto issue = UnsupportedSetting(request.settings, profile))
+                return Reject(request.asset, ImportErrors::Unsupported, issue->field, issue->reason);
+            const auto required = RequiredFormat(request.settings.semantic);
+            if (!required)
+                return Reject(request.asset, ImportErrors::InvalidSource, "/settings/semantic", "Select a mask, color or normal semantic.");
+            if (request.format != *required)
+                return Reject(request.asset, ImportErrors::InvalidSource, "/format", "Use R8 for masks and RGBA8 for colors and normals.");
+
+            if ((request.format == PixelFormat::R8 && profile.formats == PageFormats::Rgba8Only) ||
+                (request.format == PixelFormat::Rgba8 && profile.formats == PageFormats::R8Only))
+                return Reject(request.asset, ImportErrors::Unsupported, "/profile/formats",
+                              "Select a target that supports the required channel layout without conversion.");
+
+            return PlanMipLevels(request, profile);
         }
     }  // namespace
 
@@ -138,26 +164,6 @@ namespace Horo::VirtualTexture {
             return Reject(request.asset, ImportErrors::Stale, "/sourceRevision", "Capture the current source revision.");
         if (request.profileRevision != profile.revision)
             return Reject(request.asset, ImportErrors::Stale, "/profileRevision", "Capture the current target profile revision.");
-        if (const auto issue = UnsupportedSetting(request.settings, profile))
-            return Reject(request.asset, ImportErrors::Unsupported, issue->field, issue->reason);
-        const auto required = RequiredFormat(request.settings.semantic);
-        if (!required)
-            return Reject(request.asset, ImportErrors::InvalidSource, "/settings/semantic", "Select a mask, color or normal semantic.");
-        if (request.format != *required)
-            return Reject(request.asset, ImportErrors::InvalidSource, "/format", "Use R8 for masks and RGBA8 for colors and normals.");
-
-        if ((request.format == PixelFormat::R8 && profile.formats == PageFormats::Rgba8Only) ||
-            (request.format == PixelFormat::Rgba8 && profile.formats == PageFormats::R8Only))
-            return Reject(request.asset, ImportErrors::Unsupported, "/profile/formats",
-                          "Select a target that supports the required channel layout without conversion.");
-
-        const std::uint64_t texels = static_cast<std::uint64_t>(request.width) * request.height;
-        const auto channels = request.format == PixelFormat::R8 ? 1U : 4U;
-        if (std::max(request.width, request.height) > profile.maxDimension)
-            return Reject(request.asset, ImportErrors::Capacity, "/profile/maxDimension", "Reduce image dimensions to the target limit.");
-        if (texels > profile.maxSourceBytes / channels)
-            return Reject(request.asset, ImportErrors::Capacity, "/profile/maxSourceBytes", "Reduce the decoded image size.");
-
-        return PlanMipLevels(request, profile);
+        return PlanSourceImage(request, profile);
     }
 }  // namespace Horo::VirtualTexture
