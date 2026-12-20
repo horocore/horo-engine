@@ -216,6 +216,54 @@ namespace Horo::Network {
         }
     }
 
+    TEST_CASE_METHOD(RosterFixture, "Roster admission rechecks the original peer lifetime after policy", "[network][roster]") {
+        SECTION("dropping the last peer owner leaves the player slot unused") {
+            const std::weak_ptr original = first;
+            policy->callback = [&] {
+                first.reset();
+            };
+            const auto result = roster->Admit(Server, first, Session(1), 22);
+            CHECK(original.expired());
+            CHECK(result.status == Stale);
+            CHECK_FALSE(result.ticket);
+            CHECK(roster->Size() == 0);
+            policy->callback = {};
+            const auto other = Peer(2, 2, 21);
+            const auto admitted = roster->Admit(Server, other, Session(2), 23);
+            REQUIRE(admitted.ticket);
+            CHECK(admitted.ticket->revision == 1);
+        }
+        SECTION("losing a reconnect peer preserves the original reservation") {
+            const auto ticket = Join();
+            REQUIRE(roster->Disconnect(ticket, 23, 10));
+            auto returning = Peer(1, 2, 20);
+            policy->callback = [&] {
+                returning.reset();
+            };
+            const auto result = roster->Admit(Server, returning, Session(2), 24, ticket);
+            CHECK(result.status == Stale);
+            CHECK_FALSE(result.ticket);
+            CHECK(roster->Size() == 1);
+            policy->callback = {};
+            const auto retry = Peer(1, 3, 20);
+            const auto replacement = roster->Admit(Server, retry, Session(3), 25, ticket);
+            REQUIRE(replacement.ticket);
+            CHECK(replacement.ticket->slot == ticket.slot);
+            CHECK(replacement.ticket->revision == ticket.revision + 1);
+            CHECK(roster->IsActive(*replacement.ticket, 25));
+        }
+        SECTION("the original peer remains admissible through another owner") {
+            const auto otherOwner = first;
+            policy->callback = [&] {
+                first.reset();
+            };
+            const auto ticket = Join();
+            CHECK_FALSE(first);
+            CHECK(roster->IsActive(ticket, 22));
+            CHECK(otherOwner->State() == PeerSessionState::Active);
+        }
+    }
+
     TEST_CASE_METHOD(RosterFixture, "Only the owner lane may admit, release or stop the roster", "[network][roster]") {
         const auto ticket = Join();
         NetworkPlayerAdmission nested;

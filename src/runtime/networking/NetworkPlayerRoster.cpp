@@ -37,9 +37,11 @@ namespace Horo::Network {
         }
 
         /** @brief Revalidate the exact originally authenticated session after a callback or on a live ticket lookup. */
-        bool StillAdmitted(const PeerSessionLifecycle &peer, ConnectionHandle connection, NetworkOperationGeneration generation,
-                           NetworkPrincipalId principal, std::uint64_t now) {
-            return peer.AdmitGameplay(connection, generation, now).HasValue() && peer.Authentication()->principal.principal == principal;
+        bool StillAdmitted(const std::weak_ptr<PeerSessionLifecycle> &original, ConnectionHandle connection,
+                           NetworkOperationGeneration generation, NetworkPrincipalId principal, std::uint64_t now) {
+            const auto peer = original.lock();
+            return peer && peer->AdmitGameplay(connection, generation, now).HasValue() &&
+                   peer->Authentication()->principal.principal == principal;
         }
 
         /** @brief Only the canonical active session can supply identity. No credentials enter policy or roster storage. */
@@ -168,23 +170,23 @@ namespace Horo::Network {
             return {Rejected};
         if (!Advance(now))
             return {Stale};
-        const auto peer = lifecycle;
-        if (const auto status = CheckPeer(*peer, generation, now); status != Accepted)
+        if (const auto status = CheckPeer(*lifecycle, generation, now); status != Accepted)
             return {status};
-        const auto principal = peer->Authentication()->principal.principal;
-        const auto connection = peer->Connection();
+        const auto principal = lifecycle->Authentication()->principal.principal;
+        const auto connection = lifecycle->Connection();
         const auto candidate = Select(principal, connection, generation, reconnect);
         if (!candidate.ticket)
             return candidate;
 
-        // A policy may synchronously release the host, terminate the peer, or shut down this roster.
+        // Pin the roster but let policy release the peer. The caller's reference may also disappear during the callback.
+        const std::weak_ptr original = lifecycle;
         [[maybe_unused]] const auto keepAlive = shared_from_this();
         if (const auto decision = Decide(principal); decision != Accepted)
             return {decision};
-        if (!StillAdmitted(*peer, connection, generation, principal, now))
+        if (!StillAdmitted(original, connection, generation, principal, now))
             return {Stale};
         const auto ticket = *candidate.ticket;
-        slots_[ticket.slot - 1] = {ticket.revision, principal, peer, connection, generation};
+        slots_[ticket.slot - 1] = {ticket.revision, principal, original, connection, generation};
         generations_[connection.Slot()] = connection.Generation();
         return candidate;
     }
@@ -232,8 +234,7 @@ namespace Horo::Network {
         const auto *slot = Find(ticket);
         if (!slot || slot->deadline)
             return false;
-        const auto peer = slot->peer.lock();
-        return peer && StillAdmitted(*peer, slot->connection, slot->generation, slot->principal, now);
+        return StillAdmitted(slot->peer, slot->connection, slot->generation, slot->principal, now);
     }
 
     /** @copydoc NetworkPlayerRoster::Expire */
