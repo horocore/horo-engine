@@ -43,27 +43,31 @@ namespace Horo::Editor {
         }
 
         /** @brief Advance past unavailable optional variants in the pinned registry without inventing parent locales. */
-        Result<std::optional<Assets::AssetId>> SelectPreviewAsset(const UiLocalizedAssetReference &reference,
-                                                                  const UiLocaleFallbackChain &locales,
-                                                                  const UiInspectorResourceSnapshot *resources) {
-            using Selection = Result<std::optional<Assets::AssetId>>;
+        Result<UiCanvasPreviewAsset> SelectPreviewAsset(const UiLocalizedAssetReference &reference, const UiLocaleFallbackChain &locales,
+                                                        const UiInspectorResourceSnapshot *resources) {
+            using Selection = Result<UiCanvasPreviewAsset>;
+            static_assert(MaximumUiLocaleFallbackChain <= std::numeric_limits<std::uint8_t>::max());
             auto remaining = locales.Locales();
             do {
                 const auto resolved = reference.Resolve(remaining);
                 if (resolved.HasError())
                     return Selection::Failure(resolved.ErrorValue());
                 if (!resolved.Value())
-                    return Selection::Success(std::nullopt);
+                    return Selection::Success({});
                 const auto &selected = *resolved.Value();
-                if (reference.FallbackPolicy() == UiLocalizedAssetFallbackPolicy::Required || selected.usedNeutral ||
-                    (resources && resources->assets.Find(selected.asset)))
-                    return Selection::Success(selected.asset);
+                if (selected.usedNeutral)
+                    return Selection::Success({selected.asset, std::nullopt});
                 const auto match = std::ranges::find(remaining, selected.matchedLocale, &UiLocaleTag::Value);
                 if (match == remaining.end())
                     return Selection::Failure(MakeError(UiErrors::LocaleFallbackChainInvalid));
+                if (reference.FallbackPolicy() == UiLocalizedAssetFallbackPolicy::Required ||
+                    (resources && resources->assets.Find(selected.asset))) {
+                    const auto index = locales.Locales().size() - remaining.size() + static_cast<std::size_t>(match - remaining.begin());
+                    return Selection::Success({selected.asset, static_cast<std::uint8_t>(index)});
+                }
                 remaining = {match + 1, remaining.end()};
             } while (!remaining.empty());
-            return Selection::Success(reference.NeutralAsset());
+            return Selection::Success({reference.NeutralAsset(), std::nullopt});
         }
 
         /** @brief Resolve only the simulated variant and retain stable IDs without borrowing locale or registry storage. */
@@ -74,17 +78,14 @@ namespace Horo::Editor {
                 const auto selection = SelectPreviewAsset(reference, locales, resources);
                 if (selection.HasError())
                     return Result<void>::Failure(selection.ErrorValue());
-                if (!selection.Value()) {
-                    preview.localizedAssets.emplace_back(std::nullopt);
-                    continue;
+                if (const auto id = selection.Value().asset) {
+                    const auto *record = resources ? resources->assets.Find(*id) : nullptr;
+                    if (!record)
+                        return Result<void>::Failure(MakeError(UiErrors::AssetMissing));
+                    if (record->type != reference.ExpectedType())
+                        return Result<void>::Failure(MakeError(UiErrors::AssetTypeMismatch));
                 }
-                const auto id = *selection.Value();
-                const auto *record = resources ? resources->assets.Find(id) : nullptr;
-                if (!record)
-                    return Result<void>::Failure(MakeError(UiErrors::AssetMissing));
-                if (record->type != reference.ExpectedType())
-                    return Result<void>::Failure(MakeError(UiErrors::AssetTypeMismatch));
-                preview.localizedAssets.emplace_back(id);
+                preview.localizedAssets.push_back(selection.Value());
             }
             return Result<void>::Success();
         }
@@ -501,7 +502,8 @@ namespace Horo::Editor {
             };
             UiCanvasPreview result;
             if (state.assetLocales) {
-                const auto assets = ResolvePreviewAssets(source, *state.assetLocales, resources, result);
+                result.assetLocales = state.assetLocales;
+                const auto assets = ResolvePreviewAssets(source, *result.assetLocales, resources, result);
                 if (assets.HasError())
                     return fail(UiDiagnosticCategory::Document, assets.ErrorValue());
             }

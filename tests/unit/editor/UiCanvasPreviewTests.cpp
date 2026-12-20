@@ -640,7 +640,7 @@ TEST_CASE("Canvas preview resolves only the simulated locale against the pinned 
     const auto preview = BuildUiCanvasPreview(document, state, instance, &pinned, &problem);
     REQUIRE(preview.HasValue());
     REQUIRE(preview.Value().localizedAssets.size() == 1);
-    CHECK(preview.Value().localizedAssets.front() == selected);
+    CHECK(preview.Value().localizedAssets.front().asset == selected);
     state.assetLocales = std::make_shared<const UiLocaleFallbackChain>(UiLocaleFallbackChain::Create({german}).Value());
     REQUIRE(BuildUiCanvasPreview(document, state, instance, &pinned, &problem).HasError());
     REQUIRE(problem);
@@ -659,6 +659,40 @@ TEST_CASE("Canvas preview resolves only the simulated locale against the pinned 
     registry.reset();
     CHECK(BuildUiCanvasPreview(document, state, instance, &pinned, &problem).HasValue());
     CHECK_FALSE(problem);
+}
+
+TEST_CASE("Canvas localized preview retains the route when a variant shares its neutral asset", "[ui_canvas][preview][localization]") {
+    const auto shared = Assets::AssetId::FromBytes(Id<UiDocumentId>(7).Bytes());
+    const auto evaluate = [&](std::vector<UiLocaleTag> chain) {
+        const auto type = Assets::AssetTypeId::Parse("game.ui.image").Value();
+        const auto reference = UiLocalizedAssetReference::Create(type, UiLocalizedAssetFallbackPolicy::UseNeutral,
+                                                                 {{UiLocaleTag::Parse("fr").Value(), shared}}, shared)
+                                   .Value();
+        UiCanvasPreviewState state;
+        state.assetLocales = std::make_shared<const UiLocaleFallbackChain>(UiLocaleFallbackChain::Create(std::move(chain)).Value());
+        Assets::AssetRegistry registry;
+        const Assets::AssetRecord image{shared, type, ProjectPath::Parse("Assets/image.horoasset").Value(),
+                                        ProjectPath::Parse("Assets/image.horoasset.horo").Value()};
+        REQUIRE(registry.Publish(std::vector{image}).status == Assets::AssetRegistryBuildStatus::Complete);
+        const UiInspectorResourceSnapshot resources{.assets = registry.Snapshot()};
+        return BuildUiCanvasPreview(Document(false, nullptr, {}, &reference), state, Instance(), &resources);
+    };
+
+    const auto direct = evaluate({UiLocaleTag::Parse("fr").Value()});
+    const auto parent = evaluate({UiLocaleTag::Parse("fr-CA").Value(), UiLocaleTag::Parse("fr").Value()});
+    const auto neutral = evaluate({UiLocaleTag::Parse("de").Value()});
+    for (const auto *result : {&direct, &parent, &neutral}) {
+        REQUIRE(result->HasValue());
+        REQUIRE(result->Value().assetLocales);
+        REQUIRE(result->Value().localizedAssets.size() == 1);
+        CHECK(result->Value().localizedAssets.front().asset == shared);
+    }
+    CHECK(direct.Value().localizedAssets.front().localeIndex == 0);
+    const auto index = parent.Value().localizedAssets.front().localeIndex;
+    REQUIRE(index == 1);
+    REQUIRE(parent.Value().assetLocales->Locales().size() == 2);
+    CHECK(parent.Value().assetLocales->Locales()[*index].Value() == "fr");
+    CHECK_FALSE(neutral.Value().localizedAssets.front().localeIndex);
 }
 
 TEST_CASE("Canvas preview preserves runtime localized asset fallback policies", "[ui_canvas][preview][localization]") {
@@ -688,7 +722,7 @@ TEST_CASE("Canvas preview preserves runtime localized asset fallback policies", 
     } else {
         REQUIRE(preview.HasValue());
         REQUIRE(preview.Value().localizedAssets.size() == 1);
-        CHECK(preview.Value().localizedAssets.front() == (policy == UseNeutral ? std::optional{neutral} : std::nullopt));
+        CHECK(preview.Value().localizedAssets.front().asset == (policy == UseNeutral ? std::optional{neutral} : std::nullopt));
     }
 }
 
@@ -726,12 +760,14 @@ TEST_CASE("Canvas preview skips missing optional locale variants in the pinned r
     }
     REQUIRE(preview.HasValue());
     REQUIRE(preview.Value().localizedAssets.size() == 1);
-    CHECK(preview.Value().localizedAssets.front() == available);
+    CHECK(preview.Value().localizedAssets.front().asset == available);
+    CHECK(preview.Value().localizedAssets.front().localeIndex == 1);
     const auto refreshed = BuildUiCanvasPreview(document, state, Instance(), &replaced, &problem);
     REQUIRE(refreshed.HasValue());
     CHECK_FALSE(problem);
     REQUIRE(refreshed.Value().localizedAssets.size() == 1);
-    CHECK(refreshed.Value().localizedAssets.front() == (policy == UseNeutral ? std::optional{neutral} : std::nullopt));
+    CHECK_FALSE(refreshed.Value().localizedAssets.front().localeIndex);
+    CHECK(refreshed.Value().localizedAssets.front().asset == (policy == UseNeutral ? std::optional{neutral} : std::nullopt));
 }
 
 TEST_CASE("Canvas high contrast composes with authored availability without changing the document", "[ui_canvas][preview][styles]") {

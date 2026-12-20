@@ -101,6 +101,13 @@ namespace Horo::Editor {
         Runtime::Ui::UiLogicalExtent extent;
     };
 
+    /** @brief One simulated reference in document order. A missing asset means the reference was omitted. */
+    struct UiCanvasPreviewAsset final {
+        std::optional<Assets::AssetId> asset;
+        /** @brief Index in the retained chain. Zero is a direct match. An asset without an index is neutral. */
+        std::optional<std::uint8_t> localeIndex;
+    };
+
     struct UiCanvasSpatialPreview;
 
     /** @brief Copied actual layout output; a failed refresh discards stale interaction geometry. */
@@ -112,7 +119,8 @@ namespace Horo::Editor {
         std::vector<Runtime::Ui::UiElementId> focusOrder;      /**< Stable IDs in the preview graph's initial participation order. */
         std::vector<UiCanvasSmallTarget> smallTargets;         /**< Increasing focus positions, prepared only during refresh. */
         std::shared_ptr<const UiCanvasSpatialPreview> spatial; /**< Isolated owner-thread evidence for selection changes. */
-        /** @brief Stable IDs in document reference order, null for omitted slots. Empty when simulation is disabled. */
-        std::vector<std::optional<Assets::AssetId>> localizedAssets;
+        /** @brief Immutable simulation chain for this evaluation. Absent when simulation is disabled. */
+        std::shared_ptr<const Runtime::Ui::UiLocaleFallbackChain> assetLocales;
+        std::vector<UiCanvasPreviewAsset> localizedAssets;
     };
 }  // namespace Horo::Editor
