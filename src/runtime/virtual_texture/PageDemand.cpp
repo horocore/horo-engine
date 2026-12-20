@@ -12,27 +12,25 @@ namespace Horo::VirtualTexture {
         }
 
         /** @brief Only complete, sampled and overflowed observations may carry page evidence. */
-        Result<void> ValidateCompleteness(const PageObservations &observations, bool requireComplete) {
+        Result<void> ValidateCompleteness(PageDemandCompleteness completeness, bool hasEvidence) {
             using enum PageDemandCompleteness;
-            switch (observations.completeness) {
+            switch (completeness) {
                 case Complete:
-                    return Result<void>::Success();
                 case Sampled:
                 case Overflowed:
-                    break;
+                    return Result<void>::Success();
                 case Skipped:
                 case BudgetDropped:
                 case Cancelled:
                 case ReadbackFailed:
                 case Discontinuity:
-                    if (!observations.samples.empty())
-                        return Result<void>::Failure(MakeError(ImportErrors::InvalidSource, "A feedback gap cannot contain samples."));
+                    if (hasEvidence)
+                        return Result<void>::Failure(
+                            MakeError(ImportErrors::InvalidSource, "A feedback gap cannot contain page evidence."));
                     break;
                 default:
                     return Result<void>::Failure(MakeError(ImportErrors::Unsupported, "Unknown page observation completeness."));
             }
-            if (requireComplete)
-                return Result<void>::Failure(MakeError(ImportErrors::Capacity, "Required page feedback is incomplete."));
             return Result<void>::Success();
         }
 
@@ -91,6 +89,14 @@ namespace Horo::VirtualTexture {
         }
     }  // namespace
 
+    /** @copydoc PageDemandBatch::Summary */
+    Result<PageDemandSummary> PageDemandBatch::Summary() const {
+        const bool hasEvidence = !candidates.empty() || omittedCandidates || coalescedSamples;
+        if (auto valid = ValidateCompleteness(completeness, hasEvidence); valid.HasError())
+            return Result<PageDemandSummary>::Failure(std::move(valid).ErrorValue());
+        return Result<PageDemandSummary>::Success({completeness, candidates.size(), omittedCandidates, coalescedSamples});
+    }
+
     /** @copydoc ValidatePageDemandSource */
     Result<void> ValidatePageDemandSource(const PageProvider &provider, const PageDemandSource &expected, const PageDemandSource &source) {
         if (source.schema != PageDemandSchemaVersion || expected.schema != PageDemandSchemaVersion)
@@ -112,8 +118,10 @@ namespace Horo::VirtualTexture {
         using Return = Result<PageDemandBatch>;
         if (auto valid = ValidatePageDemandSource(provider, expected, observations.source); valid.HasError())
             return Return::Failure(std::move(valid).ErrorValue());
-        if (auto valid = ValidateCompleteness(observations, limits.requireComplete); valid.HasError())
+        if (auto valid = ValidateCompleteness(observations.completeness, !observations.samples.empty()); valid.HasError())
             return Return::Failure(std::move(valid).ErrorValue());
+        if (limits.requireComplete && observations.completeness != PageDemandCompleteness::Complete)
+            return Return::Failure(MakeError(ImportErrors::Capacity, "Required page feedback is incomplete."));
         if (auto valid = ValidateSamples(provider, observations, limits, workspace.size()); valid.HasError())
             return Return::Failure(std::move(valid).ErrorValue());
         const auto pages = MergeSamples(observations.samples, workspace);
@@ -123,6 +131,7 @@ namespace Horo::VirtualTexture {
                 return Return::Failure(MakeError(ImportErrors::Capacity, "The complete page set exceeds the candidate budget."));
             RetainFrequent(pages, count);
         }
-        return Return::Success({observations.source, observations.completeness, pages.first(count), pages.size() - count});
+        return Return::Success({observations.source, observations.completeness, pages.first(count), pages.size() - count,
+                                observations.samples.size() - pages.size()});
     }
 }  // namespace Horo::VirtualTexture

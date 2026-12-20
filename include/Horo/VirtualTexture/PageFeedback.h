@@ -32,6 +32,14 @@ namespace Horo::VirtualTexture {
         std::uint32_t failures{};
     };
 
+    /** @brief Copyable evidence for one decision, valid after both aggregation workspaces are reused. */
+    struct FeedbackDiagnostics final {
+        PageDemandSummary observed;
+        PageDemandSummary hints;
+        std::uint64_t age{};              /**< Owner frames since the observation. */
+        std::size_t selectedCandidates{}; /**< Eligible for admission, not a count of dispatched reads. */
+    };
+
     /** @brief Borrowed demand remains subject to ordinary owner admission and reservation checks. */
     struct FeedbackDecision final {
         FeedbackAction action{FeedbackAction::Suspend};
@@ -39,7 +47,8 @@ namespace Horo::VirtualTexture {
         std::span<const PageDemandCandidate> candidates;
         bool late{};
         bool starved{};
-        std::size_t droppedHints{};
+        std::size_t droppedHints{}; /**< Hints excluded by the fallback policy cap after aggregation. */
+        FeedbackDiagnostics diagnostics{};
     };
 
     /**

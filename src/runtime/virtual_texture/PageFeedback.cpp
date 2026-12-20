@@ -26,6 +26,11 @@ namespace Horo::VirtualTexture {
             return !previous || (SameStream(previous->source, expected) && previous->source.sourceFrame < expected.sourceFrame);
         }
 
+        /** @brief Late, incomplete and locally truncated observations all require a fallback decision. */
+        bool HasGap(const PageDemandSummary &observed, bool late) noexcept {
+            return late || observed.omittedCandidates || observed.completeness != PageDemandCompleteness::Complete;
+        }
+
         /** @brief Keep the reasons for pressure distinct even when fallback hides the visible gap. */
         FeedbackHistory Advance(const PageDemandBatch &observed, bool gap, const FeedbackHistory &prior) noexcept {
             const bool overflow = observed.omittedCandidates || observed.completeness == PageDemandCompleteness::Overflowed;
@@ -45,9 +50,16 @@ namespace Horo::VirtualTexture {
             return Return::Failure(valid.ErrorValue());
         if (frame != hints.source.sourceFrame || !InOrder(expected, hints.source, previous))
             return Return::Failure(MakeError(ImportErrors::Stale, "Use current hints and consume each source frame once."));
+        const auto observation = observed.Summary();
+        if (observation.HasError())
+            return Return::Failure(observation.ErrorValue());
+        const auto fallback = hints.Summary();
+        if (fallback.HasError())
+            return Return::Failure(fallback.ErrorValue());
         FeedbackDecision decision;
-        decision.late = frame - expected.sourceFrame > policy.maximumAge;
-        const bool gap = decision.late || observed.omittedCandidates || observed.completeness != PageDemandCompleteness::Complete;
+        decision.diagnostics = {observation.Value(), fallback.Value(), frame - expected.sourceFrame, 0};
+        decision.late = decision.diagnostics.age > policy.maximumAge;
+        const bool gap = HasGap(decision.diagnostics.observed, decision.late);
         decision.history = Advance(observed, gap, previous.value_or(FeedbackHistory{}));
         decision.starved = decision.history.gaps >= policy.starvationThreshold;
         if (!gap) {
@@ -58,6 +70,7 @@ namespace Horo::VirtualTexture {
             decision.candidates = hints.candidates.first(std::min<std::size_t>(policy.maximumHints, hints.candidates.size()));
             decision.droppedHints = hints.candidates.size() - decision.candidates.size();
         }
+        decision.diagnostics.selectedCandidates = decision.candidates.size();
         return Return::Success(decision);
     }
 }  // namespace Horo::VirtualTexture

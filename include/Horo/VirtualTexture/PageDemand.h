@@ -78,12 +78,24 @@ namespace Horo::VirtualTexture {
         bool operator==(const PageDemandCandidate &) const = default;
     };
 
+    /** @brief Detached aggregate counts. No sample storage or source identities are retained. */
+    struct PageDemandSummary final {
+        PageDemandCompleteness completeness{};
+        std::size_t retainedCandidates{};
+        std::size_t omittedCandidates{};
+        std::size_t coalescedSamples{};
+    };
+
     /** @brief Detached provenance and canonical (mip, y, x) evidence borrowed from the caller's workspace. */
     struct PageDemandBatch final {
         PageDemandSource source;
         PageDemandCompleteness completeness{};
         std::span<const PageDemandCandidate> candidates;
         std::size_t omittedCandidates{}; /**< Unique pages lost locally in addition to source loss. */
+        std::size_t coalescedSamples{};  /**< Duplicate sample rows merged before truncation, independent of frequency. */
+
+        /** @brief Check the completeness reason against the reported evidence without accessing candidate storage. */
+        [[nodiscard]] Result<PageDemandSummary> Summary() const;
     };
 
     /**

@@ -284,6 +284,12 @@ The required policy suspends immediately. Monitor consecutive overflows,
 readback failures and starvation. Reset history at a stream or policy change.
 These CPU decisions never wait on a renderer or retry readback.
 
+Copy `FeedbackDecision::diagnostics` before reusing observation storage.
+It separates duplicate samples, local candidate truncation and source loss.
+`droppedHints` counts only the additional fallback cap. A selected candidate
+is not a submitted read. Keep these aggregate counts separate from provider
+and renderer events. Do not label metrics with page or view identities.
+
 Capture `Retirement()` on the job or group before dropping the handle.
 Cancellation alone cannot return the CPU reservation. `IsRetired()` observes
 destruction of the reserved read and any undelivered output. Continue to
