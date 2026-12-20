@@ -51,6 +51,42 @@ namespace Horo::Network {
         CHECK(view.Present(scope, 23, 0, pose) == pose);
     }
 
+    TEST_CASE_METHOD(LocalFixture, "Local correction history cannot rewind an observed commit", "[network][smoothing]") {
+        SECTION("a committed tick regression within the decay window discards the offset") {
+            REQUIRE(view.Correct(scope, {5, 20, displayed, pose}) == LocalCorrectionResult::Blending);
+            CHECK(view.Present(scope, 22, 0.5F, pose).translation.x == 8.375F);
+            CHECK(view.Present(scope, 22, 0, pose).translation.x == 8.5F);
+            CHECK(view.Present(scope, 21, 0, pose) == pose);
+            CHECK(view.Present(scope, 22, 0, pose) == pose);
+        }
+        SECTION("a delayed newer sequence cannot replace live history or consume the current repair") {
+            REQUIRE(view.Correct(scope, {5, 20, displayed, pose}) == LocalCorrectionResult::Blending);
+            CHECK(view.Present(scope, 22, 0, pose).translation.x == 8.5F);
+            CHECK(view.Correct(scope, {6, 21, pose, pose}) == LocalCorrectionResult::Stale);
+            CHECK(view.Present(scope, 22, 0, pose).translation.x == 8.5F);
+            REQUIRE(view.Correct(scope, {6, 22, displayed, pose}) == LocalCorrectionResult::Blending);
+            CHECK(view.Present(scope, 22, 0, pose) == displayed);
+        }
+        SECTION("idle presentation still fences late repairs") {
+            CHECK(view.Present(scope, 22, 0, pose) == pose);
+            CHECK(view.Correct(scope, {1, 21, displayed, pose}) == LocalCorrectionResult::Stale);
+            CHECK(view.Present(scope, 22, 0, pose) == pose);
+        }
+        SECTION("a completed blend cannot restart from a delayed repair") {
+            REQUIRE(view.Correct(scope, {5, 20, displayed, pose}) == LocalCorrectionResult::Blending);
+            CHECK(view.Present(scope, 24, 0, pose) == pose);
+            CHECK(view.Correct(scope, {6, 23, displayed, pose}) == LocalCorrectionResult::Stale);
+            CHECK(view.Present(scope, 24, 0, pose) == pose);
+        }
+        SECTION("a snapped repair keeps its fence across an older presentation") {
+            REQUIRE(view.Correct(scope, {5, 20, displayed, pose}) == LocalCorrectionResult::Blending);
+            REQUIRE(view.Correct(scope, {6, 22, displayed, pose, true}) == LocalCorrectionResult::Snapped);
+            CHECK(view.Present(scope, 21, 0, pose) == pose);
+            CHECK(view.Correct(scope, {7, 21, displayed, pose}) == LocalCorrectionResult::Stale);
+            CHECK(view.Present(scope, 22, 0, pose) == pose);
+        }
+    }
+
     TEST_CASE_METHOD(LocalFixture, "Discontinuities discard visual history including across reuse of the same slot",
                      "[network][smoothing]") {
         REQUIRE(view.Correct(scope, {5, 20, displayed, pose}) == LocalCorrectionResult::Blending);

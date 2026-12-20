@@ -7,6 +7,12 @@
 
 namespace Horo::Network {
     namespace {
+        /** @brief Visual offsets require finite positions and unchanged finite scale. */
+        [[nodiscard]] bool CompatiblePoses(const Math::Transform &before, const Math::Transform &after) noexcept {
+            return Math::IsFinite(before.scale) && before.scale == after.scale && Math::IsFinite(before.translation) &&
+                   Math::IsFinite(after.translation);
+        }
+
         /** @brief Avoid a rounding residual from multiplying equivalent unit rotations at a zero-angle threshold. */
         [[nodiscard]] Math::Quaternion VisualDelta(const Math::Quaternion before, const Math::Quaternion after) noexcept {
             if (before == after || before == Math::Quaternion{-after.x, -after.y, -after.z, -after.w})
@@ -42,15 +48,15 @@ namespace Horo::Network {
         using enum LocalCorrectionResult;
         if (!Active(current))
             return Retired;
-        if (!correction.tick || correction.sequence <= sequence_ || correction.tick < start_)
+        if (!correction.tick || correction.sequence <= sequence_ || correction.tick < latestCommit_)
             return Stale;
+        latestCommit_ = correction.tick;
         start_ = correction.tick;
         sequence_ = correction.sequence;
         blending_ = false;
         const auto &before = correction.displayed;
         const auto &after = correction.corrected;
-        if (correction.discontinuity || !Math::IsFinite(before.scale) || before.scale != after.scale ||
-            !Math::IsFinite(before.translation) || !Math::IsFinite(after.translation))
+        if (correction.discontinuity || !CompatiblePoses(before, after))
             return Snapped;
         const double x = double{before.translation.x} - after.translation.x;
         const double y = double{before.translation.y} - after.translation.y;
@@ -74,9 +80,16 @@ namespace Horo::Network {
     /** @copydoc LocalCorrectionPresentation::Present */
     Math::Transform LocalCorrectionPresentation::Present(const LocalPresentationScope &current, const std::uint64_t tick,
                                                          const float fraction, Math::Transform committed) {
-        if (!Active(current) || !blending_)
+        if (!Active(current))
             return committed;
-        if (tick < start_ || tick - start_ >= policy_.decayTicks || !(fraction >= 0 && fraction < 1) || !Math::IsFinite(committed.scale)) {
+        if (tick < latestCommit_) {
+            blending_ = false;
+            return committed;
+        }
+        latestCommit_ = tick;
+        if (!blending_)
+            return committed;
+        if (tick - start_ >= policy_.decayTicks || !(fraction >= 0 && fraction < 1) || !Math::IsFinite(committed.scale)) {
             blending_ = false;
             return committed;
         }
