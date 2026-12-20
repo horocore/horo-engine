@@ -283,7 +283,7 @@ namespace Horo::VirtualTexture {
         if (!Configured(request.profile))
             return Result<void>::Failure(MakeError(ImportErrors::Unsupported, "Supply a complete target profile before activation."));
         if (!limits.maximumOutstanding || !limits.maximumAssetBytes || !limits.maximumPageBytes || request.limits.maximumAssets < 2 ||
-            !request.maximumGenerationBytes || !request.limits.maximumArtifactBytes)
+            request.maximumGenerationBytes <= MinimumManifestBytes || request.limits.maximumArtifactBytes < MinimumManifestBytes)
             return Result<void>::Failure(MakeError(ImportErrors::Capacity));
         return Result<void>::Success();
     }

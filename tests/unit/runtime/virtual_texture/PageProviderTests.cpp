@@ -65,6 +65,14 @@ namespace Horo::VirtualTexture {
             request.maximumGenerationBytes = 0;
             expected = &ImportErrors::Capacity;
         }
+        SECTION("positive envelope budget cannot fit the manifest header") {
+            request.limits.maximumArtifactBytes = 1;
+            expected = &ImportErrors::Capacity;
+        }
+        SECTION("positive generation budget cannot fit the mandatory inventory") {
+            request.maximumGenerationBytes = 1;
+            expected = &ImportErrors::Capacity;
+        }
         const auto opened = PageProvider::Open(empty, request, limits);
         REQUIRE(opened.HasError());
         CHECK(opened.ErrorValue().code.Value() == expected->code.Value());
@@ -75,6 +83,25 @@ namespace Horo::VirtualTexture {
         CHECK(update.ErrorValue().code.Value() == expected->code.Value());
         CHECK_FALSE(slot.Current());
         CHECK(slot.Begin(fixture.Selection()).HasValue());
+        slot.Shutdown();
+        CHECK(slot.Drained());
+    }
+
+    TEST_CASE("Provider overlap rejects an impossible replacement before reserving a worker", "[vtx][qualification][admission]") {
+        ProviderFixture fixture;
+        Assets::MemoryAssetProvider source;
+        fixture.Publish(source);
+        const auto request = fixture.Selection();
+        PageProviderSlot slot{request.asset, fixture.limits, request.maximumGenerationBytes + 1};
+        auto first = slot.Begin(request).Value();
+        REQUIRE(first.Prepare(source).HasValue());
+        const auto installed = slot.Commit(std::move(first), request);
+        REQUIRE(installed.HasValue());
+        const auto rejected = slot.Begin(request);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Capacity.code.Value());
+        CHECK(slot.Current()->Identity() == installed.Value());
+        CHECK(slot.Current()->Load(request.asset, {}).HasValue());
         slot.Shutdown();
         CHECK(slot.Drained());
     }

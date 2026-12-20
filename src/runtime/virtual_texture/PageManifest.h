@@ -16,6 +16,9 @@ namespace Horo::VirtualTexture::Detail {
     inline constexpr std::size_t PackBytes = 16 + 32 + 32 + 8;
     inline constexpr std::size_t RangeBytes = 3 * 4 + 3 * 8 + 2 * 32;
 
+    /** @brief Every nonempty V1 texture has at least one pack and one logical page, before envelope overhead. */
+    inline constexpr std::size_t MinimumManifestBytes = HeaderBytes + PackBytes + RangeBytes;
+
     /** @brief Visits every coordinate in canonical order after inventory size validation. */
     template <class Visitor> Result<void> VisitPages(const ImportRequest &source, const std::uint32_t mipCount, Visitor visit) {
         const auto edge = source.settings.pageSize;

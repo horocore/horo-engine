@@ -1,5 +1,6 @@
 #include "Horo/VirtualTexture/PageProviderSlot.h"
 
+#include "PageManifest.h"
 #include "PublicationRead.h"
 
 #include <algorithm>
@@ -73,7 +74,7 @@ namespace Horo::VirtualTexture {
         if (!pending_.expired() || !retiring_.expired())
             return Return::Failure(MakeError(PageReadErrors::Busy, "Release the previous update or retired page reads."));
         const auto reserved = active_ ? active_->RetainedEnvelopeBytes() : 0;
-        if (reserved >= maximumEnvelopeBytes_)
+        if (reserved >= maximumEnvelopeBytes_ || maximumEnvelopeBytes_ - reserved <= Detail::MinimumManifestBytes)
             return Return::Failure(MakeError(ImportErrors::Capacity));
         try {
             auto operation =
