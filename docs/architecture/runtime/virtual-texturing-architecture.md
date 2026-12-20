@@ -249,6 +249,12 @@ safe point. Reopening identical content, replacing a reservation or cancelling
 a consumer invalidates its access. This establishes only the Decoded stage
 of ADR-166. Mapping and residency require their own later acknowledgements.
 
+At the owner safe point, `SelectDecodedPageVictim` checks the entire bounded
+inventory against the current opening and reservation. Only explicitly disposable
+CPU deliveries past the idle interval are eligible. Lower priority, older demand
+and canonical page order break ties. Recheck scope and pins before retirement.
+A selection gives no capacity credit and never retires a renderer resource.
+
 ### Provider replacement and publication
 
 For CPU replacement the host serializes access to one `PageProviderSlot`

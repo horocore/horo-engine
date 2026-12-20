@@ -6,9 +6,12 @@
 
 namespace Horo::VirtualTexture {
     namespace {
-        auto Coordinate(const PendingPageRead &entry) noexcept {
-            const auto page = entry.scope.request.page;
+        auto Coordinate(PageCoordinate page) noexcept {
             return std::tuple{page.mip, page.y, page.x};
+        }
+
+        bool ValidGenerations(const PageReadAllowance &allowance) noexcept {
+            return allowance.descriptorGeneration && allowance.deviceGeneration && allowance.reservation && allowance.reservationGeneration;
         }
 
         bool MatchesAllowance(const PageReadScope &scope, const PageGenerationId &active, const PageReadAllowance &allowance) noexcept {
@@ -27,8 +30,7 @@ namespace Horo::VirtualTexture {
 
         /** @brief Check policy and queue bounds before accessing the active provider. */
         Result<void> ValidateAllowance(const PageReadAllowance &allowance, std::size_t candidates) {
-            if (!allowance.ticksPerPriorityStep || !allowance.descriptorGeneration || !allowance.deviceGeneration ||
-                !allowance.reservation || !allowance.reservationGeneration)
+            if (!allowance.ticksPerPriorityStep || !ValidGenerations(allowance))
                 return Result<void>::Failure(
                     MakeError(ImportErrors::InvalidSource, "Specify current generations and a positive aging interval."));
             if (!allowance.maximumConsumers || candidates > allowance.maximumCandidates)
@@ -41,8 +43,9 @@ namespace Horo::VirtualTexture {
         Result<void> ValidateCandidate(std::span<const PendingPageRead> pending, std::size_t index, const PageGenerationId &active,
                                        const PageReadAllowance &allowance) {
             const auto &entry = pending[index];
-            if ((index && Coordinate(pending[index - 1]) >= Coordinate(entry)) || !entry.scope.request.operation || !entry.consumer.id ||
-                !entry.scope.request.maximumResultBytes || entry.queuedAt > allowance.tick)
+            if ((index && Coordinate(pending[index - 1].scope.request.page) >= Coordinate(entry.scope.request.page)) ||
+                !entry.scope.request.operation || !entry.consumer.id || !entry.scope.request.maximumResultBytes ||
+                entry.queuedAt > allowance.tick)
                 return Result<void>::Failure(
                     MakeError(ImportErrors::InvalidSource, "Provide one valid request per page in canonical order."));
             if (!MatchesAllowance(entry.scope, active, allowance))
@@ -77,6 +80,41 @@ namespace Horo::VirtualTexture {
                 return Selection::Failure(MakeError(ImportErrors::Capacity, "Defer until the decoded byte allowance can fit a page."));
             return Selection::Success(best);
         }
+
+        Result<void> ValidateInventory(const PageReadAllowance &allowance, std::size_t count) {
+            if (!ValidGenerations(allowance))
+                return Result<void>::Failure(MakeError(ImportErrors::InvalidSource, "Specify current page and reservation generations."));
+            if (count > allowance.maximumCandidates)
+                return Result<void>::Failure(MakeError(ImportErrors::Capacity, "Keep decoded pages within the granted candidate limit."));
+            return Result<void>::Success();
+        }
+
+        /** @brief Validate even protected pages before accepting a decision for the same reservation. */
+        Result<void> ValidateDelivery(std::span<const DecodedPageCandidate> candidates, std::size_t i, const PageGenerationId &active,
+                                      const PageReadAllowance &allowance) {
+            const auto &entry = candidates[i];
+            const auto scope = entry.page.Scope();
+            if (i && Coordinate(candidates[i - 1].page.Scope().request.page) >= Coordinate(scope.request.page))
+                return Result<void>::Failure(
+                    MakeError(ImportErrors::InvalidSource, "Provide one decoded page per coordinate in canonical order."));
+            if (entry.retention > PageRetention::Disposable)
+                return Result<void>::Failure(MakeError(ImportErrors::Unsupported, "Use a known page retention class."));
+            if (entry.lastDemandTick > allowance.tick || !entry.page.DecodedBytes() || !entry.page.ConsumerCount())
+                return Result<void>::Failure(
+                    MakeError(ImportErrors::InvalidSource, "Provide a complete delivery and a current demand tick."));
+            if (!MatchesAllowance(scope, active, allowance))
+                return Result<void>::Failure(MakeError(ImportErrors::Stale));
+            return Result<void>::Success();
+        }
+
+        bool Eligible(const DecodedPageCandidate &entry, std::uint64_t tick, PageEvictionPressure pressure) noexcept {
+            return pressure.requestedBytes && entry.retention == PageRetention::Disposable &&
+                   tick - entry.lastDemandTick >= pressure.minimumIdleTicks;
+        }
+
+        auto EvictionRank(const DecodedPageCandidate &entry) noexcept {
+            return std::tuple{entry.priority, entry.lastDemandTick};
+        }
     }  // namespace
 
     /** @copydoc DispatchPageRead */
@@ -97,5 +135,30 @@ namespace Horo::VirtualTexture {
         if (group.HasError())
             return Return::Failure(std::move(group).ErrorValue());
         return Return::Success(PageReadDispatch{*best, std::move(group).Value()});
+    }
+
+    /** @copydoc SelectDecodedPageVictim */
+    Result<PageEvictionSelection> SelectDecodedPageVictim(const PageProvider &provider, const PageReadAllowance &allowance,
+                                                          PageEvictionPressure pressure, std::span<const DecodedPageCandidate> candidates) {
+        using Return = Result<PageEvictionSelection>;
+        if (auto valid = ValidateInventory(allowance, candidates.size()); valid.HasError())
+            return Return::Failure(std::move(valid).ErrorValue());
+        const auto active = provider.Identity();
+        if (active == PageGenerationId{})
+            return Return::Failure(MakeError(PageReadErrors::Closed));
+
+        std::optional<std::size_t> best;
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            const auto &entry = candidates[i];
+            if (auto valid = ValidateDelivery(candidates, i, active, allowance); valid.HasError())
+                return Return::Failure(std::move(valid).ErrorValue());
+            if (!Eligible(entry, allowance.tick, pressure))
+                continue;
+            // Keep canonical order on ties: finer mips are cheaper to lose than coarse fallback coverage.
+            if (!best || EvictionRank(entry) < EvictionRank(candidates[*best]))
+                best = i;
+        }
+        const auto bytes = best ? candidates[*best].page.DecodedBytes() : 0U;
+        return Return::Success({best, bytes, pressure.requestedBytes - std::min(bytes, pressure.requestedBytes)});
     }
 }  // namespace Horo::VirtualTexture

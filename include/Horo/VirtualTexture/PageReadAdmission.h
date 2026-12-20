@@ -46,4 +46,50 @@ namespace Horo::VirtualTexture {
     [[nodiscard]] Result<std::optional<PageReadDispatch>> DispatchPageRead(const PageProvider &provider, const JobSystem &jobs,
                                                                            const PageReadAllowance &allowance,
                                                                            std::span<const PendingPageRead> pending);
+
+    /** @brief Host classification at one owner safe point. Only explicitly disposable pages may be proposed. */
+    enum class PageRetention : std::uint8_t {
+        Protected,
+        Required,
+        Pinned,
+        Uploading,
+        Replacing,
+        Retiring,
+        Disposable
+    };
+
+    /** @brief Owner-supplied evidence for a live CPU delivery. The host retains the buffer and all lease authority. */
+    struct DecodedPageCandidate final {
+        DecodedPageSnapshot page;
+        PageRetention retention{PageRetention::Protected}; /**< Derived from current host leases, never consumer count. */
+        std::uint8_t priority{};                           /**< Lower priority is evicted first. */
+        std::uint64_t lastDemandTick{};                    /**< Most recent qualified demand on the allowance clock. */
+    };
+
+    /** @brief Feature-local pressure requested by the reservation owner, independent of dispatch capacity. */
+    struct PageEvictionPressure final {
+        std::size_t requestedBytes{};
+        std::uint64_t minimumIdleTicks{}; /**< A page is eligible exactly at the minimum age. */
+    };
+
+    /** @brief Advisory selection only. No bytes have been released or credited. */
+    struct PageEvictionSelection final {
+        std::optional<std::size_t> index; /**< Index in the unchanged candidate span, empty if none should retire. */
+        std::size_t candidateBytes{};     /**< Actual decoded bytes of this candidate, zero if none. */
+        std::size_t remainingBytes{};     /**< Additional pressure after hypothetical retirement of this page. */
+    };
+
+    /**
+     * @brief Selects one disposable decoded page by ascending priority, last demand tick, mip, row and column.
+     * @param provider Active provider opening. Reopening identical content invalidates old delivery evidence.
+     * @param allowance Host generation fences, candidate bound and clock. Read dispatch budgets are unused.
+     * @param pressure Requested reduction and idle hysteresis. Zero pressure never selects a page.
+     * @param candidates Current deliveries in strictly increasing (mip, y, x) order, one charge per page.
+     * @return One proposal or shortfall after full validation, or a typed rejection without mutation.
+     * @pre Serialize selection with replacement and lease changes. Use the index only at this safe point.
+     * @post The owner must recheck the selected scope and pins before retirement and wait for all release acknowledgements.
+     */
+    [[nodiscard]] Result<PageEvictionSelection> SelectDecodedPageVictim(const PageProvider &provider, const PageReadAllowance &allowance,
+                                                                        PageEvictionPressure pressure,
+                                                                        std::span<const DecodedPageCandidate> candidates);
 }  // namespace Horo::VirtualTexture

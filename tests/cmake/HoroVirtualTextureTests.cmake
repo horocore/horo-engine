@@ -30,6 +30,7 @@ target_link_libraries(HoroVirtualTexturePublicationTests PRIVATE
 horo_register_catch_test(HoroVirtualTexturePublicationTests LABELS "unit;assets;headless")
 
 add_executable(HoroVirtualTextureDemandTests
+        unit/runtime/virtual_texture/PageEvictionTests.cpp
         unit/runtime/virtual_texture/PageReadAdmissionTests.cpp
         unit/runtime/virtual_texture/PageReadGroupTests.cpp
 )
