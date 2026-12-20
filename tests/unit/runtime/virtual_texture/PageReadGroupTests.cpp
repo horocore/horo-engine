@@ -58,6 +58,34 @@ namespace Horo::VirtualTexture {
         CHECK(f.provider->BeginRead(f.scope.request).HasValue());
     }
 
+    TEST_CASE("Late page consumers join only deliverable work without consuming the original result", "[vtx][demand]") {
+        DemandFixture f;
+        auto group = f.Begin();
+        const PageConsumer second{2, f.second.Token()};
+        SECTION("scheduler cancelled the queued decode") {
+            f.jobs.Shutdown(ShutdownPolicy::Cancel);
+            const auto joined = group->Join(*f.provider, f.scope, second);
+            REQUIRE(joined.HasError());
+            CHECK(joined.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+            CHECK(f.provider->BeginRead(f.scope.request).HasError());
+            const auto original = group->Poll(*f.provider, f.scope);
+            REQUIRE(original.HasError());
+            CHECK(original.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+        }
+        SECTION("successful decode awaits owner delivery") {
+            f.jobs.Shutdown(ShutdownPolicy::Drain);
+            REQUIRE(group->Join(*f.provider, f.scope, second).HasValue());
+            f.first.RequestCancellation();
+            const auto delivered = group->Poll(*f.provider, f.scope);
+            REQUIRE(delivered.HasValue());
+            REQUIRE(delivered.Value());
+            CHECK(delivered.Value()->Snapshot().ConsumerCount() == 1);
+            CHECK(delivered.Value()->Borrow(*f.provider, f.scope, second).HasValue());
+        }
+        CHECK(group->Poll(*f.provider, f.scope).HasError());
+        CHECK(f.provider->BeginRead(f.scope.request).HasValue());
+    }
+
     TEST_CASE("Consumer cancellation is independent before and after the shared decode", "[vtx][demand]") {
         DemandFixture f;
         auto group = f.Begin();
