@@ -4,6 +4,7 @@
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatchCheckpoint.h"
 #include "../../support/AllocationProbe.h"
 #include "../../support/CloudModelCredentialProbe.h"
+#include "../../support/McpAuditLog.h"
 #include "../../support/NativePublicationFiles.h"
 #include "../../support/OwnedTestDirectory.h"
 #include "../../support/SourceDocumentTestProject.h"
@@ -1163,36 +1164,21 @@ namespace {
     }
 
 #if HORO_ENABLE_TELEMETRY
-    /** @brief Captures production MCP events for the duration of one chat scenario. */
-    struct SceneChatAuditLog {
-        Horo::Tests::OwnedTestDirectory directory{"scene-chat-audit"};
-        std::shared_ptr<Log::StructuredLogStore> records{std::make_shared<Log::StructuredLogStore>(32)};
-
-        SceneChatAuditLog() {
-            REQUIRE(Log::Logger::Init({.logDirectory = directory.Path(), .writeSessionMarkers = false, .echoToStderr = false}));
-            Log::Logger::SetStructuredLogStore(records);
-        }
-
-        ~SceneChatAuditLog() {
-            Log::Logger::Shutdown();
-            Log::Logger::SetStructuredLogStore(nullptr);
-        }
-
-        bool ContainsCompletion(const WorkspaceMcpAuditReference &reference) const {
-            const auto snapshot = records->SnapshotIfChanged(0);
-            if (!snapshot)
-                return false;
-            return std::ranges::any_of(snapshot->records, [&](const auto &entry) {
-                const auto matches = [&](const std::string_view name, const std::uint64_t value) {
-                    const auto found = std::ranges::find(entry->fields, name, &Telemetry::Field::key);
-                    return found != entry->fields.end() && found->value == Telemetry::FieldValue{value};
-                };
-                return entry->category == "mcp.audit" && entry->message == "operation.finished" &&
-                       matches("principal_id", reference.session.principal) && matches("session_id", reference.session.session) &&
-                       matches("session_generation", reference.session.generation) && matches("operation_id", reference.operation);
-            });
-        }
-    };
+    /** @brief Match completion to the exact operation selected by the chat audit link. */
+    bool ContainsCompletion(const Log::StructuredLogStore &records, const WorkspaceMcpAuditReference &reference) {
+        const auto snapshot = records.SnapshotIfChanged(0);
+        if (!snapshot)
+            return false;
+        return std::ranges::any_of(snapshot->records, [&](const auto &entry) {
+            const auto matches = [&](const std::string_view name, const std::uint64_t value) {
+                const auto found = std::ranges::find(entry->fields, name, &Telemetry::Field::key);
+                return found != entry->fields.end() && found->value == Telemetry::FieldValue{value};
+            };
+            return entry->category == "mcp.audit" && entry->message == "operation.finished" &&
+                   matches("principal_id", reference.session.principal) && matches("session_id", reference.session.session) &&
+                   matches("session_generation", reference.session.generation) && matches("operation_id", reference.operation);
+        });
+    }
 #endif
 
     TEST_CASE("Idle local chat keeps frame allocations bounded", "[editor][agent][gui][performance]") {
@@ -3024,7 +3010,8 @@ namespace {
         REQUIRE(endpoint);
         std::optional<WorkspaceMcpAuditReference> receipt;
 #if HORO_ENABLE_TELEMETRY
-        SceneChatAuditLog audit{};
+        Horo::Tests::McpAuditLog audit;
+        audit.Hold();
 #endif
         LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
             context.sceneObjectCount = [] {
@@ -3053,8 +3040,8 @@ namespace {
         CHECK(receipt->session.principal > 0);
         CHECK(receipt->operation > 0);
 #if HORO_ENABLE_TELEMETRY
-        REQUIRE(Log::Logger::Flush());
-        CHECK(audit.ContainsCompletion(*receipt));
+        audit.Drain();
+        CHECK(ContainsCompletion(*audit.presentation, *receipt));
 #endif
 
         const auto original = *receipt;

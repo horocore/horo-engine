@@ -1,4 +1,4 @@
-#include "../../support/OwnedTestDirectory.h"
+#include "../../support/McpAuditLog.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Logging/StructuredLogStore.h"
 #include "Horo/Mcp/McpController.h"
@@ -15,7 +15,6 @@
 #include <fstream>
 #include <functional>
 #include <mutex>
-#include <semaphore>
 #include <string>
 #include <thread>
 #include <utility>
@@ -26,74 +25,18 @@ using namespace Horo::Mcp;
 
 namespace {
 #if HORO_ENABLE_TELEMETRY
-    /** @brief Holds the consumer outside the queue lock while the fixture submits audit events. */
-    class AuditDispatchGate final : public Telemetry::ISink {
-    public:
-        void Export(const Telemetry::Record &record, const Telemetry::InstrumentDescriptor *) override {
-            if (record.subsystem == "fixture.mcp_audit") {
-                entered.release();
-                resume.acquire();
-            }
+    std::vector<nlohmann::json> ReadAuditRows(Horo::Tests::McpAuditLog &log) {
+        log.Drain();
+        std::ifstream input(log.directory.Path() / "mcp-test.jsonl");
+        REQUIRE(input.is_open());
+        std::vector<nlohmann::json> rows;
+        for (std::string line; std::getline(input, line);) {
+            auto row = nlohmann::json::parse(line);
+            if (row.at("category") == "mcp.audit")
+                rows.push_back(std::move(row));
         }
-
-        void Flush() override {}
-
-        std::binary_semaphore entered{0};
-        std::binary_semaphore resume{0};
-    };
-
-    struct AuditLog final {
-        Horo::Tests::OwnedTestDirectory directory{"horo-mcp-audit"};
-        std::shared_ptr<AuditDispatchGate> gate{std::make_shared<AuditDispatchGate>()};
-        std::shared_ptr<Log::StructuredLogStore> presentation{std::make_shared<Log::StructuredLogStore>(32)};
-        bool held{};
-
-        AuditLog() {
-            REQUIRE(Log::Logger::Init(Log::LoggerConfiguration{.logDirectory = directory.Path(),
-                                                               .baseName = "mcp-test",
-                                                               .queueCapacity = 64,
-                                                               .additionalSinks = {gate},
-                                                               .writeSessionMarkers = false,
-                                                               .echoToStderr = false}));
-            Log::Logger::SetStructuredLogStore(presentation);
-        }
-
-        ~AuditLog() {
-            Release();
-            Log::Logger::Shutdown();
-            Log::Logger::SetStructuredLogStore(nullptr);
-        }
-
-        void Hold() {
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
-            do {
-                held = Telemetry::Runtime::EmitEvent("fixture.mcp_audit", "hold", Log::Level::Info, "Hold dispatcher for audit fixture");
-                if (!held)
-                    std::this_thread::yield();
-            } while (!held && std::chrono::steady_clock::now() < deadline);
-            REQUIRE(held);
-            REQUIRE(gate->entered.try_acquire_until(deadline));
-        }
-
-        void Release() {
-            if (std::exchange(held, false))
-                gate->resume.release();
-        }
-
-        std::vector<nlohmann::json> Read() {
-            Release();
-            REQUIRE(Log::Logger::Flush());
-            std::ifstream input(directory.Path() / "mcp-test.jsonl");
-            REQUIRE(input.is_open());
-            std::vector<nlohmann::json> rows;
-            for (std::string line; std::getline(input, line);) {
-                auto row = nlohmann::json::parse(line);
-                if (row.at("category") == "mcp.audit")
-                    rows.push_back(std::move(row));
-            }
-            return rows;
-        }
-    };
+        return rows;
+    }
 #endif
 
     class Adapter final : public IMcpToolAdapter {
@@ -278,7 +221,7 @@ TEST_CASE("MCP calls execute only when their bound owner pumps and retain correl
 
 #if HORO_ENABLE_TELEMETRY
 TEST_CASE("MCP audit persists only generated identities and registered operation metadata", "[mcp][controller][audit]") {
-    AuditLog log;
+    Horo::Tests::McpAuditLog log;
     log.Hold();
     const auto policy = Test::Authorization();
     auto adapter = std::make_shared<Adapter>();
@@ -325,7 +268,7 @@ TEST_CASE("MCP audit persists only generated identities and registered operation
         client.Value()->Disconnect();
     }
 
-    const auto rows = log.Read();
+    const auto rows = ReadAuditRows(log);
     const auto find = [&](const std::string_view name) -> const nlohmann::json & {
         const auto row = std::ranges::find_if(rows, [name](const nlohmann::json &entry) {
             return entry.at("message").get_ref<const std::string &>() == name;
@@ -358,7 +301,7 @@ TEST_CASE("MCP audit persists only generated identities and registered operation
 }
 
 TEST_CASE("An overflowing MCP audit queue cannot stop command execution or shutdown", "[mcp][controller][audit]") {
-    AuditLog log;
+    Horo::Tests::McpAuditLog log;
     log.Hold();
     for (int index = 0; index < 128; ++index)
         static_cast<void>(Telemetry::Runtime::EmitEvent("fixture.queue", "fill", Log::Level::Info, "Fill the audit test queue"));
