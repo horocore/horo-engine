@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -251,6 +252,63 @@ namespace Horo::VirtualTexture {
                 for (std::size_t i = 0; i < clean->packs.size(); ++i)
                     CHECK(clean->packs[i].envelope == incremental->packs[i].envelope);
             }
+        }
+    }
+
+    TEST_CASE("Multi-mip recooks match independent caches and reject mixed pack generations", "[vtx][qualification][recook]") {
+        const auto target = GENERATE("headless-null", "linux-x64", "windows-x64");
+        const auto codec = GENERATE(Compression::Raw, Compression::Lossless);
+        CAPTURE(target, static_cast<int>(codec));
+        Project project;
+        project.profile.target = project.request.target = Support::Target(target);
+        project.profile.formats = PageFormats::R8Only;
+        project.profile.maxPages = 16;
+        project.request.settings.mips = MipPolicy::FullChain;
+        project.request.settings.compression = codec;
+        project.options.maximumRawBytes = 65536;
+        project.options.maximumArtifactBytes = 131072;
+        project.options.pagesPerPack = 3;
+        auto previous = project.Cook();
+        for (const auto index : {0U, 65U, 191U}) {
+            CAPTURE(index);
+            project.options.previous = previous;
+            project.pixels[index] = std::byte{127};
+            ++project.request.sourceRevision;
+            const auto next = project.Cook();
+            REQUIRE(next->reusedPages > 0);
+            REQUIRE(next->packs.size() > 1);
+
+            TestSupport::RecordingImmutableFiles freshStorage;
+            Assets::AssetCookCache freshCache{freshStorage};
+            auto cleanOptions = project.options;
+            cleanOptions.previous.reset();
+            const auto clean =
+                CookPageGeneration(project.request, project.request.sourceRevision, project.profile, cleanOptions, freshCache);
+            REQUIRE(clean.HasValue());
+            CHECK(clean.Value()->reusedPages == 0);
+            CHECK(clean.Value()->manifest.envelope == next->manifest.envelope);
+            REQUIRE(clean.Value()->packs.size() == next->packs.size());
+            Assets::MemoryAssetProvider published;
+            published.Insert(next->manifest.id, next->manifest.envelope);
+            for (std::size_t i = 0; i < next->packs.size(); ++i) {
+                CHECK(clean.Value()->packs[i].envelope == next->packs[i].envelope);
+                published.Insert(next->packs[i].id, next->packs[i].envelope);
+            }
+
+            const PageOpenRequest selection{next->manifest.id, next->manifest.digest, cleanOptions.dependencyFingerprint,
+                                            project.profile,   cleanOptions.limits,   cleanOptions.maximumArtifactBytes};
+            constexpr PageProviderLimits limits{1, 4096, 65536};
+            const auto pinned = PageProvider::Open(published, selection, limits);
+            REQUIRE(pinned.HasValue());
+            const auto &last = next->packs.back();
+            published.Insert(last.id, previous->packs.back().envelope);
+            const auto rejected = PageProvider::Open(published, selection, limits);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+            REQUIRE(pinned.Value()->Load(last.id, {}).Value() == last.envelope);
+            published.Insert(last.id, last.envelope);
+            CHECK(PageProvider::Open(published, selection, limits).HasValue());
+            previous = next;
         }
     }
 
