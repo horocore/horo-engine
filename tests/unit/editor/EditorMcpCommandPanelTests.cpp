@@ -28,6 +28,14 @@ namespace {
                        }, .revoke = [this] {
                            source.reset();
                        }}) {}
+
+        void ReviewMainFile() {
+            fixture.Activate("editor.source.open");
+            fixture.Activate("##CommandArguments", true);
+            ImGui::GetIO().AddInputCharactersUTF8(R"({"path":"gameplay/main.cpp"})");
+            fixture.Draw();
+            fixture.Activate("###review");
+        }
     };
 
     TEST_CASE("The editor command panel approves only the visible request", "[editor][mcp][gui]") {
@@ -38,11 +46,7 @@ namespace {
         fixture.Activate("###open_source");
         REQUIRE(fixture.host.ActiveSession());
         CHECK_FALSE(fixture.host.ActivePlanningSession());
-        fixture.Activate("editor.source.open");
-        fixture.Activate("##CommandArguments", true);
-        ImGui::GetIO().AddInputCharactersUTF8(R"({"path":"gameplay/main.cpp"})");
-        fixture.Draw();
-        fixture.Activate("###review");
+        sourcePanel.ReviewMainFile();
         const auto review = fixture.Draw(true);
         CHECK(review.find("gameplay/main.cpp") != std::string::npos);
         CHECK(sourcePanel.presented.empty());
@@ -62,6 +66,43 @@ namespace {
         fixture.Activate("###close");
         CHECK_FALSE(fixture.host.ActiveSession());
         CHECK_FALSE(sourcePanel.source);
+    }
+
+    TEST_CASE("MCP command feedback belongs to the submitted draft", "[editor][mcp][gui]") {
+        SourcePanelFixture sourcePanel{"en-US"};
+        auto &fixture = sourcePanel.fixture;
+        fixture.Draw();
+        fixture.Activate("###open_source");
+        sourcePanel.ReviewMainFile();
+        fixture.Activate("###approve");
+        SECTION("selecting a new tool retires a completed response") {
+            REQUIRE(fixture.Draw(true).find("presented") != std::string::npos);
+            fixture.Activate("editor.source.navigate");
+        }
+        SECTION("editing arguments retires the response even when the new draft is invalid") {
+            REQUIRE(fixture.Draw(true).find("presented") != std::string::npos);
+            fixture.Activate("##CommandArguments", true);
+            ImGui::GetIO().AddInputCharactersUTF8("[");
+            fixture.Draw();
+            fixture.Activate("###review");
+            CHECK(fixture.Draw(true).find("Enter a valid JSON object.") != std::string::npos);
+        }
+        SECTION("a late response does not replace the new tool's feedback") {
+            fixture.pumpWorkspace = false;
+            fixture.Activate("editor.source.navigate");
+            CHECK(sourcePanel.presented.empty());
+            fixture.pumpWorkspace = true;
+        }
+        SECTION("returning to the previous tool does not revive its outstanding result") {
+            fixture.pumpWorkspace = false;
+            fixture.Activate("editor.source.navigate");
+            fixture.Activate("editor.source.open");
+            fixture.pumpWorkspace = true;
+        }
+        const auto edited = fixture.Draw(true);
+        CHECK(edited.find("Command response received.") == std::string::npos);
+        CHECK(edited.find("presented") == std::string::npos);
+        CHECK(sourcePanel.presented == std::vector<std::string>{"gameplay/main.cpp"});
     }
 
     TEST_CASE("The MCP command panel uses the Turkish catalog", "[editor][mcp][gui]") {

@@ -57,8 +57,11 @@ supplies the operation owners and manages their lifetimes.
 
 `HoroMcpEditorCommandPanelInternal` owns the local MCP command panel. It uses
 presentation contracts for workspace attachment and the shared design system
-for drawing. `HoroEditorMcpCommandPanelTests` exercises visible approval and
-localization. `HoroEditorWorkspaceCliIntegrationTests` exercises the native
+for drawing. Changing the tool or its arguments clears the previous command's
+feedback. The panel continues polling an approved operation until it finishes
+and keeps late results out of the edited draft. `HoroEditorMcpCommandPanelTests`
+covers these transitions, visible approval and localization.
+`HoroEditorWorkspaceCliIntegrationTests` exercises the native
 terminal, live Scene state and GUI-approved undo flow on Windows.
 
 The terminal and the Editor panel share `HoroWorkspaceLiveProtocolInternal`
