@@ -15,15 +15,16 @@ namespace Horo::VirtualTexture {
     namespace {
         namespace Support = Assets::OutputTestSupport;
 
-        /** @brief Runs a host action after the manifest read, before any subsequent artifact I/O. */
+        /** @brief Runs a host action after the selected read, starting with the manifest. */
         struct ArchiveReader final : TestSupport::NativePublicationFiles {
             mutable std::size_t reads{};
+            std::size_t checkpoint{1};
             std::function<void()> onRead;
 
             Result<std::vector<std::uint8_t>> ReadFileBounded(const std::filesystem::path &path, std::size_t maximum,
                                                               const CancellationToken &stop) const override {
                 auto bytes = native.ReadFileBounded(path, maximum, stop);
-                if (++reads == 1)
+                if (++reads == checkpoint)
                     onRead();
                 return bytes;
             }
@@ -546,8 +547,10 @@ namespace Horo::VirtualTexture {
         const auto stage = [&](const Assets::AssetCookGeneration &generation) {
             return Application::StageNonVisualArchive(project.files, generation, roots, choices, {});
         };
-        SECTION("cancelling the server inventory after its manifest skips all artifact reads") {
+        SECTION("cancelling a server inventory stops subsequent reads and preserves the published generation") {
             ArchiveReader reader;
+            reader.checkpoint = GENERATE(1U, 3U);
+            REQUIRE(published.Value().artifactCount >= reader.checkpoint);
             CancellationSource stop;
             auto caller = stop.Token();
             reader.onRead = [&] {
@@ -557,8 +560,11 @@ namespace Horo::VirtualTexture {
             const auto stopped = Application::StageNonVisualArchive(reader, published.Value(), roots, choices, {}, caller);
             REQUIRE(stopped.HasError());
             CHECK(stopped.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
-            CHECK(reader.reads == 1);
-            REQUIRE(stage(published.Value()).HasValue());
+            CHECK(reader.reads == reader.checkpoint);
+            const auto current = Assets::ResolveCurrentCookGeneration(project.files, project.root.path);
+            REQUIRE(current.HasValue());
+            CHECK(current.Value().manifestDigest == published.Value().manifestDigest);
+            REQUIRE(stage(current.Value()).HasValue());
         }
         const auto first = stage(ordinaryOnly.Value());
         REQUIRE(first.HasValue());

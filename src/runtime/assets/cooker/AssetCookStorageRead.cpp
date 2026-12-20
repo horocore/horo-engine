@@ -130,29 +130,61 @@ namespace Horo::Assets::CookStorageDetail {
             return Result<void>::Success();
         }
 
+        /** @brief Reject missing and non-directory storage roots before opening their selector or manifest. */
+        Result<void> RequireDirectory(const DurableFileSystem &files, const std::filesystem::path &root) {
+            auto entry = InspectStorageEntry(files, root);
+            if (entry.HasError())
+                return Result<void>::Failure(entry.ErrorValue());
+            if (!entry.Value() || entry.Value()->kind != FileEntryKind::Directory)
+                return Result<void>::Failure(MakeError(CookErrors::MalformedArtifact));
+            return Result<void>::Success();
+        }
+
+        /** @brief Admit only the pinned canonical manifest and its exact directory inventory. */
+        Result<std::vector<AssetCookManifestEntry>> ReadVerifiedManifest(const DurableFileSystem &files,
+                                                                         const AssetCookGeneration &generation,
+                                                                         const AssetCookLimits &limits, const CancellationToken &stop) {
+            using Output = Result<std::vector<AssetCookManifestEntry>>;
+            auto manifest = ReadFile(files, generation.generationRoot / "manifest.json", limits.maximumArtifactBytes, stop);
+            if (manifest.HasError())
+                return Output::Failure(manifest.ErrorValue());
+            if (ComputeSha256(std::as_bytes(std::span{manifest.Value()})) != generation.manifestDigest)
+                return Output::Failure(MakeError(CookErrors::MalformedArtifact));
+            auto entries = ParseGenerationManifest(std::string(manifest.Value().begin(), manifest.Value().end()), generation);
+            if (entries.HasError())
+                return entries;
+            if (auto inventory = HasExactInventory(files, generation.generationRoot, entries.Value(), stop); inventory.HasError())
+                return Output::Failure(inventory.ErrorValue());
+            return entries;
+        }
+
+        /** @brief Check the aggregate byte budget and exact envelope before returning a member to either reader. */
+        Result<std::vector<std::uint8_t>> ReadVerifiedArtifact(const DurableFileSystem &files, const AssetCookGeneration &generation,
+                                                               const AssetCookManifestEntry &entry, const AssetCookLimits &limits,
+                                                               std::size_t remainingBytes, const CancellationToken &stop) {
+            using Output = Result<std::vector<std::uint8_t>>;
+            auto bytes = ReadFile(files, generation.generationRoot / entry.artifactFile, limits.maximumArtifactBytes, stop);
+            if (bytes.HasError())
+                return bytes;
+            if (bytes.Value().size() > remainingBytes)
+                return Output::Failure(MakeError(CookErrors::TooLarge));
+            if (auto verified = VerifyArtifactEnvelope(bytes.Value(), entry, generation.target, limits); verified.HasError())
+                return Output::Failure(verified.ErrorValue());
+            return bytes;
+        }
+
         /** @brief Verifies a resolved inventory one envelope at a time without allocating all encoded generation content. */
         Result<void> VerifyResolvedInventory(const DurableFileSystem &files, const AssetCookGeneration &generation,
                                              const AssetCookLimits &limits) {
-            auto manifest = ReadFile(files, generation.generationRoot / "manifest.json", limits.maximumArtifactBytes);
-            if (manifest.HasError())
-                return Result<void>::Failure(manifest.ErrorValue());
-            if (ComputeSha256(std::as_bytes(std::span{manifest.Value()})) != generation.manifestDigest)
-                return Result<void>::Failure(MakeError(CookErrors::MalformedArtifact));
-            auto entries = ParseGenerationManifest(std::string(manifest.Value().begin(), manifest.Value().end()), generation);
+            auto entries = ReadVerifiedManifest(files, generation, limits, {});
             if (entries.HasError())
                 return Result<void>::Failure(entries.ErrorValue());
-            if (auto inventory = HasExactInventory(files, generation.generationRoot, entries.Value()); inventory.HasError())
-                return inventory;
-            std::size_t totalBytes{};
+            std::size_t remaining = MaximumGenerationBytes;
             for (const auto &entry : entries.Value()) {
-                auto artifact = ReadFile(files, generation.generationRoot / entry.artifactFile, limits.maximumArtifactBytes);
+                auto artifact = ReadVerifiedArtifact(files, generation, entry, limits, remaining, {});
                 if (artifact.HasError())
                     return Result<void>::Failure(artifact.ErrorValue());
-                if (artifact.Value().size() > MaximumGenerationBytes - totalBytes)
-                    return Result<void>::Failure(MakeError(CookErrors::TooLarge));
-                totalBytes += artifact.Value().size();
-                if (auto verified = VerifyArtifactEnvelope(artifact.Value(), entry, generation.target, limits); verified.HasError())
-                    return verified;
+                remaining -= artifact.Value().size();
             }
             return Result<void>::Success();
         }
@@ -295,11 +327,8 @@ namespace Horo::Assets {
                                                              const AssetCookLimits &limits) {
         if (!AdmittedLimits(limits))
             return Result<AssetCookGeneration>::Failure(MakeError(CookErrors::TooLarge));
-        auto root = InspectStorageEntry(files, targetRoot);
-        if (root.HasError())
+        if (auto root = RequireDirectory(files, targetRoot); root.HasError())
             return Result<AssetCookGeneration>::Failure(root.ErrorValue());
-        if (!root.Value() || root.Value()->kind != FileEntryKind::Directory)
-            return Result<AssetCookGeneration>::Failure(MakeError(CookErrors::MalformedArtifact));
         auto bytes = ReadFile(files, targetRoot / "current.json", std::min(limits.maximumArtifactBytes, MaximumSelectorBytes));
         if (bytes.HasError())
             return Result<AssetCookGeneration>::Failure(bytes.ErrorValue());
@@ -311,11 +340,8 @@ namespace Horo::Assets {
         auto generation = std::move(parsed).Value();
         if (!IsSafePathWithin(targetRoot, generation.generationRoot))
             return Result<AssetCookGeneration>::Failure(MakeError(CookErrors::MalformedArtifact));
-        auto directory = InspectStorageEntry(files, generation.generationRoot);
-        if (directory.HasError())
+        if (auto directory = RequireDirectory(files, generation.generationRoot); directory.HasError())
             return Result<AssetCookGeneration>::Failure(directory.ErrorValue());
-        if (!directory.Value() || directory.Value()->kind != FileEntryKind::Directory)
-            return Result<AssetCookGeneration>::Failure(MakeError(CookErrors::MalformedArtifact));
         if (auto verified = VerifyResolvedInventory(files, generation, limits); verified.HasError())
             return Result<AssetCookGeneration>::Failure(verified.ErrorValue());
         return Result<AssetCookGeneration>::Success(std::move(generation));
@@ -331,43 +357,29 @@ namespace Horo::Assets {
     Result<AssetCookGenerationContents> ReadCookGenerationContents(const DurableFileSystem &files, const AssetCookGeneration &generation,
                                                                    const std::size_t maximumTotalBytes, const AssetCookLimits &limits,
                                                                    const CancellationToken cancellation) {
+        using Output = Result<AssetCookGenerationContents>;
         if (cancellation.IsCancellationRequested())
-            return Result<AssetCookGenerationContents>::Failure(MakeError(CookErrors::Cancelled));
-        const auto invalid = [] {
-            return Result<AssetCookGenerationContents>::Failure(MakeError(CookErrors::MalformedArtifact));
-        };
+            return Output::Failure(MakeError(CookErrors::Cancelled));
         if (!AdmittedLimits(limits) || maximumTotalBytes > MaximumGenerationBytes)
-            return Result<AssetCookGenerationContents>::Failure(MakeError(CookErrors::TooLarge));
-        auto directory = InspectStorageEntry(files, generation.generationRoot);
-        if (directory.HasError())
-            return Result<AssetCookGenerationContents>::Failure(directory.ErrorValue());
-        if (!directory.Value() || directory.Value()->kind != FileEntryKind::Directory || generation.artifactCount > limits.maximumAssets)
-            return invalid();
-        auto manifest = ReadFile(files, generation.generationRoot / "manifest.json", limits.maximumArtifactBytes, cancellation);
-        if (manifest.HasError())
-            return Result<AssetCookGenerationContents>::Failure(manifest.ErrorValue());
-        if (ComputeSha256(std::as_bytes(std::span{manifest.Value()})) != generation.manifestDigest)
-            return invalid();
-        auto entries = ParseGenerationManifest(std::string{manifest.Value().begin(), manifest.Value().end()}, generation);
+            return Output::Failure(MakeError(CookErrors::TooLarge));
+        if (auto directory = RequireDirectory(files, generation.generationRoot); directory.HasError())
+            return Output::Failure(directory.ErrorValue());
+        if (generation.artifactCount > limits.maximumAssets)
+            return Output::Failure(MakeError(CookErrors::MalformedArtifact));
+        auto entries = ReadVerifiedManifest(files, generation, limits, cancellation);
         if (entries.HasError())
-            return Result<AssetCookGenerationContents>::Failure(entries.ErrorValue());
-        if (auto inventory = HasExactInventory(files, generation.generationRoot, entries.Value(), cancellation); inventory.HasError())
-            return Result<AssetCookGenerationContents>::Failure(inventory.ErrorValue());
+            return Output::Failure(entries.ErrorValue());
         AssetCookGenerationContents contents;
         contents.entries = std::move(entries).Value();
         contents.artifacts.reserve(generation.artifactCount);
-        std::size_t totalBytes{};
+        std::size_t remaining = maximumTotalBytes;
         for (const auto &entry : contents.entries) {
-            auto bytes = ReadFile(files, generation.generationRoot / entry.artifactFile, limits.maximumArtifactBytes, cancellation);
+            auto bytes = ReadVerifiedArtifact(files, generation, entry, limits, remaining, cancellation);
             if (bytes.HasError())
-                return Result<AssetCookGenerationContents>::Failure(bytes.ErrorValue());
-            if (bytes.Value().size() > maximumTotalBytes - totalBytes)
-                return Result<AssetCookGenerationContents>::Failure(MakeError(CookErrors::TooLarge));
-            if (auto verified = VerifyArtifactEnvelope(bytes.Value(), entry, generation.target, limits); verified.HasError())
-                return Result<AssetCookGenerationContents>::Failure(verified.ErrorValue());
-            totalBytes += bytes.Value().size();
+                return Output::Failure(bytes.ErrorValue());
+            remaining -= bytes.Value().size();
             contents.artifacts.push_back(std::move(bytes).Value());
         }
-        return Result<AssetCookGenerationContents>::Success(std::move(contents));
+        return Output::Success(std::move(contents));
     }
 }  // namespace Horo::Assets
