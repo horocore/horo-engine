@@ -186,6 +186,63 @@ namespace Horo::Network {
         CHECK(fixture.Value(1) == 0);
     }
 
+    TEST_CASE("Initial state segments stay bound to the manifest delivery registration", "[network][apply][initial]") {
+        InitialStateFixture fixture;
+        const auto snapshot = fixture.Snapshot();
+        REQUIRE(snapshot.records.size() == 2);
+        const auto route = fixture.Route();
+        NetworkInitialStateInbox inbox{fixture.Authority(), route, 4096};
+        auto envelope = fixture.Message(0);
+        envelope.schema = route.schema;
+        envelope.schemaVersion = route.version;
+        envelope.payload = EncodeNetworkInitialStateManifest(snapshot).Value();
+        CancellationSource original;
+        CancellationSource replacement;
+        const auto admitted = fixture.peer.Context(original.Token());
+        const auto foreign = fixture.peer.Context(replacement.Token());
+        const auto send = [&](const InboundMessageContext &context, std::size_t index, std::size_t offset) {
+            const auto part = EncodeNetworkInitialStateSegment(snapshot, index, offset, MaximumNetworkInitialStateFrameBytes).Value();
+            REQUIRE(part.nextOffset == snapshot.records[index].wire.size());
+            envelope.payload = part.payload;
+            return inbox.HandleAdmitted(context, envelope);
+        };
+
+        SECTION("An empty manifest token cannot be replaced by a new registration") {
+            REQUIRE(inbox.HandleAdmitted(fixture.peer.Context(), envelope).HasValue());
+            TestSupport::RequireError(send(foreign, 0, 0), NetworkErrors::NetworkModeStale);
+            CHECK(send(fixture.peer.Context(), 0, 0).HasValue());
+        }
+        SECTION("A partial record retains its original registration") {
+            REQUIRE(inbox.HandleAdmitted(admitted, envelope).HasValue());
+            const auto first = EncodeNetworkInitialStateSegment(snapshot, 0, 0, NetworkInitialStateSegmentHeaderBytes + 1).Value();
+            envelope.payload = first.payload;
+            REQUIRE(inbox.HandleAdmitted(admitted, envelope).HasValue());
+            SECTION("Foreign segments cannot advance the original offset or revoke the original registration") {
+                TestSupport::RequireError(send(foreign, 0, first.nextOffset), NetworkErrors::NetworkModeStale);
+                TestSupport::RequireError(send(fixture.peer.Context(), 0, first.nextOffset), NetworkErrors::NetworkModeStale);
+                replacement.RequestCancellation();
+                REQUIRE(send(admitted, 0, first.nextOffset).HasValue());
+                REQUIRE(send(admitted, 1, 0).HasValue());
+                REQUIRE(inbox.ApplyCompleted(*fixture.inbound, fixture.Work(), 22).Value().initialPublished);
+                CHECK(fixture.Value(0) == 3);
+                CHECK(fixture.Value(1) == 4);
+            }
+            SECTION("A replacement delivery cannot publish after cancellation of the manifest registration") {
+                CHECK(send(foreign, 0, first.nextOffset).HasError());
+                CHECK(send(foreign, 1, 0).HasError());
+                original.RequestCancellation();
+                TestSupport::RequireError(inbox.ApplyCompleted(*fixture.inbound, fixture.Work(), 22), NetworkErrors::SessionCancelled);
+                CHECK_FALSE(inbox.Ready());
+                CHECK_FALSE(inbox.ReadyRecordCount().has_value());
+                CHECK(inbox.ReadOwnership(22).HasError());
+                CHECK(send(foreign, 0, first.nextOffset).HasError());
+                CHECK_FALSE(fixture.Apply().Value().initialPublished);
+                CHECK(fixture.Value(0) == 0);
+                CHECK(fixture.Value(1) == 0);
+            }
+        }
+    }
+
     TEST_CASE("Initial state stream rejects stale, noncontiguous and cancelled records", "[network][apply][initial]") {
         InitialStateFixture fixture;
         const auto snapshot = fixture.Snapshot();

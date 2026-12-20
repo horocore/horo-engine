@@ -117,6 +117,18 @@ namespace Horo::Network {
                    frame.epoch == authority.epoch.Value();
         }
 
+        /** @brief Only manifest and segment frames for the admitted world may enter the inbox. */
+        Result<FrameView> ReadTransferFrame(std::span<const std::byte> payload, const ReplicationInboundAuthority &authority) {
+            auto decoded = ReadFrame(payload);
+            if (decoded.HasError())
+                return decoded;
+            if (decoded.Value().kind == FrameKind::Receipt)
+                return Reject<FrameView>();
+            if (!MatchesWorld(decoded.Value(), authority))
+                return Reject<FrameView>(NetworkErrors::ReplicationWorldStale);
+            return decoded;
+        }
+
         /** @brief Snapshot chunk that borrows only the admitted envelope payload. */
         struct SegmentView final {
             ReplicationInitialOwnership ownership;
@@ -309,15 +321,16 @@ namespace Horo::Network {
             return admitted;
         if (delivery_.IsCancellationRequested())
             return Reject<void>(NetworkErrors::SessionCancelled);
-        const auto decoded = ReadFrame(message.payload);
+        // A dispatcher registration owns one cancellation scope for the entire transfer.
+        if (begun_ && context.cancellation != delivery_)
+            return Reject<void>(NetworkErrors::NetworkModeStale);
+        const auto decoded = ReadTransferFrame(message.payload, authority_);
         if (decoded.HasError())
             return Result<void>::Failure(decoded.ErrorValue());
         const auto &frame = decoded.Value();
-        if (frame.kind == FrameKind::Receipt)
-            return Reject<void>();
-        if (!MatchesWorld(frame, authority_))
-            return Reject<void>(NetworkErrors::ReplicationWorldStale);
-        auto accepted = frame.kind == FrameKind::Manifest ? Begin(frame.tick, frame.body) : Append(frame.tick, frame.body);
+        if (frame.kind == FrameKind::Segment)
+            return Append(frame.tick, frame.body);
+        auto accepted = Begin(frame.tick, frame.body);
         if (accepted.HasValue())
             delivery_ = context.cancellation;
         return accepted;
