@@ -211,6 +211,68 @@ namespace Horo::Network {
         RequireError(pending->ValidatePublication(), NetworkErrors::ReplicationWorldStale);
     }
 
+    TEST_CASE_METHOD(PrefabWorld, "Generic world additions must publish complete anchored Prefab occurrences",
+                     "[unit][network][replication][prefab]") {
+        Activate(ReplicationExecutionRole::AuthorityServer);
+        const auto row = [&](const NetworkPrefabMemberRecord &member) {
+            const NetworkPrefabMemberProvenance prefab{{spawn.spawn->recipe, member.entitySlot}, spawn.occurrence};
+            return NetworkObjectMappingEntry{member.object, members[member.entitySlot], {member.schema, member.version, {}, prefab}, {}};
+        };
+        const auto anchor = row(spawn.spawn->members.front());
+        const auto sibling = row(spawn.spawn->members.back());
+        const auto initial = lifecycle.ObjectMappingRevision();
+        SECTION("a single registration cannot leave a member without its anchor") {
+            RequireError(lifecycle.RegisterObject(scene, spawn.session, sibling), NetworkErrors::NetworkObjectMappingInvalid);
+        }
+        SECTION("a detached batch cannot omit its anchor") {
+            RequireError(lifecycle.PrepareObjectBatch(work, std::array{sibling}, {}), NetworkErrors::NetworkObjectMappingInvalid);
+        }
+        SECTION("a later addition cannot extend a previously announced occurrence") {
+            REQUIRE(lifecycle.RegisterObject(scene, spawn.session, anchor).HasValue());
+            const auto published = lifecycle.ObjectMappingRevision();
+            RequireError(lifecycle.RegisterObject(scene, spawn.session, sibling), NetworkErrors::NetworkObjectMappingInvalid);
+            RequireError(lifecycle.PrepareObjectBatch(work, std::array{sibling}, {}), NetworkErrors::NetworkObjectMappingInvalid);
+            CHECK(lifecycle.ObjectMappingRevision() == published);
+            const auto records = CaptureNetworkPrefabSpawns(Snapshot()).Value();
+            REQUIRE(records.size() == 1);
+            REQUIRE(records.front().spawn->members.size() == 1);
+            CHECK(records.front().spawn->members.front() == spawn.spawn->members.front());
+            return;
+        }
+        SECTION("a batch cannot mix recipes or reuse a cooked slot") {
+            auto invalid = sibling;
+            SECTION("conflicting recipes") {
+                invalid.provenance.prefab->source.recipe.artifactDigest.bytes.front() = 3;
+            }
+            SECTION("duplicate cooked slot") {
+                invalid.provenance.prefab->source.entitySlot = 0;
+            }
+            RequireError(lifecycle.PrepareObjectBatch(work, std::array{anchor, invalid}, {}), NetworkErrors::NetworkObjectMappingInvalid);
+        }
+        SECTION("the full recipe must fit the wire even with a single mapped member") {
+            auto oversized = anchor;
+            oversized.provenance.prefab->source.recipe.entityCount = MaximumNetworkPrefabEntities + 1;
+            RequireError(lifecycle.RegisterObject(scene, spawn.session, oversized), NetworkErrors::NetworkObjectMappingInvalid);
+            RequireError(lifecycle.PrepareObjectBatch(work, std::array{oversized}, {}), NetworkErrors::NetworkObjectMappingInvalid);
+            const std::array dynamic{ReplicationDynamicSceneObject{oversized.entity,
+                                                                   oversized.provenance.schema,
+                                                                   oversized.provenance.schemaVersion,
+                                                                   oversized.provenance.prefab->source,
+                                                                   {}}};
+            RequireError(lifecycle.PrepareDynamicObjectBatch(work, dynamic, {}), NetworkErrors::NetworkObjectMappingInvalid);
+        }
+
+        CHECK(lifecycle.ObjectMappingRevision() == initial);
+        CHECK(Snapshot().Mapping().Entries().empty());
+        // Generic batches do not require callers to order their entries by cooked slot.
+        Publish(lifecycle.PrepareObjectBatch(work, std::array{sibling, anchor}, {}));
+        const auto captured = CaptureNetworkPrefabSpawns(Snapshot()).Value();
+        REQUIRE(captured.size() == 1);
+        CHECK(captured.front() == spawn);
+        Publish(lifecycle.PrepareObjectBatch(work, {}, std::array{anchor.object, sibling.object}));
+        CHECK(Snapshot().Mapping().Entries().empty());
+    }
+
     TEST_CASE_METHOD(PrefabWorld, "Authority Prefab retirement cannot publish a partially mapped occurrence",
                      "[unit][network][replication][prefab]") {
         Activate(ReplicationExecutionRole::AuthorityServer);
