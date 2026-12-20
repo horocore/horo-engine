@@ -76,6 +76,7 @@ namespace Horo::Network {
         std::uint32_t dispatchOrder{}; /**< Zero-based decision order within this cut, including deferrals. */
         NetworkBudgetOutcome reason{}; /**< First binding limit or selection, before transport handoff. */
         ReplicationTraffic traffic{};  /**< Scheduled class. Only state-bearing handoffs can satisfy a pending state update. */
+        std::uint64_t eligibleSince{}; /**< Exact first eligible tick, retained even after age saturates. */
     };
 
     /** @brief Accepted cost and bounded overload evidence for one committed cut. */
@@ -142,6 +143,8 @@ namespace Horo::Network {
                                                                    const NetworkObjectProbe *probe = nullptr);
 
     private:
+        /** @brief Check ledger lifetime and monotonic tick before charging any work. */
+        [[nodiscard]] bool AcceptsCut(InterestQuery cut) const noexcept;
         Result<ReplicationSchedule> Select(InterestQuery cut, std::span<const ReplicationCandidate> records,
                                            std::span<ReplicationDecision> output, const NetworkObjectProbe *probe,
                                            std::uint64_t workMicros);

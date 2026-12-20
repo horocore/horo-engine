@@ -658,6 +658,27 @@ namespace Horo::Network {
         }
     }
 
+    TEST_CASE_METHOD(SchedulingFixture, "Weighted dispatch retains exact eligibility when decision ages saturate",
+                     "[network][schedule][fairness]") {
+        input.profile.maxEligibleStarvationTicks.value = 2;
+        cut.tick = std::numeric_limits<std::uint64_t>::max();
+        limits.messages = 1;
+        auto scheduler = Weighted({1, 1});
+        std::array items{Item(1), Item(2, ReplicationTraffic::Cosmetic)};
+        items[0].eligibleSince = cut.tick - 3;
+        items[1].eligibleSince = cut.tick - 4;
+        const auto report = scheduler.Schedule(cut, items, output).Value();
+        REQUIRE(report.selected == 1);
+        REQUIRE(report.deferred == 1);
+        REQUIRE(output[0].sourceIndex == 1);
+        REQUIRE(output[1].sourceIndex == 0);
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            const auto &decision = output[i];
+            CHECK(decision.age == 2);
+            CHECK(decision.eligibleSince == items[decision.sourceIndex].eligibleSince);
+        }
+    }
+
     TEST_CASE_METHOD(SchedulingFixture, "Deadline promotion overrides class debt and reserves tokens until recovery",
                      "[network][schedule][fairness]") {
         input.profile.maxEligibleStarvationTicks.value = 2;

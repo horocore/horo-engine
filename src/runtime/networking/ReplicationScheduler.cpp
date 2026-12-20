@@ -33,6 +33,24 @@ namespace Horo::Network {
             return std::tuple{group, item.eligibleSince, -item.priority, -item.relevance, item.bytes, item.workMicros, item.object};
         }
 
+        /** @brief Preserve exact eligibility for handoff while limiting reported age to the service deadline. */
+        void PrepareDispatch(InterestQuery cut, std::span<const ReplicationCandidate> records, std::span<ReplicationDecision> output,
+                             std::uint32_t deadline, bool weighted) {
+            for (std::size_t i = 0; i < records.size(); ++i) {
+                const auto &item = records[i];
+                const auto age = std::min<std::uint64_t>(deadline, cut.tick - item.eligibleSince);
+                output[i] = {.object = item.object,
+                             .sourceIndex = i,
+                             .age = static_cast<std::uint32_t>(age),
+                             .cut = cut,
+                             .traffic = item.traffic,
+                             .eligibleSince = item.eligibleSince};
+            }
+            std::ranges::sort(output, {}, [&](const ReplicationDecision &decision) {
+                return Rank(records[decision.sourceIndex], !weighted && decision.age == deadline);
+            });
+        }
+
         /** @brief Merge two sorted class queues after strict lifecycle priority, using caller storage only. */
         struct DispatchQueues {
             std::span<ReplicationDecision> required;
@@ -269,14 +287,21 @@ namespace Horo::Network {
         return Select(cut, records, output, probe, share.Limits().schedulingMicros);
     }
 
+    /** @copydoc ReplicationScheduler::AcceptsCut */
+    bool ReplicationScheduler::AcceptsCut(InterestQuery cut) const noexcept {
+        if (retired_ || !cut.generation || cut.tick < cut_.tick)
+            return false;
+        auto expected = cut_;
+        expected.tick = cut.tick;
+        return cut == expected && (!started_ || cut.tick != cut_.tick);
+    }
+
     /** @brief Reserve from the persistent peer ledger and this tick's non-transferable world work ceiling. */
     Result<ReplicationSchedule> ReplicationScheduler::Select(InterestQuery cut, std::span<const ReplicationCandidate> records,
                                                              std::span<ReplicationDecision> output, const NetworkObjectProbe *probe,
                                                              std::uint64_t workMicros) {
         using Outcome = Result<ReplicationSchedule>;
-        auto expected = cut_;
-        expected.tick = cut.tick;
-        if (retired_ || !cut.generation || cut != expected || cut.tick < cut_.tick || (started_ && cut.tick == cut_.tick))
+        if (!AcceptsCut(cut))
             return Outcome::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
         if (records.size() > profile_.maxRelevantObjectsPerConnection.value || output.size() < records.size())
             return Outcome::Failure(MakeError(NetworkErrors::TransportBudgetCapacityExceeded));
@@ -284,13 +309,7 @@ namespace Horo::Network {
             return Outcome::Failure(MakeError(NetworkErrors::TransportBudgetInvalid));
         output = output.first(records.size());
         const auto deadline = profile_.maxEligibleStarvationTicks.value;
-        for (std::size_t i = 0; i < records.size(); ++i) {
-            output[i] = {.object = records[i].object, .sourceIndex = i, .cut = cut, .traffic = records[i].traffic};
-            output[i].age = static_cast<std::uint32_t>(std::min<std::uint64_t>(deadline, cut.tick - records[i].eligibleSince));
-        }
-        std::ranges::sort(output, {}, [&](const ReplicationDecision &item) {
-            return Rank(records[item.sourceIndex], !weights_ && item.age == deadline);
-        });
+        PrepareDispatch(cut, records, output, deadline, weights_.has_value());
 
         Accrue(cut.tick - cut_.tick);
         started_ = true;
