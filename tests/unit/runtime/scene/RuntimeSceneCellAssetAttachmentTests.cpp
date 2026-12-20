@@ -505,6 +505,44 @@ namespace Horo::Runtime {
         CHECK(fixture.service.ActiveScene()->BaselineCount() == 1);
     }
 
+    TEST_CASE("A malformed second embedded resource releases every lease before publication",
+              "[scene][cell_attachment][assets][instances]") {
+        struct Source final : ScenePublicationCheck {
+            mutable unsigned checks{};
+
+            Result<void> ValidatePublication() const override {
+                ++checks;
+                return Result<void>::Success();
+            }
+        };
+
+        Fixture fixture;
+        const std::array dependencies{fixture.dependency, SceneAssetDependency{Asset(2), fixture.dependency.expectedType}};
+        const auto payload = Payload(0, dependencies);
+        const auto &request = fixture.firstRequest;
+        const SceneInstanceAddress address{request.runtime, {2}, payload.Identity().scene, SceneInstanceMode::Embedded};
+        const SceneStructuralAdmission admission{request.runtime, request.registry, {}, {}, {}};
+        const auto source = std::make_shared<Source>();
+        const std::array corrupt{std::byte{1}};
+        auto malformed = fixture.cache->Admit(corrupt).Value();
+        const auto decoded = Assets::DecodeCookedArtifactBytes(malformed.Bytes());
+        REQUIRE(decoded.HasError());
+        const auto rejected = QueueEmbeddedSceneInstance(fixture.service, address, payload.Definition(),
+                                                         {{dependencies[0], fixture.pin}, {dependencies[1], malformed}}, admission,
+                                                         request.limits, nullptr, source);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == decoded.ErrorValue().code.Value());
+        CHECK(source->checks == 0);
+        fixture.cache->Evict(fixture.digest);
+        fixture.cache->Evict(malformed.Digest());
+        fixture.pin = {};
+        malformed = {};
+        CHECK(fixture.cache->Snapshot().retainedPayloadBytes == 0);
+        Commit(fixture.service);
+        CHECK_FALSE(fixture.service.TakeOperationError().has_value());
+        CHECK(fixture.service.ActiveScene()->BaselineCount() == 0);
+    }
+
     TEST_CASE("Cells share asset allocations until the final resident is retired", "[scene][cell_attachment][assets]") {
         Fixture fixture;
         REQUIRE(QueueRuntimeSceneCellAttachment(fixture.service, fixture.first, fixture.firstRequest, {{fixture.dependency, fixture.pin}},

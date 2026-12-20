@@ -8,40 +8,61 @@
 #include <utility>
 
 namespace Horo::Runtime {
+    namespace {
+        /** @brief Bound the baseline and require one prepared lease per declared dependency before decoding. */
+        Result<void> ValidateBaselineShape(const RuntimeSceneDefinition &definition, std::size_t resourceCount,
+                                           const SceneBaselineAttachmentLimits &limits) {
+            if (limits.maximumAttachments == 0 || limits.maximumEntities == 0 || limits.maximumResources == 0)
+                return Result<void>::Failure(MakeError(SceneErrors::BaselineInvalid));
+            if (!definition.ChildScenes().empty())
+                return Result<void>::Failure(
+                    MakeError(SceneErrors::BaselineUnsupported, "A baseline cannot own an Activated Scene child."));
+            if (definition.Entities().size() > limits.maximumEntities || resourceCount > limits.maximumResources)
+                return Result<void>::Failure(MakeError(SceneErrors::BaselineCapacityExceeded));
+            if (resourceCount != definition.AssetDependencies().size())
+                return Result<void>::Failure(MakeError(SceneErrors::BaselineInvalid));
+            return Result<void>::Success();
+        }
+
+        /** @brief Verify both the lease metadata and decoded envelope against the same dependency. */
+        Result<void> ValidateBaselineResource(const RuntimeGroupAssetLease &resource, const SceneAssetDependency &dependency) {
+            if (resource.metadata.id != dependency.id || resource.metadata.expectedType != dependency.expectedType ||
+                resource.artifact.Bytes().empty())
+                return Result<void>::Failure(MakeError(SceneErrors::BaselineInvalid));
+            auto artifact = Assets::DecodeCookedArtifactBytes(resource.artifact.Bytes());
+            if (artifact.HasError())
+                return Result<void>::Failure(artifact.ErrorValue());
+            if (artifact.Value().id != dependency.id || artifact.Value().type != dependency.expectedType ||
+                artifact.Value().payload.empty())
+                return Result<void>::Failure(MakeError(SceneErrors::BaselineInvalid));
+            return Result<void>::Success();
+        }
+
+        /** @brief Respect operation, parent and module cancellation between resource decodes. */
+        bool AttachmentCancelled(const SceneStructuralAdmission &admission) noexcept {
+            return admission.cancellation.IsCancellationRequested() || admission.ownerCancellation.IsCancellationRequested() ||
+                   admission.scopeCancellation.IsCancellationRequested();
+        }
+    }  // namespace
+
     /** @copydoc SceneCommandBuffer::AttachBaseline */
     Result<void> SceneCommandBuffer::AttachBaseline(RuntimeSceneDefinition definition, std::vector<RuntimeGroupAssetLease> resources,
                                                     const SceneStructuralAdmission &admission, const SceneBaselineAttachmentLimits limits,
                                                     const SceneDefinitionRevision expectedRevision,
                                                     std::shared_ptr<const ScenePublicationCheck> publicationCheck,
                                                     std::shared_ptr<const SceneBaselineOwnership> ownership) {
-        if (!publicationCheck || !ownership || !admission.scene.IsValid() || limits.maximumAttachments == 0 ||
-            limits.maximumEntities == 0 || limits.maximumResources == 0)
+        if (!publicationCheck || !ownership || !admission.scene.IsValid())
             return Result<void>::Failure(MakeError(SceneErrors::BaselineInvalid));
-        if (!definition.ChildScenes().empty())
-            return Result<void>::Failure(MakeError(SceneErrors::BaselineUnsupported, "A baseline cannot own an Activated Scene child."));
-        if (definition.Entities().size() > limits.maximumEntities || resources.size() > limits.maximumResources)
-            return Result<void>::Failure(MakeError(SceneErrors::BaselineCapacityExceeded));
+        if (const auto valid = ValidateBaselineShape(definition, resources.size(), limits); valid.HasError())
+            return valid;
         const auto dependencies = definition.AssetDependencies();
-        if (resources.size() != dependencies.size())
-            return Result<void>::Failure(MakeError(SceneErrors::BaselineInvalid));
-        const auto cancelled = [&admission] {
-            return admission.cancellation.IsCancellationRequested() || admission.ownerCancellation.IsCancellationRequested() ||
-                   admission.scopeCancellation.IsCancellationRequested();
-        };
         for (std::size_t index = 0; index < dependencies.size(); ++index) {
-            if (cancelled())
+            if (AttachmentCancelled(admission))
                 return JobCancelled();
-            if (resources[index].metadata.id != dependencies[index].id ||
-                resources[index].metadata.expectedType != dependencies[index].expectedType || resources[index].artifact.Bytes().empty())
-                return Result<void>::Failure(MakeError(SceneErrors::BaselineInvalid));
-            auto artifact = Assets::DecodeCookedArtifactBytes(resources[index].artifact.Bytes());
-            if (artifact.HasError())
-                return Result<void>::Failure(artifact.ErrorValue());
-            if (artifact.Value().id != dependencies[index].id || artifact.Value().type != dependencies[index].expectedType ||
-                artifact.Value().payload.empty())
-                return Result<void>::Failure(MakeError(SceneErrors::BaselineInvalid));
+            if (const auto valid = ValidateBaselineResource(resources[index], dependencies[index]); valid.HasError())
+                return valid;
         }
-        if (cancelled())
+        if (AttachmentCancelled(admission))
             return JobCancelled();
         if (const auto valid = publicationCheck->ValidatePublication(); valid.HasError())
             return valid;
