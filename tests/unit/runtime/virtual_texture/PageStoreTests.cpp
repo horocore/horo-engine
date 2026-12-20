@@ -294,6 +294,21 @@ namespace Horo::VirtualTexture {
             CHECK(fixture.files.entries.empty());
             return;
         }
+        SECTION("distinct cache views cannot stage partial packs in the current storage") {
+            const Assets::AssetCookCache alias{fixture.files};
+            const auto loads = fixture.files.loads;
+            const auto stores = fixture.files.stores;
+            fixture.files.failAt = stores + 2;
+            const auto rejected = RecoverPageCache(*expected, fixture.cache, alias);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == ImportErrors::InvalidSource.code.Value());
+            CHECK(fixture.files.loads == loads);
+            CHECK(fixture.files.stores == stores);
+            CHECK(fixture.files.entries.empty());
+            REQUIRE(RecoverPageCache(*expected, fixture.cache, replacement).HasValue());
+            CHECK(staging.entries == canonical);
+            return;
+        }
         const auto failed = RecoverPageCache(*expected, fixture.cache, replacement, stop.Token());
         REQUIRE(failed.HasError());
         CHECK(fixture.files.entries.empty());

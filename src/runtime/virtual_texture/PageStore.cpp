@@ -227,8 +227,8 @@ namespace Horo::VirtualTexture {
     Result<PageCacheRecovery> RecoverPageCache(const PageGeneration &expected, const Assets::AssetCookCache &current,
                                                const Assets::AssetCookCache &replacement, const CancellationToken &cancellation) {
         using Return = Result<PageCacheRecovery>;
-        if (&current == &replacement)
-            return Return::Failure(MakeError(ImportErrors::InvalidSource, "Supply a separate staging cache for recovery."));
+        if (current.SharesStorageWith(replacement))
+            return Return::Failure(MakeError(ImportErrors::InvalidSource, "Supply separate staging storage for recovery."));
         try {
             auto original = Inspect(expected, current, cancellation);
             if (original.HasError() || original.Value().condition == PageCacheCondition::Verified)
