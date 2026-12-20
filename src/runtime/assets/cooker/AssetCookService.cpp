@@ -284,6 +284,12 @@ namespace Horo::Assets {
             });
         }
 
+        /** @brief A cache hit is usable only for this exact source, type, target and producer key. */
+        [[nodiscard]] bool MatchesSlot(const AssetCookArtifact &artifact, const CookSlot &slot, const AssetCookRequest &request) {
+            return artifact.id == slot.record.id && artifact.type == slot.record.type && artifact.target == request.target &&
+                   artifact.sourceDigest == slot.sourceDigest && artifact.cacheKeyDigest == slot.cacheKey.digest;
+        }
+
         /** @brief Verifies exact generic and domain identity before an existing cache entry can be admitted. */
         Result<void> ValidateCachedSlot(const AssetCookRequest &request, const CookerCatalogSnapshot &catalog, const CookSlot &slot,
                                         const std::span<const std::uint8_t> bytes) {
@@ -291,8 +297,7 @@ namespace Horo::Assets {
             if (decoded.HasError())
                 return Result<void>::Failure(decoded.ErrorValue());
             const auto &artifact = decoded.Value();
-            if (artifact.id != slot.record.id || artifact.type != slot.record.type || artifact.target != request.target ||
-                artifact.sourceDigest != slot.sourceDigest || artifact.cacheKeyDigest != slot.cacheKey.digest)
+            if (!MatchesSlot(artifact, slot, request))
                 return Result<void>::Failure(MakeError(CookErrors::MalformedArtifact));
             const auto *strategy = catalog.Find(slot.record.type, request.target);
             if (strategy == nullptr)
@@ -305,7 +310,12 @@ namespace Horo::Assets {
                 .bytes = slot.sourceBytes,
                 .sourceContext = slot.record.sourcePath.String(),
             };
-            return strategy->ValidateCookedPayload(sourceView, artifact.payload);
+            // Cache hits validate on the control thread, outside the cook worker's exception boundary.
+            try {
+                return strategy->ValidateCookedPayload(sourceView, artifact.payload);
+            } catch (...) {
+                return Result<void>::Failure(MakeError(CookErrors::CookerFailed));
+            }
         }
 
         Result<std::size_t> ResolveCacheHits(const AssetCookRequest &request, const CookerCatalogSnapshot &catalog,
