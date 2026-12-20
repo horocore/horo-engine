@@ -3,6 +3,7 @@
 #include "Horo/Assets/AssetCookOutput.h"
 #include "Horo/Assets/AssetCookService.h"
 #include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Foundation/OperationStore.h"
 #include "NativeCacheFiles.h"
 #include "OwnedTestDirectory.h"
 #include "TerrainAuthoringCookTestSupport.h"
@@ -224,4 +225,69 @@ TEST_CASE("Terrain cook rejects changed saved source without replacing the prior
     REQUIRE(current.HasValue());
     CHECK(current.Value().manifestDigest == prior.generation.manifestDigest);
     CHECK(current.Value().generationRoot == prior.generation.generationRoot);
+}
+
+TEST_CASE("Terrain preparation reports one redacted failure and releases the operation for retry", "[terrain][cook-host][diagnostics]") {
+    BuildOutputStore output{16};
+    OperationStore operations{1, 4};
+    CookProject project;
+    const auto prior = project.Cook();
+    auto environment = project.Environment();
+    environment.buildOutput = &output;
+    environment.operations = &operations;
+    auto host = TerrainAuthoringCookHost::Create(std::move(environment));
+    REQUIRE(host.HasValue());
+    project.host = std::move(host).Value();
+
+    auto request = project.Request();
+    const auto *expected = &TerrainAuthoringCookErrors::Stale;
+    std::string_view stage = "terrain.capture_sources";
+    SECTION("saved source selection changed") {
+        request.fence.sourceDigest.bytes.front() ^= 1;
+    }
+    SECTION("profile exceeds project authority") {
+        request.profile.artifacts.tiles.tier = TerrainFeatureTier::Baseline;
+        expected = &TerrainTileCookErrors::InvalidProfile;
+        stage = "terrain.preflight";
+    }
+    REQUIRE(project.host->Start(request).HasValue());
+    project.AwaitTerminal();
+    const auto completed = project.Completion();
+    REQUIRE(completed.result.HasError());
+    CHECK(completed.result.ErrorValue().code.Value() == expected->code.Value());
+    const auto records = output.SnapshotIfChanged(0);
+    REQUIRE(records);
+    REQUIRE(records->records.size() == 1);
+    const auto &finding = records->records.front();
+    CHECK(finding.result == BuildOutputResult::Failed);
+    CHECK(finding.stage == stage);
+    CHECK(finding.code.Value() == expected->code.Value());
+    CHECK(finding.message.find(request.asset.ToString()) != std::string::npos);
+    CHECK(finding.message.find(request.sourceRoot.string()) == std::string::npos);
+    CHECK_FALSE(finding.source);
+    REQUIRE(finding.sessionId);
+    const auto progress = operations.SnapshotIfChanged(0);
+    REQUIRE(progress);
+    REQUIRE(progress->operations.size() == 1);
+    const auto &terminal = progress->operations.front();
+    CHECK(terminal.id == finding.operationId);
+    CHECK(terminal.state == OperationState::Failed);
+    REQUIRE(terminal.error);
+    CHECK(terminal.error->message == finding.message);
+    const auto current = Assets::ResolveCurrentCookGeneration(project.files, request.cookedRoot, project.profile.assets);
+    REQUIRE(current.HasValue());
+    CHECK(current.Value().manifestDigest == prior.generation.manifestDigest);
+
+    CHECK(project.Cook().cacheHits == 1);
+    const auto recovered = operations.SnapshotIfChanged(progress->revision);
+    REQUIRE(recovered);
+    REQUIRE(recovered->operations.size() == 2);
+    CHECK(std::ranges::count(recovered->operations, OperationState::Succeeded, &OperationRecord::state) == 1);
+    const auto retry = output.SnapshotIfChanged(records->revision);
+    REQUIRE(retry);
+    REQUIRE_FALSE(retry->records.empty());
+    const auto &success = retry->records.back();
+    CHECK(success.result == BuildOutputResult::Succeeded);
+    CHECK(success.sessionId != finding.sessionId);
+    CHECK(success.operationId != finding.operationId);
 }
